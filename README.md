@@ -57,3 +57,5 @@ still requires the [license review](docs/DISTRIBUTION-LICENSE-REVIEW.md).
 
 [Development and tests](docs/DEVELOPMENT.md) · [Documentation index](docs/README.md) ·
 [Contributing](CONTRIBUTING.md) · [Architecture](docs/ARCHITECTURE.md) · [License](LICENSE)
+
+[הגדרת חתימה והפצה יציבה ב־GitHub Actions](docs/SECURE-RELEASE.md)

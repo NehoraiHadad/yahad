@@ -30,7 +30,7 @@ import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createInterface } from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
-import { keyIdOf, verifyRelease } from './windows-release-key.mjs';
+import { keyIdOf, requireReleaseManifest, verifyRelease } from './windows-release-key.mjs';
 
 const REPOSITORY = 'NehoraiHadad/yahad'; // fixed in installer/Yahad.Updater/GitHubReleaseSource.cs and deploy/updater.py
 const COMMITTED_KEY = 'installer/release-key.spki';
@@ -204,6 +204,10 @@ export function checkWindowsRelease(directory, version, spki, audit = auditSetup
   try { manifest = verifyRelease(spki, manifestBytes, read(names.signature)); } catch (error) { refuse(`${names.manifest}: ${error.message}.`); }
   if (!manifest) refuse(`${names.signature} does not verify against the committed key.`);
   if (manifest.version !== version) refuse(`${names.manifest} is for ${manifest.version}, not ${version}.`);
+  return checkPayload(read, directory, names, manifest, audit);
+}
+
+function checkPayload(read, directory, names, manifest, audit) {
   const setupBytes = read(names.setup);
   const setup = manifest.infrastructure?.setup;
   if (setup?.name !== names.setup || setup.bytes !== setupBytes.length || setup.sha256 !== sha256Of(setupBytes)) refuse(`${names.manifest} does not describe ${names.setup} (name, size or SHA-256 differs).`);
@@ -215,8 +219,12 @@ export function checkWindowsRelease(directory, version, spki, audit = auditSetup
 // Exactly the nine assets, each consistent with its own manifest. A release missing any one of them would
 // stall one platform's updater.
 export function collectReleaseAssets(directory, version, spki, audit = auditSetup) {
+  return collectAssets(directory, version, spki, audit, true);
+}
+
+function collectAssets(directory, version, spki, audit, signed) {
   const names = windowsNames(version);
-  const expected = [...LINUX_ASSETS, names.manifest, names.signature, names.app, names.setup, STABLE_SETUP];
+  const expected = [...LINUX_ASSETS, names.manifest, ...(signed ? [names.signature] : []), names.app, names.setup, STABLE_SETUP];
   const found = existsSync(directory) ? readdirSync(directory) : [];
   const missing = expected.filter((name) => !found.includes(name) || statSync(join(directory, name)).size === 0);
   if (missing.length) refuse(`Release asset set incomplete; missing or empty: ${missing.join(', ')}.`);
@@ -229,7 +237,12 @@ export function collectReleaseAssets(directory, version, spki, audit = auditSetu
   const runtime = JSON.parse(read('yachad-updater.json').toString('utf8'));
   const runtimeZip = read('yachad-updater.zip');
   if (runtime.kind !== 'yachad-updater' || runtime.version !== runtimeVersionFor(version) || runtime.archive !== 'yachad-updater.zip' || runtime.bytes !== runtimeZip.length || runtime.sha256 !== sha256Of(runtimeZip)) refuse(`yachad-updater.json does not describe yachad-updater.zip at runtime ${runtimeVersionFor(version)}.`);
-  checkWindowsRelease(directory, version, spki, audit);
+  if (signed) checkWindowsRelease(directory, version, spki, audit);
+  else {
+    const manifest = requireReleaseManifest(read(names.manifest), keyIdOf(spki));
+    if (manifest.version !== version) refuse('Unexpected unsigned version.');
+    checkPayload(read, directory, names, manifest, audit);
+  }
   if (!read(STABLE_SETUP).equals(read(names.setup))) refuse(`${STABLE_SETUP} is not the same file as ${names.setup}.`);
   return expected.map((name) => ({ name, path: join(directory, name), bytes: statSync(join(directory, name)).size }));
 }
@@ -303,9 +316,9 @@ function requireUsableKey(options) {
 
 // ---- the Windows build -------------------------------------------------------------------------
 // The refusals that need no build tools: committed key, matching private key, clean tree, fresh output.
-function requireBuildable({ repo, keyFile, out }) {
+function requireBuildable({ repo, keyFile, out, unsigned }) {
   const spki = committedKey(repo);
-  requireKeyMatches(keyFile, spki);
+  if (!unsigned) requireKeyMatches(keyFile, spki);
   if (dirty(repo)) refuse('The working tree is dirty. Commit or discard every change; a release is built from HEAD only.');
   const resolvedOut = resolve(out);
   if (existsSync(resolvedOut)) refuse(`Output directory ${resolvedOut} already exists; choose a new one.`);
@@ -323,7 +336,11 @@ function requireBuildable({ repo, keyFile, out }) {
 // (package.ps1 -InfraSource), when the infrastructure comes from another commit than `repo`'s HEAD.
 // The built manifest must name sourceCommit and the build must record digest.
 export function buildSigned({ repo, keyFile, out, inputsOf, infra }) {
-  const { spki, resolvedOut } = requireBuildable({ repo, keyFile, out });
+  return buildWindows({ repo, keyFile, out, inputsOf, infra }, false);
+}
+
+function buildWindows({ repo, keyFile, out, inputsOf, infra }, unsigned) {
+  const { spki, resolvedOut } = requireBuildable({ repo, keyFile, out, unsigned });
   const commit = git(repo, 'rev-parse', 'HEAD').trim();
   const inputs = inputsOf(); // after every refusal above, so those need no build tools
   const version = JSON.parse(readFileSync(join(repo, 'package.json'), 'utf8')).version;
@@ -355,8 +372,10 @@ export function buildSigned({ repo, keyFile, out, inputsOf, infra }) {
     copyFileSync(join(built, name), join(assets, name));
   }
   const manifestFile = join(assets, names.manifest);
-  execFileSync(process.execPath, [join(repo, 'scripts', 'windows-release-key.mjs'), 'sign', keyFile, manifestFile], { stdio: 'inherit' });
-  checkWindowsRelease(assets, version, spki);
+  if (!unsigned) {
+    execFileSync(process.execPath, [join(repo, 'scripts', 'windows-release-key.mjs'), 'sign', keyFile, manifestFile], { stdio: 'inherit' });
+    checkWindowsRelease(assets, version, spki);
+  }
   // The web build package.ps1 staged the app with (installer/windows/prepare_core_fixture.py), the release's only one.
   const dist = join(packageDirectory, 'app-stage', 'app', 'dist');
   return { version, commit, spki, keyId: keyIdOf(spki), assets, manifestFile, setupFile: join(assets, names.setup), dist };
@@ -620,10 +639,10 @@ export async function withInfrastructureSource(repo, built, infra, work) {
 // One npm restore and one web build per release, both inside the Windows build (installer/package.ps1,
 // prepare_core_fixture.py: lockfile-exact, offline, in a private build root). The Linux package then
 // carries that same dist/, so the clone itself never runs npm.
-async function stageRelease({ clone, root, keyFile, inputs, infra }) {
+async function stageRelease({ clone, root, keyFile, inputs, infra }, unsigned = false) {
   const runtime = runtimeVersionFor(JSON.parse(readFileSync(join(clone, 'package.json'), 'utf8')).version);
   requireRuntimeAboveBootstrap(runtime, readFileSync(join(clone, 'deploy', 'upgrade-worker-github.py'), 'utf8'));
-  const windows = buildSigned({ repo: clone, keyFile, out: join(root, 'windows'), inputsOf: () => inputs, infra });
+  const windows = buildWindows({ repo: clone, keyFile, out: join(root, 'windows'), inputsOf: () => inputs, infra }, unsigned);
   if (existsSync(join(clone, 'dist'))) refuse('The release clone already has a dist/; only the Windows build makes the web build.');
   cpSync(windows.dist, join(clone, 'dist'), { recursive: true, errorOnExist: true, force: false });
   const linux = join(root, 'linux');
@@ -638,6 +657,17 @@ async function stageRelease({ clone, root, keyFile, inputs, infra }) {
   const version = JSON.parse(readFileSync(join(clone, 'package.json'), 'utf8')).version;
   copyFileSync(join(assets, windowsNames(version).setup), join(assets, STABLE_SETUP));
   return { assets, spki: windows.spki };
+}
+
+// CI builds a reviewed commit directly. No local key, version edits, push or tag.
+export async function stageUnsigned({ repo, root, inputs, latest }) {
+  const built = git(repo, 'rev-parse', 'HEAD').trim();
+  const spki = committedKey(repo);
+  const plan = await planFromLatest({ repo, inputs, spki, latest });
+  const { assets } = await withInfrastructure({ repo, built, state: infrastructureState(repo, inputs), plan },
+    (infra) => stageRelease({ clone: repo, root, inputs, infra }, true));
+  const version = JSON.parse(readFileSync(join(repo, 'package.json'), 'utf8')).version;
+  return collectAssets(assets, version, spki, auditSetup, false);
 }
 
 const typed = async (question) => {
