@@ -40,6 +40,12 @@ internal sealed class NativeSetupHost(InstallPackage? package,UpdateSetupChoice?
     // A kept database the new app migrates is copied here before the first start (InstallBackup).
     private string MigrationBackup=>Path.Combine(Dataset,"install-backup");
     private static string Secrets=>Path.Combine(InstallLocations.State,"Secrets");
+    internal static void EnsureWahaKey()
+    {
+        var path=Path.Combine(Secrets,InstalledLaunch.WahaSecret);
+        if(!File.Exists(path))
+            NativeInstallFiles.PublishNew(path,Encoding.ASCII.GetBytes(Convert.ToHexString(RandomNumberGenerator.GetBytes(32))));
+    }
     private static string Capability=>Path.Combine(Secrets,"setup-capability.json");
     private string LocalUrl=>"http://127.0.0.1:"+state!.Port+"/";
     private static byte[] Json<T>(T value)=>JsonSerializer.SerializeToUtf8Bytes(value);
@@ -165,6 +171,7 @@ internal sealed class NativeSetupHost(InstallPackage? package,UpdateSetupChoice?
         EnsureDirectory(Path.Combine(InstallLocations.State,"datasets"));EnsureDirectory(Dataset);EnsureDirectory(DataPath,DataAcl);
         EnsureDirectory(Path.Combine(InstallLocations.State,"temporary"),DataAcl);EnsureDirectory(Secrets);
         if(!File.Exists(MasterKey))NativeInstallFiles.PublishNew(MasterKey,Encoding.UTF8.GetBytes(Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))));
+        EnsureWahaKey();
         // A kept installation keeps its launch file.
         if(!File.Exists(InstallLocations.LaunchFile))NativeInstallFiles.PublishNew(InstallLocations.LaunchFile,InstalledLaunch.Encode(new(1,state!.InstallationId,state.DataId,state.Port,"http://127.0.0.1:"+state.Port)));
         RenewCapability();

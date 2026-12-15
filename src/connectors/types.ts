@@ -25,6 +25,10 @@ export interface Capabilities {
   read: boolean;
   receipts: boolean;
   historyRequest: boolean;
+  /** A provider store can return pages directly, even for an empty local chat. */
+  storedHistory?: boolean;
+  /** The provider accepts uploads without a browser-generated JPEG. */
+  providerPreviews?: boolean;
   editWindowMs: number;
 }
 export interface ChatGroup {
@@ -108,7 +112,7 @@ export interface Outgoing {
   bytes?: Buffer;
   mime?: string;
   filename?: string;
-  /** The validated browser-made JPEG preview; present for every image and video send. */
+  /** Validated browser-made JPEG for providers requiring a client preview. */
   jpegThumbnail?: Buffer;
 }
 export type ConnectionState =
@@ -151,6 +155,10 @@ export interface Connector {
   originalAvailable?(message: StoredMessage): boolean;
   readonly capabilities: Capabilities;
   start(): Promise<void>;
+  /** Wake a store-backed connector after an authenticated notification. */
+  wake?(): void;
+  /** Explicit parent action after an unpaired QR expires. Never called on boot. */
+  retryPairing?(): Promise<void>;
   stop(logout?: boolean): Promise<void | { remoteRevoked: boolean; unlinkRequested?: boolean }>;
   groups(): Promise<ChatGroup[]>;
   groupPhoto?(group: string): Promise<import("../group-photos.js").GroupPhoto | undefined>;
@@ -160,7 +168,7 @@ export interface Connector {
   delete(group: string, message: StoredMessage): Promise<void>;
   presence(group: string, active: boolean): Promise<void>;
   read(group: string, messages: StoredMessage[]): Promise<void>;
-  history(group: string, oldest: StoredMessage): Promise<string | void>;
+  history(group: string, oldest: StoredMessage | undefined): Promise<string | void | { processed: number }>;
   historyAnchor?(group: string, message: StoredMessage): boolean;
   approved?(group: string): Promise<void>;
 }

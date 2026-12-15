@@ -7,7 +7,9 @@ import { parseHomeNetwork, type HomeNetwork } from './home-network.js';
 export interface Config {
   dataDir: string;
   masterKey: Buffer;
-  connector: 'mock' | 'baileys';
+  connector: 'mock' | 'baileys' | 'waha';
+  wahaUpgrade?: boolean;
+  waha?: { url: string; apiKey: string; callback?: string; hookKey?: string };
   realAllowed: boolean;
   host: string;
   port: number;
@@ -30,7 +32,7 @@ export function loadConfig(files: PlatformFiles = platformFiles): Config {
     .object({
       DATA_DIR: z.string().default('./data'),
       MASTER_KEY_FILE: z.string(),
-      CONNECTOR: z.enum(['mock', 'baileys']).default('mock'),
+      CONNECTOR: z.enum(['mock', 'baileys', 'waha']).default('mock'),
       ALLOW_REAL_WHATSAPP: z.string().default('no'),
       HOST: z.string().default('127.0.0.1'),
       PORT: z.coerce.number().int().min(1).max(65535).default(3000),
@@ -52,7 +54,7 @@ export function loadConfig(files: PlatformFiles = platformFiles): Config {
   const path = resolve(env.MASTER_KEY_FILE);
   const masterKey = Buffer.from(files.readMasterKey(path).toString('utf8').trim(), 'base64');
   if (masterKey.length !== 32) throw new Error('Master key must be 32 random bytes in base64');
-  if (env.CONNECTOR === 'baileys' && env.ALLOW_REAL_WHATSAPP !== 'I_APPROVE_UNOFFICIAL_LINK')
+  if (env.CONNECTOR !== 'mock' && env.ALLOW_REAL_WHATSAPP !== 'I_APPROVE_UNOFFICIAL_LINK')
     throw new Error('Real WhatsApp needs explicit local approval');
   const origin = new URL(env.APP_ORIGIN).origin;
   if (
@@ -64,6 +66,15 @@ export function loadConfig(files: PlatformFiles = platformFiles): Config {
     dataDir: resolve(env.DATA_DIR),
     masterKey,
     connector: env.CONNECTOR,
+    wahaUpgrade: env.CONNECTOR === 'waha' && process.env.WAHA_UPGRADE === '1',
+    waha: env.CONNECTOR === 'waha' ? {
+      url: z.string().regex(/^http:\/\/127\.0\.0\.1:\d{1,5}$/).parse(process.env.WAHA_URL ?? 'http://127.0.0.1:3100'),
+      apiKey: z.string().regex(/^[a-zA-Z0-9_-]{32,128}$/).parse(process.env.WAHA_API_KEY),
+      ...(process.env.WAHA_CALLBACK_URL ? {
+        callback: z.string().regex(/^http:\/\/(?:127\.0\.0\.1|host\.docker\.internal):\d{1,5}\/hooks\/waha$/).parse(process.env.WAHA_CALLBACK_URL),
+        hookKey: z.string().regex(/^[a-zA-Z0-9_-]{32,128}$/).parse(process.env.WAHA_HOOK_KEY),
+      } : {}),
+    } : undefined,
     realAllowed: env.ALLOW_REAL_WHATSAPP === 'I_APPROVE_UNOFFICIAL_LINK',
     host: env.HOST,
     port: env.PORT,

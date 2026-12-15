@@ -19,13 +19,15 @@ try {
       pass,
     );
     console.log('Encrypted backup created:', path);
-  } else if (action === 'restore') {
+  } else if (action === 'restore' || action === 'restore-waha') {
     if (!arg || !target) throw new Error('Archive and new target required');
-    const out = await restoreBackup(resolve(arg), resolve(target), pass);
+    await restoreBackup(resolve(arg), resolve(target), pass, action);
     console.log(
-      'Authenticated restore complete. All browser sessions invalidated. Configure DATA_DIR and MASTER_KEY_FILE from the restored directory. Start in mock mode and review grants before real connection.',
+      action === 'restore-waha'
+        ? 'WAHA copy ready. Child grants cleared. Use the restored key and directory, pair the same phone and review each grant.'
+        : 'Authenticated restore complete. All browser sessions invalidated. Use the original connector, restored DATA_DIR and MASTER_KEY_FILE.',
     );
-  } else throw new Error('Use create OUT_DIR or restore ARCHIVE NEW_DIR');
+  } else throw new Error('Use create OUT_DIR or restore|restore-waha ARCHIVE NEW_DIR');
 } catch {
   console.error(
     'Backup operation failed. Check passphrase, paths, permissions, and that the service is stopped. No backup contents logged.',

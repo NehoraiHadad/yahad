@@ -6,7 +6,7 @@ import { childLabel } from './childLabels';
 export type FamilyChild = { id: string; name: string; senderLabel?: string; paused?: boolean; accessRevision?: number };
 export type FamilyOverview = {
   children: FamilyChild[]; groups: PickerGroup[]; grants: PickerGrant[];
-  state: string; linked?: boolean; disconnect?: string | null; disconnectHistory?: string | null;
+  state: string; wahaUpgrade?: boolean; linked?: boolean; disconnect?: string | null; disconnectHistory?: string | null;
 };
 /** Derived only from server-persisted accounts/grants and current connector state.
  * This is setup readiness, never evidence that a child device has signed in. */

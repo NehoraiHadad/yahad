@@ -56,6 +56,10 @@ export class Store {
       this.db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA secure_delete=ON; PRAGMA busy_timeout=5000;');
       const metadataExists = this.one("SELECT 1 FROM sqlite_master WHERE type='table' AND name='instance_metadata'");
       const previousConnector = metadataExists && this.one('SELECT value FROM instance_metadata WHERE key=?', 'connector')?.value;
+      // A managed upgrade can serve the previous account until the parent switches.
+      // Never reinterpret Baileys credentials as a WAHA session.
+      if (previousConnector === 'baileys' && config.connector === 'waha' && config.wahaUpgrade && config.waha && config.realAllowed)
+        config.connector = 'baileys';
       if (previousConnector && previousConnector !== config.connector)
         throw new Error('Use a separate data directory when switching from demo to real WhatsApp');
       migrateAccountNames(this.db);

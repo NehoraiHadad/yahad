@@ -119,7 +119,7 @@ async function decryptPass(path: string, pass: string, consume: (chunk: Buffer) 
     consume(d.update(chunk as Buffer));
   consume(d.final());
 }
-export async function restoreBackup(path: string, target: string, pass: string) {
+export async function restoreBackup(path: string, target: string, pass: string, mode: 'restore' | 'restore-waha' = 'restore') {
   password(pass);
   if (existsSync(target)) throw new Error('Restore target must not exist');
   // First authenticate the ENTIRE archive before writing any output. No unverified tar extraction.
@@ -197,6 +197,20 @@ export async function restoreBackup(path: string, target: string, pass: string) 
         db.prepare('PRAGMA foreign_key_check').all().length
       )
         throw new Error('Invalid restored database');
+      if (mode === 'restore-waha') {
+        // Convert only the authenticated copy. Never import active device credentials
+        // or assume a fresh pairing belongs to the same WhatsApp identity.
+        if (db.prepare("SELECT value FROM instance_metadata WHERE key='connector'").get()?.value !== 'baileys' ||
+            db.prepare('SELECT count(*) AS n FROM families').get()?.n !== 1 ||
+            db.prepare('SELECT 1 FROM families WHERE linked<>0').get() ||
+            db.prepare('SELECT 1 FROM auth').get())
+          throw new Error('Expected a disconnected single-family Baileys backup');
+        db.exec(`BEGIN;
+          DELETE FROM grants;
+          DELETE FROM chat_unread WHERE user_id IN (SELECT id FROM users WHERE role='child');
+          UPDATE instance_metadata SET value='waha' WHERE key='connector';
+          COMMIT;`);
+      }
       db.exec('DELETE FROM sessions; PRAGMA wal_checkpoint(TRUNCATE);');
     } finally {
       db.close();
