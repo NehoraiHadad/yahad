@@ -47,7 +47,10 @@ try {
     assert.equal(response.statusCode, 200);
   }
   const family = store.one('SELECT id FROM families').id;
-  for (let i = 0; i < 60; i++) {
+  // A cold ARM runner must first start WAHA and exhaust the provider's
+  // offline connection attempts. Keep the same assertions on both boots.
+  const deadline = Date.now() + 120_000;
+  while (Date.now() < deadline) {
     if (service.states.get(family)?.state === 'conflict' && (existing || hooks)) break;
     await delay(500);
   }
