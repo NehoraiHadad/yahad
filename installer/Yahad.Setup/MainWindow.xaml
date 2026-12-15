@@ -80,6 +80,7 @@
      <TextBlock x:Name="DisableLanHint" Text="מיועד למי שכבר הפעיל גישה ביתית. יחד תמשיך לעבוד במחשב הזה, והנתונים יישארו." Visibility="Collapsed" FontSize="12" TextWrapping="Wrap" Foreground="#5C716B" Margin="22,5,0,8"/>
     </StackPanel>
     <StackPanel x:Name="UpdatePanel" Visibility="Collapsed" Margin="0,18,0,0">
+     <Button x:Name="LatestSetup" Visibility="Collapsed" Click="LatestSetup_Click" Padding="10,6" Margin="0,0,0,8"/>
      <TextBlock Text="איך יחד יישאר מעודכן?" FontSize="18" FontWeight="SemiBold"/>
      <TextBlock x:Name="UpdateExplanation" Text="יחד יבדוק אם יש גרסה חדשה ויוריד אותה ברקע. אפשר לשנות את הבחירה בהגדרות של יחד." FontSize="13" TextWrapping="Wrap" Margin="0,7,0,10"/>
      <StackPanel x:Name="UpdateChoices">
@@ -90,7 +91,7 @@
        <CheckBox x:Name="UpdateConsent" Checked="UpdateChanged" Unchecked="UpdateChanged" VerticalAlignment="Top" AutomationProperties.LabeledBy="{Binding ElementName=UpdateConsentLabel}"/>
        <TextBlock x:Name="UpdateConsentLabel" Grid.Column="1" Text="אני מאשר/ת למנגנון העדכון להתקין גרסאות מהמאגר הרשמי של יחד לפי הבחירה שלי. העדכון עשוי לכלול גם רכיבי רקע ושינוי באופן שמירת הנתונים." TextWrapping="Wrap" FontSize="13" Margin="8,0,0,0"/>
       </Grid>
-      <TextBlock Text="זו גרסה לא חתומה של פרויקט קוד פתוח. Windows עשוי להציג מפרסם לא מוכר. ההורדות נבדקות מול המקור הקבוע ב־GitHub; אין כאן חתימה עצמאית של המפרסם." FontSize="12" Foreground="#5C716B" TextWrapping="Wrap" Margin="0,9,0,0"/>
+      <TextBlock Text="Windows עשוי להציג מפרסם לא מוכר. מנגנון העדכון של יחד מאמת את חתימת העדכונים. חיבור WhatsApp באמצעות WAHA דורש גם Docker Desktop במצב Linux." FontSize="12" Foreground="#5C716B" TextWrapping="Wrap" Margin="0,9,0,0"/>
      </StackPanel>
     </StackPanel>
     <Border x:Name="LanResultPanel" Visibility="Collapsed" Background="White" BorderBrush="#DFE7E0" BorderThickness="1" CornerRadius="14" Padding="18" Margin="0,16,0,0">

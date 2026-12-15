@@ -219,6 +219,14 @@ await Check("wrong member bytes fail extraction and leave neither the member nor
  var root=PrivateSession.Create(Path.GetTempPath());await Refuse(()=>{p.Extract(TreeKind.App,root,_=>{},default,FullInstallerIntegrationTests.TestTarget);return Task.CompletedTask;});
  Assert(!Directory.EnumerateFiles(Path.Combine(root,"app","server")).Any());Directory.Delete(root,true);
 });
+await Check("Setup offers a newer stable installer only",()=>
+{
+ string? Offered(string tag,bool preview=false,bool draft=false,string name="Yahad.Setup.exe")=>
+     MainWindow.NewerStable(JsonSerializer.SerializeToElement(new{tag_name=tag,prerelease=preview,draft,assets=new[]{new{name}}}),"0.7.0");
+ Assert(Offered("v0.7.1")=="0.7.1"&&Offered("v0.7.0")==null&&Offered("v0.6.10")==null);
+ Assert(Offered("v0.8.0",true)==null&&Offered("v0.8.0",draft:true)==null&&Offered("v0.8.0",name:"other.exe")==null);
+ return Task.CompletedTask;
+});
 await Check("user installer enables existing real connector; only explicit test profile uses mock",()=>
 {
  var env=new Dictionary<string,string>();

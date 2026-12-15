@@ -33,6 +33,14 @@ stop the setup process, then run `npm run waha:start` and `npm start`.
 Docker Compose is required. Keep the WAHA volume across restarts. Existing
 Baileys data needs the [migration procedure](docs/WAHA.md).
 
+## Stable updates
+
+[Download the latest stable Windows installer](https://github.com/NehoraiHadad/yahad/releases/latest/download/Yahad.Setup.exe).
+The interactive installer checks for newer stable downloads when online. Existing
+Windows and Linux installations keep their update preferences and version pins.
+For the one-time move to WAHA on Raspberry Pi, Linux or Windows, follow the
+[upgrade instructions](docs/WAHA.md). Docker and fresh phone consent are required.
+
 ## Windows installer status
 
 New native installs use WAHA GOWS. Start Docker Desktop in Linux container mode

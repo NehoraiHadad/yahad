@@ -19,6 +19,7 @@ public partial class MainWindow:Window
         InitializeComponent();VersionBadge.Text=(SetupOperation.DisplayVersion() is {} version?version+" · ":"")+"Windows";this.uninstall=uninstall;Closing+=OnClosing;InitializeLan(lanChoices,existingAccess??(lanChoices is null&&HasExistingAccess()),lanCategory,homeNameLabel??(lanChoices is null?ReadHomeNameLabel():null));
         if(failureLog is not null)writeFailureLog=failureLog;
         InitializeUpdate(existingUpdate??ExistingInstallation.Present());
+        if(!uninstall&&lanChoices is null)Loaded+=CheckLatest;
         if(!uninstall&&existingUpdateProfile)RemovalEntry.Visibility=Visibility.Visible;
         if(uninstall)
         {
