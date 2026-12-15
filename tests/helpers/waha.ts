@@ -1,0 +1,197 @@
+import { randomBytes } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import Fastify from 'fastify';
+import type { Config } from '../../src/config.js';
+import { createApp } from '../../src/server.js';
+import { Store } from '../../src/store.js';
+
+export const allowed = '120363001@g.us',
+  hidden = '120363002@g.us';
+const now = Math.floor(Date.now() / 1000);
+export function message(
+  id: string,
+  text: string,
+  chat = allowed,
+  time = now,
+  content: Record<string, unknown> = { conversation: text },
+) {
+  return {
+    id: 'false_' + chat + '_' + id + '_123@lid',
+    from: chat,
+    fromMe: false,
+    timestamp: time,
+    body: text,
+    _data: { Info: { ID: id, Chat: chat, PushName: 'Synthetic' }, Message: content },
+  };
+}
+export async function fixture(upgrade = false) {
+  const dir = mkdtempSync(join(tmpdir(), 'yahad-waha-'));
+  const provider = Fastify();
+  const key = () => randomBytes(24).toString('hex');
+  const apiKey = key(),
+    hookKey = key();
+  const photo = message('photo', 'Garden', allowed, now, { imageMessage: { mimetype: 'image/jpeg' } });
+  const data = {
+    offline: false,
+    emptyCatalog: false,
+    initialStatus: 'WORKING',
+    starts: 0,
+    restarts: 0,
+    refreshes: 0,
+    qr: 0,
+    created: 0,
+    pulls: 0,
+    sends: 0,
+    photos: 0,
+    session: undefined as unknown,
+    rows: [
+      message('one', 'First'),
+      message('one', 'First'),
+      message('private', 'Private text', hidden),
+      photo,
+      message('restricted', 'Never display', allowed, now, { viewOnceMessage: {} }),
+      message('poll', '', allowed, now, {
+        pollCreationMessageV3: {
+          name: 'Which day?',
+          options: [{ optionName: 'Sun' }, { optionName: 'Mon' }],
+        },
+      }),
+    ],
+  };
+  provider.addHook('onRequest', async (req, reply) => {
+    if (req.headers['x-api-key'] !== apiKey) return reply.code(401).send();
+    if (data.offline) return reply.code(503).send();
+  });
+  provider.get('/api/server/version', async () => ({ engine: 'GOWS', version: '2026.11.1' }));
+  provider.get('/api/sessions/default', async (_, reply) => data.session ?? reply.code(404).send());
+  provider.post('/api/sessions', async (req) => {
+    data.created++;
+    data.session = {
+      config: (req.body as { config: unknown }).config,
+      status: data.initialStatus,
+      me: { id: '11@c.us' },
+    };
+    return data.session;
+  });
+  provider.get('/api/default/auth/qr', async () => {
+    data.qr++;
+    return { value: 'synthetic' };
+  });
+  provider.post('/api/sessions/default/restart', async () => {
+    data.restarts++;
+    Object.assign(data.session as object, { status: 'SCAN_QR_CODE' });
+    return data.session;
+  });
+  provider.post('/api/sessions/default/start', async () => {
+    data.starts++;
+    Object.assign(data.session as object, { status: 'WORKING' });
+    return data.session;
+  });
+  provider.post('/api/default/groups/refresh', async () => {
+    data.refreshes++;
+    return { success: true };
+  });
+  provider.get('/api/default/groups', async () =>
+    data.emptyCatalog
+      ? []
+      : [
+          { JID: allowed, Name: 'Shared room' },
+          { JID: hidden, Name: 'Private room' },
+        ],
+  );
+  provider.get<{ Params: { chat: string }; Querystring: Record<string, string> }>(
+    '/api/default/chats/:chat/messages',
+    async (req) => {
+      if (req.params.chat !== 'all') return [message('old', 'Older message', allowed, now - 500)];
+      data.pulls++;
+      const offset = Number(req.query.offset);
+      return data.rows.slice(offset, offset + Number(req.query.limit));
+    },
+  );
+  provider.get('/api/default/chats/:chat/messages/:id', async () => ({
+    ...photo,
+    media: { url: 'http://localhost:3000/api/files/default/photo.jpg' },
+  }));
+  provider.get('/api/files/default/photo.jpg', async (_, reply) =>
+    reply.type('image/jpeg').send(readFileSync('fixtures/garden.jpg')),
+  );
+  provider.post('/api/sendImage', async (req) => {
+    const { id, chatId, file } = req.body as {
+      id: string;
+      chatId: string;
+      file: { data: string; mimetype: string };
+    };
+    if (
+      file.mimetype !== 'image/jpeg' ||
+      !Buffer.from(file.data, 'base64').equals(readFileSync('fixtures/garden.jpg'))
+    )
+      throw new Error('Unexpected media');
+    data.photos++;
+    return { id: 'true_' + chatId + '_' + id + '_11@c.us' };
+  });
+  provider.post('/api/sendText', async (req) => {
+    const { id, chatId } = req.body as { id: string; chatId: string };
+    data.sends++;
+    return { id: 'true_' + chatId + '_' + id + '_11@c.us' };
+  });
+  const url = await provider.listen({ host: '127.0.0.1', port: 0 });
+  const config: Config = {
+    dataDir: dir,
+    masterKey: randomBytes(32),
+    connector: 'waha',
+    realAllowed: true,
+    waha: { url, apiKey, hookKey, callback: 'http://127.0.0.1/hooks/waha' },
+    host: '127.0.0.1',
+    port: 0,
+    origin: 'http://127.0.0.1',
+    secureCookie: false,
+    maxMedia: 16777216,
+    maxStorage: 67108864,
+    childIdleMs: 900000,
+    sessionMs: 3600000,
+    diagnosticsEnabled: false,
+  };
+  if (upgrade) config.wahaUpgrade = true;
+  const store = new Store(upgrade ? { ...config, connector: 'baileys' } : config);
+  const family = await store.createFamily(
+    'Test',
+    { name: 'Parent', password: key() },
+    { name: 'Child', password: key() },
+  );
+  const login = (id: string) =>
+    store.createSession(store.user(store.one('SELECT * FROM users WHERE id=?', id)));
+  const parent = login(family.parentId),
+    child = login(family.childId);
+  store.close();
+  let instance = await createApp(config);
+  return {
+    family,
+    parent,
+    child,
+    data,
+    config,
+    get store() { return instance.store; },
+    get app() {
+      return instance.app;
+    },
+    hook: () =>
+      instance.app.inject({
+        method: 'POST',
+        url: '/hooks/waha',
+        headers: { 'x-yahad-hook': hookKey },
+        payload: { event: 'message.any' },
+      }),
+    async restart() {
+      await instance.app.close();
+      if (upgrade) config.connector = 'waha';
+      instance = await createApp(config);
+    },
+    async close() {
+      await instance.app.close();
+      await provider.close();
+      rmSync(dir, { recursive: true, force: true });
+    },
+  };
+}

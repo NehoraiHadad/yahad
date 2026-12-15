@@ -223,6 +223,8 @@ internal sealed class UpgradeHost(InstallerState installed,UpgradeState state,Ac
             await service.StopAsync(CancellationToken.None);Advance("stopped");
             if(state.SchemaChanged)DatabaseBackup.Create(DataPath,Backup);
             Advance("backed_up");
+            // Provision the local API key while elevated. The parent initiates the actual switch.
+            NativeSetupHost.EnsureWahaKey();
             Point(to,from);Advance("switched");
             state=state with{HealthDeadlineUnix=UpgradeFiles.HealthDeadline()};
             await service.StartAsync(CancellationToken.None);Advance("started");

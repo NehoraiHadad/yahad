@@ -1,0 +1,27 @@
+name: yahad-waha
+services:
+  waha:
+    image: devlikeapro/waha:gows-2026.11.1@sha256:21fe3a3be3f500764ab7705609ad045e147845726423e896a90f7ba4ca179b76
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3100:3000"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      WHATSAPP_DEFAULT_ENGINE: GOWS
+      WAHA_API_KEY: ${WAHA_API_KEY:?Set a private WAHA_API_KEY}
+      WAHA_PRINT_QR: "false"
+      WAHA_LOG_LEVEL: error
+      WAHA_DASHBOARD_ENABLED: "false"
+      WHATSAPP_SWAGGER_ENABLED: "false"
+      WAHA_EVENTS_DOWNLOAD_MEDIA: "false"
+      WAHA_API_DOWNLOAD_MEDIA: "false"
+      WHATSAPP_FILES_LIFETIME: "180"
+    volumes:
+      - sessions:/app/.sessions
+    tmpfs:
+      - /tmp/whatsapp-files:size=128m,mode=1777
+    logging:
+      driver: "none"
+volumes:
+  sessions:

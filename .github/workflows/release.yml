@@ -3,6 +3,7 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - 'package.json'
       - '.github/workflows/release.yml'
       - '.github/release/**'
       - 'scripts/release*.mjs'

@@ -106,7 +106,7 @@ type Me = {
     name: string;
   };
   csrf: string;
-  connector: 'mock' | 'baileys';
+  connector: 'mock' | 'baileys' | 'waha';
   capabilities: Partial<Capabilities>;
   connection: string;
   idleMs: number | null;
@@ -962,7 +962,7 @@ function Chat({
                   הודעות קודמות
                 </button>
               )}
-              {results === null && <HistoryPanel key={current.id} groupId={current.id} />}
+              {results === null && <HistoryPanel localStore={me.connector === 'waha'} key={current.id} groupId={current.id} />}
               <div className="day-marker">
                 {results !== null ? `תוצאות חיפוש · ${results.length}` : 'השיחה שלנו'}
               </div>
@@ -1582,7 +1582,7 @@ function Composer({
           form.set('file', voice.ogg, 'voice.ogg');
         } else {
           form.set('file', file!, file!.name);
-          const kind = sticker ? undefined : await attachmentPreviewKind(file!);
+          const kind = sticker || caps.providerPreviews ? undefined : await attachmentPreviewKind(file!);
           if (kind) form.set('preview', await makePreview(file!, kind), 'preview.jpg');
         }
         requested = true;
@@ -2040,6 +2040,18 @@ function Parent({
             </div>
           </div>
         )}
+        {data?.wahaUpgrade && <section className="parent-connection-details">
+          <h3>מעבר ל־WAHA</h3>
+          <p>תחילה גבו את הנתונים והפעילו את WAHA במחשב עם Docker. ההיסטוריה המקומית תישמר בכפוף לחברות בקבוצות. יש לקשר שוב את אותו טלפון ולאשר מחדש את השיחות לילדים.</p>
+          {data.linked || data.state !== 'idle' ?
+            <p>אחרי שהשירות מוכן, נתקו את החשבון למטה עם שמירת ההיסטוריה ובדקו בטלפון שהמכשיר הישן הוסר.</p> :
+            <button className="outline-button" disabled={busy || overviewStale || !browserOnline}
+              onClick={async () => {
+                if (!window.confirm('לעבור ל־WAHA? הילדים ינותקו וכל הרשאות השיחות שלהם יאופסו.')) return;
+                const result = await act('/parent/migrate-waha', { resetChildAccess: true });
+                if (result.ok) window.location.reload();
+              }}>מעבר ל־WAHA ואיפוס הרשאות הילדים</button>}
+        </section>}
         {data && familyProgress(data).completed < 3 && <FamilyProgress data={data} busy={busy} stale={overviewStale} onAdd={() => setAddingChild(true)} onSelect={id => { setChild(id); setCreatedChild(''); }} />}
         <details className="parent-connection-details" open={connectionReadUnavailable || data?.state !== 'connected' || !!data?.disconnect}>
           <summary>חיבור החשבון <span>{!connectionReadUnavailable && data?.state === 'connected' && !data?.disconnect ? 'מחובר' : 'נדרשת בדיקה'}</span></summary>
@@ -2086,6 +2098,7 @@ function Parent({
                 {connectionPending ? (data?.state === 'qr' ? 'ממתינים לסריקת הקוד' : 'ממתינים לחיבור…') : me.connector === 'mock' ? 'הפעלת המתאם המדומה' : 'קישור החשבון'}
               </button>
             )}
+            {me.connector === 'waha' && <p>WAHA שומר עותק מקומי נוסף של השיחות ונתוני הקישור. אחרי ניתוק יש לבדוק בטלפון את רשימת המכשירים המקושרים.</p>}
             {data && <DisconnectPanel active={!!data.linked || data.state !== 'idle'} busy={busy}
               mock={me.connector === 'mock'} result={data.disconnect} history={data.disconnectHistory} onDisconnect={async () => {
                 setBusy(true);
@@ -2139,7 +2152,7 @@ function Parent({
           </p>
           <p>
             ההיסטוריה עלולה להיות חלקית, במיוחד לאחר ניתוק. אין הבטחה לשחזור מלא. שיחות קול ווידאו,
-            סקרים ותוכן חד־פעמי אינם נתמכים. גיבויים מוצפנים עשויים להכיל מידע שנמחק עד לסיום השמירה
+            הצבעה בסקרים ותוכן חד־פעמי אינם נתמכים. גיבויים מוצפנים עשויים להכיל מידע שנמחק עד לסיום השמירה
             המוגדרת.
           </p>
         </details>

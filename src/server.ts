@@ -667,7 +667,7 @@ export async function createApp(
       if (kind === 'audio') filename = 'voice.ogg';
       // Without our preview Baileys would make its own: FFmpeg for video, sharp/jimp
       // plus a plaintext temporary copy for images. A send never relies on that.
-      if (needsPreview(kind)) {
+      if (needsPreview(kind) && !service.connector(s.user.familyId).capabilities.providerPreviews) {
         if (!preview) throw new AppError(400, 'PREVIEW_REQUIRED');
         if (!validJpegPreview(preview)) throw new AppError(400, 'INVALID_PREVIEW');
       } else if (preview) throw new AppError(400, 'PREVIEW_UNEXPECTED');
@@ -838,6 +838,7 @@ export async function createApp(
       grants: store.all('SELECT user_id,group_id FROM grants WHERE family_id=?', f),
       state: service.states.get(f)?.state || 'idle',
       connector: config.connector,
+      wahaUpgrade: config.wahaUpgrade && config.connector === 'baileys',
       linked: !!store.one('SELECT linked FROM families WHERE id=?', f)?.linked,
       disconnect: store.one('SELECT value FROM instance_metadata WHERE key=?', 'disconnect:' + f)?.value || null,
       disconnectHistory: store.one('SELECT value FROM instance_metadata WHERE key=?', 'disconnect-history:' + f)?.value || null,
@@ -879,6 +880,23 @@ export async function createApp(
       state: state?.state || 'idle',
       qr: state?.qr ? await QRCode.toDataURL(state.qr, { margin: 2, width: 280 }) : null,
     };
+  });
+  if ((config.connector === 'waha' || config.wahaUpgrade) && config.waha?.callback && config.waha.hookKey) {
+    const key = Buffer.from(config.waha.hookKey);
+    // No browser session here. Notifications only wake an authenticated REST pull.
+    app.post('/hooks/waha', { bodyLimit: 2 ** 20 }, async req => {
+      const supplied = Buffer.from(String(req.headers['x-yahad-hook'] ?? ''));
+      if (req.headers.origin || supplied.length !== key.length || !timingSafeEqual(supplied, key))
+        throw deny();
+      for (const connector of service.connectors.values()) connector.wake?.();
+      return { ok: true };
+    });
+  }
+  app.post('/api/parent/migrate-waha', async req => {
+    parent(req.session);
+    z.object({ resetChildAccess: z.literal(true) }).strict().parse(req.body);
+    await service.migrateWaha(req.session.user.familyId, req.session.sid);
+    return { ok: true };
   });
   app.post('/api/parent/connect', async (req) => {
     parent(req.session);
