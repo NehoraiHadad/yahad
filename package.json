@@ -27,7 +27,7 @@
     "release:publish": "node scripts/release-windows.mjs publish",
     "test:waha-ui": "npm run build && node --import tsx tests/waha-browser.ts",
     "setup:waha": "node --import tsx scripts/setup.ts --waha --web",
-    "waha:start": "docker compose --env-file .env -f deploy/waha.compose.yaml up -d"
+    "waha:start": "bash deploy/waha-compose.sh --env-file .env up -d"
   },
   "dependencies": {
     "@fastify/cookie": "11.0.2",

@@ -9,7 +9,7 @@ cleanup() {
   rm -rf "$tmp"
 }
 trap cleanup EXIT
-image=$(WAHA_API_KEY=unused docker compose -f deploy/waha.compose.yaml config --images)
+image=$(WAHA_API_KEY=unused bash deploy/waha-compose.sh config --images)
 node_modules/.bin/esbuild tests/waha-offline.ts --bundle --platform=node --format=esm --target=node24 \
   --external:sharp --external:jimp --external:audio-decode --external:link-preview-js \
   '--banner:js=import{createRequire as makeRequire}from"node:module";const require=makeRequire(import.meta.url);' \
