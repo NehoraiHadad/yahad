@@ -403,13 +403,13 @@ internal static class FullInstallerIntegrationTests
         });
         await check("installer partial cleanup recognizes only exact generated record names with canonical nonces",()=>
         {
-            Assert(FullInstallerResidue.Metadata.SequenceEqual(new[]{"installer-state.json","upgrade-state.json","installed.json","home-network.json","home-name.json","lan-preparation.json","setup-capability.json","master-key"}));
+            Assert(FullInstallerResidue.Metadata.SequenceEqual(new[]{"installer-state.json","upgrade-state.json","installed.json","home-network.json","home-name.json","lan-preparation.json","setup-capability.json","waha.keys","master-key"}));
             foreach(var name in FullInstallerResidue.Metadata)
             {
                 Assert(FullInstallerResidue.IsOwnedName(name+".partial-"+new string('a',32)));
                 foreach(var suffix in new[]{"../data",new string('A',32),Guid.NewGuid().ToString("D"),""})Assert(!FullInstallerResidue.IsOwnedName(name+".partial-"+suffix));
             }
-            foreach(var other in new[]{"activation.json","pending.json","epoch.json","bootstrap.json","process.lock"})Assert(!FullInstallerResidue.IsOwnedName(other+".partial-"+new string('a',32)));return Task.CompletedTask;
+            foreach(var other in new[]{"activation.json","pending.json","epoch.json","bootstrap.json","process.lock","waha.keys.bak","waha.key"})Assert(!FullInstallerResidue.IsOwnedName(other+".partial-"+new string('a',32)));return Task.CompletedTask;
         });
         await check("installer failure codes name upgrade and changed-target refusals",()=>
         {
