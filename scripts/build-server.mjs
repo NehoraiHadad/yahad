@@ -45,8 +45,10 @@ const fail = message => { throw new Error('Server bundle refused: ' + message); 
 // script, so a caller deleting the build tree right after exit races a still-running
 // esbuild.exe that Windows refuses to delete. The CLI shim waits for the binary.
 const cli = createRequire(join(root, 'package.json')).resolve('esbuild/bin/esbuild');
+// npm may replace the JavaScript shim with a native esbuild binary on Unix.
+const shim = readFileSync(cli).subarray(0, 2).toString() === '#!';
 const esbuild = args => {
-  const run = spawnSync(process.execPath, [cli, ...args], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] });
+  const run = spawnSync(shim ? process.execPath : cli, shim ? [cli, ...args] : args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] });
   if (run.error || run.status !== 0) fail(`esbuild exited ${run.status ?? run.error}`);
   return run.stdout;
 };

@@ -221,7 +221,11 @@ await Check("wrong member bytes fail extraction and leave neither the member nor
 });
 await Check("user installer enables existing real connector; only explicit test profile uses mock",()=>
 {
- Assert(InstalledLaunch.Connector=="baileys"&&InstalledLaunch.ConnectorApproval=="I_APPROVE_UNOFFICIAL_LINK");
+ var env=new Dictionary<string,string>();
+ InstalledLaunch.ApplyWaha(env,Encoding.ASCII.GetBytes(new string('A',64)));
+ Assert(env["CONNECTOR"]=="waha"&&env["WAHA_API_KEY"]==new string('A',64));
+ Assert(!env.ContainsKey("WAHA_CALLBACK_URL"));
+ Assert(InstalledLaunch.Connector=="waha"&&InstalledLaunch.ConnectorApproval=="I_APPROVE_UNOFFICIAL_LINK");
  return Task.CompletedTask;
 });
 await Check("removal defaults to keeping data and full removal requires exact explicit confirmation",()=>

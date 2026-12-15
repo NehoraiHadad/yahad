@@ -13,6 +13,7 @@ import { GroupPhotoCache } from './group-photos.js';
 import { randomUUID, randomBytes } from 'node:crypto';
 import { Store, type User } from './store.js';
 import { MockConnector } from './connectors/mock.js';
+import { WahaConnector } from './connectors/waha.js';
 import { BaileysConnector } from './connectors/baileys.js';
 import { HistoryTracker } from './history.js';
 import { classifyFailure } from './diagnostics.js';
@@ -101,12 +102,36 @@ export class ChatService {
     this.connectionOps.add(f);
     try { await this.connectFamily(f); } finally { this.connectionOps.delete(f); }
   }
+  private createConnector(f: string, hooks: ConnectorHooks): Connector {
+    if (this.factory) return this.factory(hooks);
+    const config = this.store.config;
+    switch (config.connector) {
+      case 'mock': return new MockConnector(hooks);
+      case 'waha': {
+        if (!config.waha) throw new AppError(409, 'CONNECT_FAILED');
+        const knownGroups = () => this.store.groups(f)
+          .filter(g => conversationKind(g.id) === 'group').map(g => g.id);
+        return new WahaConnector(hooks, config.waha, knownGroups);
+      }
+      case 'baileys': {
+        const budget = this.ingestionBudgets.get(f) ?? { active: 0 };
+        this.ingestionBudgets.set(f, budget);
+        return new BaileysConnector(hooks, undefined, budget);
+      }
+    }
+  }
   private async connectFamily(f: string) {
     if (this.store.one('SELECT value FROM instance_metadata WHERE key=?', 'disconnect-history:' + f)?.value === 'deleting')
       throw new AppError(409, 'DELETION_INCOMPLETE');
+    const config = this.store.config;
+    if (config.connector === 'waha' && (!config.realAllowed || !config.waha ||
+        this.store.all('SELECT id FROM families').length !== 1))
+      throw new AppError(409, 'CONNECT_FAILED');
     const resetAuth = this.states.get(f)?.state === 'needs_pairing';
     if (this.connectors.has(f)) {
       const state = this.states.get(f)?.state;
+      const existing = this.connectors.get(f);
+      if (state === 'conflict' && existing?.retryPairing) return existing.retryPairing();
       if (state === 'needs_pairing' || state === 'conflict' || state === 'idle') {
         this.photos.clear(this.connectors.get(f)!);
         await this.connectors.get(f)!.stop();
@@ -183,13 +208,7 @@ export class ChatService {
     if (resetAuth) {
       this.store.run('DELETE FROM auth WHERE family_id=?', f);
     }
-    let ingestionBudget=this.ingestionBudgets.get(f);
-    if(!ingestionBudget){ingestionBudget={active:0};this.ingestionBudgets.set(f,ingestionBudget);}
-    const c =
-      this.factory?.(hooks) ||
-      (this.store.config.connector === 'mock'
-        ? new MockConnector(hooks)
-        : new BaileysConnector(hooks,undefined,ingestionBudget));
+    const c = this.createConnector(f, hooks);
     this.connectors.set(f, c);
     this.store.run('UPDATE families SET linked=1 WHERE id=?', f);
     try {
@@ -257,6 +276,8 @@ export class ChatService {
   }
   historyStatus(f: string,g: string) {
     const c=this.connectors.get(f);
+    if (c?.capabilities.storedHistory)
+      return this.histories.view(f,g,this.states.get(f)?.state === 'connected' ? undefined : 'offline');
     let reason = !c || this.states.get(f)?.state !== 'connected' ? 'offline' :
       !c.capabilities.historyRequest || !c.historyAnchor ? 'unsupported' : undefined;
     const anchor = !reason ? this.histories.anchor(f,g,m=>c!.historyAnchor!(g,m)) : undefined;
@@ -269,22 +290,29 @@ export class ChatService {
     if (!status.requestable) return status;
     const c=this.connector(f), generation=this.generations.get(f), key=this.store.groupKey(f,g).toString('hex');
     if((this.historyCalls.get(c)||0)>=2)throw new AppError(429,'HISTORY_WAIT');
-    const anchor=this.histories.anchor(f,g,m=>c.historyAnchor!(g,m)).message;
-    if (!anchor) return this.historyStatus(f,g);
+    const anchor=this.histories.anchor(f,g,m=>c.capabilities.storedHistory || c.historyAnchor!(g,m)).message;
+    if (!anchor && !c.capabilities.storedHistory) return this.historyStatus(f,g);
     const recent=(this.historyRates.get(f)||[]).filter(time=>time>Date.now()-60000);
     if(recent.length>=6)throw new AppError(429,'HISTORY_WAIT');
     let request: ReturnType<HistoryTracker['begin']>;
     try { request=this.histories.begin(f,g); } catch { throw new AppError(429,'HISTORY_WAIT'); }
     if (!request) return this.historyStatus(f,g);
     this.historyRates.set(f,[...recent,Date.now()]);
-    const {state,attempt}=request;
+    const {state,attempt}=request, storedBefore=state.stored;
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       this.historyCalls.set(c,(this.historyCalls.get(c)||0)+1);
       const operation=Promise.resolve().then(()=>c.history(g,anchor)).finally(()=>this.historyCalls.set(c,Math.max(0,(this.historyCalls.get(c)||1)-1)));
       const id=await Promise.race([operation,new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(new Error('timeout')),10000);})]);
       if (generation!==this.generations.get(f) || !this.store.retained(f,g) || this.store.groupKey(f,g).toString('hex')!==key) throw deny();
-      if (state.attempt===attempt && state.phase==='requesting') {
+      if (state.attempt===attempt && state.phase==='requesting' && typeof id==='object') {
+        // A store read has finished. No phone request, provider ID or future event to correlate.
+        state.received+=id.processed;
+        state.processed+=id.processed;
+        state.requestStored=state.stored-storedBefore;
+        state.phase='partial';
+        state.attempt=undefined; state.deadline=undefined; state.early=undefined;
+      } else if (state.attempt===attempt && state.phase==='requesting') {
         if (typeof id!=='string' || !id || id.length>256) throw new Error('request');
         state.providerId=id; state.phase='waiting'; state.deadline=Date.now()+45000;
         const early=state.early?.find(x=>x.id===id);
@@ -328,6 +356,7 @@ export class ChatService {
     }
     const existing = this.store.getMessage(f, g, input.id);
     if (existing?.deleted) return;
+    if (existing?.restricted && !input.deleted) return;
     if (input.restricted) {
       clearPendingReactions(this.store,f,g,input.id);
       clearPollVotes(this.store,f,g,input.id);
@@ -343,8 +372,6 @@ export class ChatService {
       this.update(f, g, input.id, { deleted: true, text: '' });
       return;
     }
-    // Never recover content that a prior provider envelope marked temporary.
-    if (existing?.restricted) return;
     if(existing?.kind==='poll' && input.kind==='poll' && !input.edited && !existing.edited && existing.text===input.text &&
       JSON.stringify(existing.poll?.options)===JSON.stringify(input.poll?.options)){
       let changed=false;
@@ -399,7 +426,8 @@ export class ChatService {
       existing.status !== 'pending' &&
       existing.status !== 'failed' &&
       !(existing.status === 'unknown' && confirmedSend(input.status)) &&
-      (!input.fromMe || !!existing.raw || readOnlyKind(existing.kind))
+      (!input.fromMe || !!existing.raw || readOnlyKind(existing.kind) ||
+        (this.store.config.connector === 'waha' && existing.status === input.status))
     )
       return;
     const key = this.store.groupKey(f, g).toString('hex');

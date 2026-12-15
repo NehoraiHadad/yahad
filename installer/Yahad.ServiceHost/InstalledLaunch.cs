@@ -15,7 +15,15 @@ internal static class InstalledLaunch
     // remains unlinked until its authenticated parent uses POST /api/parent/connect
     // in the existing web UI (origin + CSRF checked). Linked families retain their
     // previously requested reconnect behavior. No native QR/account setup is added.
-    internal const string Connector="baileys",ConnectorApproval="I_APPROVE_UNOFFICIAL_LINK";
+    internal const string Connector="waha",ConnectorApproval="I_APPROVE_UNOFFICIAL_LINK";
+    internal const string WahaSecret="waha.keys";
+    internal static void ApplyWaha(Dictionary<string,string> environment,byte[] keys)
+    {
+        if(keys.Length!=64||!keys.All(b=>char.IsAsciiHexDigit((char)b)))throw new IOException("INVALID_WAHA_KEYS");
+        environment["CONNECTOR"]=Connector;
+        environment["WAHA_API_KEY"]=System.Text.Encoding.ASCII.GetString(keys,0,64);
+        environment["WAHA_URL"]="http://127.0.0.1:3100";
+    }
     internal static int Run()
     {
         ServiceController? controller=null;
@@ -162,6 +170,10 @@ internal sealed class InstalledLaunchResolver:IServiceStartAuthorizer
             var environment=new Dictionary<string,string>{{"HOST","127.0.0.1"},{"PORT",config.Port.ToString(System.Globalization.CultureInfo.InvariantCulture)},
                 {"APP_ORIGIN",origin.GetLeftPart(UriPartial.Authority)},{"COOKIE_SECURE",origin.Scheme=="https"?"true":"false"},{"DATA_DIR",data},{"MASTER_KEY_FILE",key},
                 {"CONNECTOR",InstalledLaunch.Connector},{"ALLOW_REAL_WHATSAPP",InstalledLaunch.ConnectorApproval},{"SETUP_CAPABILITY_FILE",Path.Combine(state,"Secrets","setup-capability.json")}};
+            // A pre-WAHA installation keeps its original data owner until migrated.
+            var wahaKeys=Path.Combine(state,"Secrets",InstalledLaunch.WahaSecret);
+            if(File.Exists(wahaKeys))InstalledLaunch.ApplyWaha(environment,NativeInstallFiles.ReadRecord(wahaKeys,64));
+            else environment["CONNECTOR"]="baileys";
             if(origin.Scheme=="https"&&NetworkPlan.IsPrivateLanV4(origin.Host))
             {
                 // The capabilities come from the app tree verified above, never from a path a record names.

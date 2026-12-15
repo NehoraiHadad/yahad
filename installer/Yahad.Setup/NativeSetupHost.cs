@@ -165,6 +165,11 @@ internal sealed class NativeSetupHost(InstallPackage? package,UpdateSetupChoice?
         EnsureDirectory(Path.Combine(InstallLocations.State,"datasets"));EnsureDirectory(Dataset);EnsureDirectory(DataPath,DataAcl);
         EnsureDirectory(Path.Combine(InstallLocations.State,"temporary"),DataAcl);EnsureDirectory(Secrets);
         if(!File.Exists(MasterKey))NativeInstallFiles.PublishNew(MasterKey,Encoding.UTF8.GetBytes(Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))));
+        // Bind new datasets to a dedicated local WAHA instance. On recovery,
+        // never rotate a key that has already been provisioned.
+        var wahaKeys=Path.Combine(Secrets,InstalledLaunch.WahaSecret);
+        if(!File.Exists(InstallLocations.LaunchFile)&&!File.Exists(wahaKeys))
+            NativeInstallFiles.PublishNew(wahaKeys,Encoding.ASCII.GetBytes(Convert.ToHexString(RandomNumberGenerator.GetBytes(32))));
         // A kept installation keeps its launch file.
         if(!File.Exists(InstallLocations.LaunchFile))NativeInstallFiles.PublishNew(InstallLocations.LaunchFile,InstalledLaunch.Encode(new(1,state!.InstallationId,state.DataId,state.Port,"http://127.0.0.1:"+state.Port)));
         RenewCapability();

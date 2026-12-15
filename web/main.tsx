@@ -106,7 +106,7 @@ type Me = {
     name: string;
   };
   csrf: string;
-  connector: 'mock' | 'baileys';
+  connector: 'mock' | 'baileys' | 'waha';
   capabilities: Partial<Capabilities>;
   connection: string;
   idleMs: number | null;
@@ -962,7 +962,7 @@ function Chat({
                   הודעות קודמות
                 </button>
               )}
-              {results === null && <HistoryPanel key={current.id} groupId={current.id} />}
+              {results === null && <HistoryPanel localStore={me.connector === 'waha'} key={current.id} groupId={current.id} />}
               <div className="day-marker">
                 {results !== null ? `תוצאות חיפוש · ${results.length}` : 'השיחה שלנו'}
               </div>
@@ -1582,7 +1582,7 @@ function Composer({
           form.set('file', voice.ogg, 'voice.ogg');
         } else {
           form.set('file', file!, file!.name);
-          const kind = sticker ? undefined : await attachmentPreviewKind(file!);
+          const kind = sticker || caps.providerPreviews ? undefined : await attachmentPreviewKind(file!);
           if (kind) form.set('preview', await makePreview(file!, kind), 'preview.jpg');
         }
         requested = true;
@@ -2086,6 +2086,7 @@ function Parent({
                 {connectionPending ? (data?.state === 'qr' ? 'ממתינים לסריקת הקוד' : 'ממתינים לחיבור…') : me.connector === 'mock' ? 'הפעלת המתאם המדומה' : 'קישור החשבון'}
               </button>
             )}
+            {me.connector === 'waha' && <p>WAHA שומר עותק מקומי נוסף של השיחות ונתוני הקישור. אחרי ניתוק יש לבדוק בטלפון את רשימת המכשירים המקושרים.</p>}
             {data && <DisconnectPanel active={!!data.linked || data.state !== 'idle'} busy={busy}
               mock={me.connector === 'mock'} result={data.disconnect} history={data.disconnectHistory} onDisconnect={async () => {
                 setBusy(true);
@@ -2139,7 +2140,7 @@ function Parent({
           </p>
           <p>
             ההיסטוריה עלולה להיות חלקית, במיוחד לאחר ניתוק. אין הבטחה לשחזור מלא. שיחות קול ווידאו,
-            סקרים ותוכן חד־פעמי אינם נתמכים. גיבויים מוצפנים עשויים להכיל מידע שנמחק עד לסיום השמירה
+            הצבעה בסקרים ותוכן חד־פעמי אינם נתמכים. גיבויים מוצפנים עשויים להכיל מידע שנמחק עד לסיום השמירה
             המוגדרת.
           </p>
         </details>

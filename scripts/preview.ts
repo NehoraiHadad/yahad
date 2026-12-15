@@ -6,7 +6,7 @@ import { resolve } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { createApp } from '../src/server.js';
 import type { Config } from '../src/config.js';
-if (process.env.NODE_ENV === 'production' || process.env.CONNECTOR === 'baileys')
+if (process.env.NODE_ENV === 'production' || (process.env.CONNECTOR && process.env.CONNECTOR !== 'mock'))
   throw new Error('QA harness is mock-only and never for production');
 const firstRun = process.env.QA_FIRST_RUN === '1';
 const dataDir = resolve(firstRun ? '.local/qa-first-run' : '.local/qa-data');

@@ -1,0 +1,84 @@
+name: Windows WAHA beta
+on:
+  push:
+    branches: [beta/0.7.0-beta.1]
+permissions:
+  contents: write
+concurrency: windows-waha-beta-1
+jobs:
+  package:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    env:
+      DOTNET_SDK_VERSION: 10.0.403
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+    steps:
+      - name: Check out exact source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Fetch pinned build tools
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force .local/tools, .local/downloads | Out-Null
+          # The one Node pin: the same archive the release payload vendors.
+          $node = (Get-Content installer/windows/dependency-pins.json -Raw | ConvertFrom-Json).node
+          $zip = ".local/downloads/$($node.archive.name)"
+          Invoke-WebRequest $node.archive.url -OutFile $zip
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $node.archive.sha256) { throw 'Node archive checksum' }
+          Expand-Archive $zip .local/tools
+          $root = ($node.files | Where-Object directoryPath -eq 'node.exe').archivePath -replace '/node\.exe$', ''
+          if (!(Test-Path -LiteralPath ".local/tools/$root/node.exe" -PathType Leaf)) { throw "The Node archive has no $root/node.exe" }
+          "NODE_DIRECTORY=.local/tools/$root" >> $env:GITHUB_ENV
+          Invoke-WebRequest 'https://builds.dotnet.microsoft.com/dotnet/scripts/v1/dotnet-install.ps1' -OutFile .local/downloads/dotnet-install.ps1
+          & .local/downloads/dotnet-install.ps1 -Version $env:DOTNET_SDK_VERSION -InstallDir .local/tools/dotnet -NoPath
+      - name: Fetch pinned vendors
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pins = Get-Content installer/windows/dependency-pins.json -Raw | ConvertFrom-Json
+          $d = '.local/downloads'
+          $source = $pins.sources.caddy
+          Invoke-WebRequest $source.archive.url -OutFile "$d/caddy-archive"
+          Invoke-WebRequest $source.checksums.url -OutFile "$d/caddy-checksums"
+          python -m installer.windows.dependencies stage --caddy-archive "$d/caddy-archive" --caddy-checksums "$d/caddy-checksums" --output .local/vendors
+          if ($LASTEXITCODE -ne 0) { throw 'Vendor staging failed' }
+      # Online, once: fills the npm cache that every package build's offline restore
+      # (installer/windows/prepare_core_fixture.py) reads, as the README's build machine does.
+      - name: Fill the npm cache from the lockfile
+        shell: pwsh
+        run: |
+          $node = $env:NODE_DIRECTORY
+          & "$node/node.exe" "$node/node_modules/npm/bin/npm-cli.js" ci --ignore-scripts --cache .local/npm-cache --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw 'npm ci failed' }
+      - name: Build offline Windows setup and include the WAHA launcher
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & ./installer/package.ps1 -NodeDirectory $env:NODE_DIRECTORY -NpmCache .local/npm-cache -VendorDirectory .local/vendors -DotNet "$PWD/.local/tools/dotnet/dotnet.exe" -ReleaseKey installer/release-key.spki -Output "$PWD/.local/beta-build"
+          if ($LASTEXITCODE -ne 0) { throw 'Setup build failed' }
+          $stage = '.local/beta-build/setup'
+          New-Item -ItemType Directory "$stage/installer","$stage/deploy" | Out-Null
+          Copy-Item installer/start-waha.ps1 "$stage/installer/"
+          Copy-Item deploy/waha.compose.yaml "$stage/deploy/"
+          Copy-Item docs/WAHA.md $stage
+          Compress-Archive "$stage/*" .local/Yahad-0.7.0-beta.1-win-x64.zip
+      - name: Publish manual prerelease
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $zip = '.local/Yahad-0.7.0-beta.1-win-x64.zip'
+          $digest = (Get-FileHash $zip -Algorithm SHA256).Hash
+          $notes = @"
+          בדיקה מבודדת על Windows x64 נקי בלבד עם Docker Desktop במצב Linux. אין לשדרג התקנה משפחתית קיימת. חלצו את כל הקבצים, הפעילו Yahad.Setup.exe ואז הריצו installer/start-waha.ps1 כמנהל. פתחו את מסך ההורה לחיבור חשבון בדיקה. המתקין מציג גרסה פנימית 0.6.11. החיבור לחשבון אמיתי טרם נבדק. הגרסה אינה מיועדת לעדכון אוטומטי.
+
+          SHA256 $digest
+          "@
+          gh release create v0.7.0-beta.1 $zip --target $env:GITHUB_SHA --prerelease --latest=false --title "יחד 0.7.0-beta.1 — WAHA GOWS" --notes $notes

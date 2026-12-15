@@ -1,6 +1,6 @@
 {
   "name": "yachad-family-chat",
-  "version": "0.6.10",
+  "version": "0.6.11",
   "private": true,
   "type": "module",
   "yahadInfrastructureContract": 1,
@@ -24,7 +24,10 @@
     "test:updater": "python3 -m unittest discover -s tests -p 'test_*.py' -v",
     "release": "node scripts/release.mjs",
     "windows:install": "node scripts/release-windows.mjs install",
-    "release:publish": "node scripts/release-windows.mjs publish"
+    "release:publish": "node scripts/release-windows.mjs publish",
+    "test:waha-ui": "npm run build && node --import tsx tests/waha-browser.ts",
+    "setup:waha": "node --import tsx scripts/setup.ts --waha --web",
+    "waha:start": "docker compose --env-file .env -f deploy/waha.compose.yaml up -d"
   },
   "dependencies": {
     "@fastify/cookie": "11.0.2",
@@ -48,6 +51,7 @@
     "@types/react-dom": "19.2.2",
     "esbuild": "0.25.12",
     "lucide-react": "0.468.0",
+    "playwright-core": "1.66.0",
     "react": "19.2.0",
     "react-dom": "19.2.0",
     "typescript": "5.9.3",

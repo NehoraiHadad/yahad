@@ -3,6 +3,8 @@
 ממשק משפחתי ל־WhatsApp, עם חשבון הורה, הרשאות לילדים ושמירת מידע מקומית מוצפנת.
 זהו פרויקט קוד פתוח: אפשר לעבוד ישירות מהמקור ולבנות בעצמכם. קובץ התקנה מוכן הוא אפשרות נוספת.
 
+[התקנת WAHA עם GOWS, מפת חיבורי WhatsApp והעברה מגיבוי](docs/WAHA.md)
+
 ## Start from source
 
 Install Git and **Node.js 24.x with npm**, then:
@@ -25,7 +27,17 @@ all interfaces: use an isolated development environment. It refuses real WhatsAp
 For a normal service, use the [installation guide](docs/INSTALL.md); never expose
 the QA preview as a family service.
 
+For a fresh single-family WhatsApp installation, use `npm run setup:waha` after
+the build. This selects an unofficial WhatsApp integration. Finish parent setup,
+stop the setup process, then run `npm run waha:start` and `npm start`.
+Docker Compose is required. Keep the WAHA volume across restarts. Existing
+Baileys data needs the [migration procedure](docs/WAHA.md).
+
 ## Windows installer status
+
+New native installs use WAHA GOWS. Start Docker Desktop in Linux container mode
+and run `installer/start-waha.ps1` as administrator after installation. The
+installer does not bundle Docker or the WAHA image.
 
 The native Windows installer and updater are under active development. Build tools
 are included, but isolated tests do not establish successful installation on a
