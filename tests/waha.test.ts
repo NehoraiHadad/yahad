@@ -279,3 +279,47 @@ test('managed Baileys upgrade requires a disconnected account, empty WAHA and ex
   assert.equal(f.store.getMessage(id, allowed, 'old')?.text, 'Retained');
   assert.equal(f.data.created, 0);
 });
+
+test('linked migration stages only the same phone and keeps the old family usable through failure', async t => {
+  const f = await fixture(true);
+  t.after(() => f.close());
+  const id = f.family.familyId;
+  const creds = JSON.stringify({ me: { id: '11:3@s.whatsapp.net' } });
+  f.store.authSet(id, 'creds', creds);
+  f.store.run('UPDATE families SET linked=1');
+  f.store.syncGroups(id, [{ id: allowed, title: 'Room' }]);
+  f.store.grant(id, f.family.childId, allowed, true);
+  const step = (cancel = false, user = f.parent) => f.app.inject({
+    method: 'POST', url: '/api/parent/migrate-waha',
+    payload: cancel ? { cancel: true } : { resetChildAccess: true },
+    headers: { origin: f.config.origin, cookie: 'sid=' + user.sid, 'x-csrf-token': user.csrf },
+  });
+  f.data.initialStatus = 'SCAN_QR_CODE';
+  assert.equal((await step()).json().pending, true);
+  assert.match((await step()).json().qr, /^data:image\/png/);
+  assert.equal((await step(false, f.child)).statusCode, 403);
+  f.data.offline = true;
+  assert.equal((await step()).statusCode, 502);
+  f.data.offline = false;
+  Object.assign(f.data.session as object, { status: 'WORKING', me: { id: '12@c.us' } });
+  assert.equal((await step()).json().mismatch, true);
+  assert.equal(f.data.pulls, 0);
+  assert.equal(f.config.connector, 'baileys');
+  assert.equal(f.store.authGet(id, 'creds'), creds);
+  assert.ok(f.store.allowed(f.store.session(f.child.sid)!.user, allowed));
+  assert.equal((await step(true)).json().cancelled, true);
+  assert.equal(f.data.session, undefined);
+  f.data.initialStatus = 'WORKING';
+  assert.equal((await step()).json().pending, true);
+  f.data.emptyCatalog = true;
+  assert.equal((await step()).statusCode, 502);
+  assert.equal(f.store.authGet(id, 'creds'), creds);
+  f.data.emptyCatalog = false;
+  assert.equal((await step()).json().ok, true);
+  assert.equal(f.store.authGet(id, 'creds'), undefined);
+  assert.equal(f.store.authGet(id, 'waha:account'), '11@c.us');
+  assert.equal(f.store.session(f.child.sid), undefined);
+  await f.restart();
+  assert.equal(f.config.connector, 'waha');
+  assert.equal(f.data.created, 2);
+});

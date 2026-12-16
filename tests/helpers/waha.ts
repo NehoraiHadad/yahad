@@ -66,6 +66,7 @@ export async function fixture(upgrade = false) {
   });
   provider.get('/api/server/version', async () => ({ engine: 'GOWS', version: '2026.11.1' }));
   provider.get('/api/sessions/default', async (_, reply) => data.session ?? reply.code(404).send());
+  provider.delete('/api/sessions/default', async () => { data.session = undefined; return {}; });
   provider.post('/api/sessions', async (req) => {
     data.created++;
     data.session = {

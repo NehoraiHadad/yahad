@@ -28,7 +28,8 @@ import uuid
 BASE_SHA256 = 'f269352cadc965237f5e48ab2c7c9e5fdddb2ae6482bedb273f8afb9f4df78e5'
 SUPERVISOR_SHA256 = 'a432cb808d9e56a58e87684e8899b00667949c3acef68ed3a2d4beb65065291e'
 TRANSPORT_SHA256 = 'c95f90509bcf4d38738e89b78b54a439f1e529b56fdec18f31677dd30fd83011'
-INITIAL_WORKER_SHA256 = '2c40275fc1ed518864cc8f6a53d2f2cff2b388a59ee204b7ff0d89eb0ba6ed78'
+PREVIOUS_WORKER_SHA256 = '2c40275fc1ed518864cc8f6a53d2f2cff2b388a59ee204b7ff0d89eb0ba6ed78'
+INITIAL_WORKER_SHA256 = '9fea909dd15ff33e5a48a984ac3a4327ea8959a5c35d2018c22df3c581afd0da'
 INITIAL_RUNTIME_VERSION = '1.0.1'
 SUPERVISOR = '/usr/local/lib/yachad-updater/updater-supervisor.py'
 TRANSPORT = '/usr/local/lib/yachad-updater/updater-transport.py'
@@ -306,7 +307,7 @@ class Bootstrap(base.Bootstrap):
             state, helpers = self.state(), self.helpers()
             old, previous = self.read_file(self.path(TARGET), limit=MAX_SOURCE)
             digest = hashlib.sha256(old).hexdigest()
-            if digest not in (OLD_SHA256, DIRECT_WORKER_SHA256, INITIAL_WORKER_SHA256, LAUNCHER_SHA256):
+            if digest not in (OLD_SHA256, DIRECT_WORKER_SHA256, PREVIOUS_WORKER_SHA256, INITIAL_WORKER_SHA256, LAUNCHER_SHA256):
                 raise UpgradeError('Worker is not an exact reviewed direct worker or this HTTPS launcher; preserved')
             schedulers = self.quiet(allow_schedulers=True)
             if digest == LAUNCHER_SHA256:

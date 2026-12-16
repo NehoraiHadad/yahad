@@ -6,4 +6,5 @@
     <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
   </PropertyGroup>
   <ItemGroup><ProjectReference Include="../Yahad.Install.Core/Yahad.Install.Core.csproj" /><ProjectReference Include="../Yahad.ServiceHost/Yahad.ServiceHost.csproj"/><InternalsVisibleTo Include="Yahad.FirstInstall.Tests"/></ItemGroup>
+  <ItemGroup><EmbeddedResource Include="../../deploy/waha.compose.yaml" LogicalName="waha.compose.yaml" /></ItemGroup>
 </Project>

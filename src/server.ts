@@ -15,7 +15,7 @@ import { normalizeAccountName, accountNameKey } from './account-name.js';
 import QRCode from 'qrcode';
 import { hash, verifyPassword, passwordHash } from './crypto.js';
 import { timingSafeEqual, randomUUID, randomBytes } from 'node:crypto';
-import type { Config } from './config.js';
+import { refreshManagedWaha, type Config } from './config.js';
 import { parseAdditionalOrigins } from './allowed-origins.js';
 import { Store, type Session } from './store.js';
 import { UsageError } from './usage.js';
@@ -827,6 +827,7 @@ export async function createApp(
     const s = req.session;
     parent(s);
     const f = s.user.familyId;
+    refreshManagedWaha(config);
     return {
       children: store
         .all('SELECT id,name FROM users WHERE family_id=? AND role=?', f, 'child')
@@ -838,6 +839,7 @@ export async function createApp(
       grants: store.all('SELECT user_id,group_id FROM grants WHERE family_id=?', f),
       state: service.states.get(f)?.state || 'idle',
       connector: config.connector,
+      wahaPreparing: config.managedWaha && !config.waha,
       wahaUpgrade: config.wahaUpgrade && config.connector === 'baileys',
       linked: !!store.one('SELECT linked FROM families WHERE id=?', f)?.linked,
       disconnect: store.one('SELECT value FROM instance_metadata WHERE key=?', 'disconnect:' + f)?.value || null,
@@ -894,9 +896,13 @@ export async function createApp(
   }
   app.post('/api/parent/migrate-waha', async req => {
     parent(req.session);
-    z.object({ resetChildAccess: z.literal(true) }).strict().parse(req.body);
-    await service.migrateWaha(req.session.user.familyId, req.session.sid);
-    return { ok: true };
+    const body = z.union([
+      z.object({ resetChildAccess: z.literal(true) }).strict(),
+      z.object({ cancel: z.literal(true) }).strict(),
+    ]).parse(req.body);
+    const result = await service.migrateWaha(req.session.user.familyId, req.session.sid, 'cancel' in body);
+    if (result.qr) return { pending: true, qr: await QRCode.toDataURL(result.qr, { margin: 2, width: 280 }) };
+    return result;
   });
   app.post('/api/parent/connect', async (req) => {
     parent(req.session);

@@ -10,6 +10,7 @@ using Yahad.Install;
 namespace Yahad.Setup;
 public partial class MainWindow:Window
 {
+    private bool wahaUnavailable;
     private bool running,completed;private readonly bool uninstall;private SetupResult? result;private readonly UninstallChoice choice=new();
     // The failure on screen: what "copy details" copies and the action button takes.
     private SetupFailureReport? failureReport;private string? failureLog;private SetupErrorAction failureAction;
@@ -58,6 +59,7 @@ public partial class MainWindow:Window
             // A refused choice (consent, confirmation) reaches the same failure screen as
             // the operation; nothing is thrown out of this async void.
             var mode=uninstall?choice.Confirmed():UninstallMode.KeepData;var network=SelectedLanRequest();var homeName=network is not null&&SelectedHomeName();var homeNameLabel=homeName?SelectedHomeNameLabel():null;var update=SelectedUpdateRequest();
+            wahaUnavailable=false;DockerHelp.Visibility=Visibility.Collapsed;
             running=true;UpdatePanel.IsEnabled=false;Primary.IsEnabled=false;Secondary.IsEnabled=false;UninstallChoices.IsEnabled=false;LanPanel.IsEnabled=false;ProgressBar.Visibility=Visibility.Visible;ProgressBar.IsIndeterminate=true;
             ClearFailure();Status.Text="בודקים מקום פנוי והרשאות.";
             Heading.Text=uninstall?(mode==UninstallMode.DeleteData?"מסירים את יחד\nואת הנתונים.":"מסירים את התוכנה.\nהנתונים יישמרו."):"מתקינים את יחד.\nעוד רגע בבית.";
@@ -69,6 +71,12 @@ public partial class MainWindow:Window
             Description.Text=uninstall?(result.DataPreserved?"השירות וקובצי התוכנה הוסרו. אפשר להתקין מחדש ולהמשיך עם הנתונים השמורים.":"תיקיות התוכנה והנתונים הוסרו, כולל המפתחות והגיבויים שבתיקיית יחד. גיבויים שייצאתם למיקום אחר וקובצי הורדה נשארו במקומם."):"השירות פועל ברקע. ההגדרה המשפחתית נפתחת כעת בדפדפן.";
             UninstallChoices.Visibility=Visibility.Collapsed;Primary.Content=uninstall?"סיום":"פתיחת יחד";
             NoticeText.Text=uninstall?(result.DataPreserved?"נבחרה שמירת נתונים. הנתונים המקומיים לא נמחקו.":"המחיקה המקומית הושלמה. לא בוצע שינוי במכשירים אחרים או ברשת."):"אפשר לסגור את המתקין. השירות ימשיך לפעול במחשב.";
+            if(wahaUnavailable)
+            {
+                Heading.Text="יחד מותקנת.\nWhatsApp ממתין ל־Docker.";
+                NoticeText.Text="הפעילו את Docker Desktop במצב Linux והריצו את המתקין שוב. החיבור הקודם נשמר.";
+                DockerHelp.Visibility=Visibility.Visible;
+            }
             ShowLanResult(result.Lan);
             UpdatePanel.Visibility=Visibility.Collapsed;
             if(uninstall)ShortcutCleanup.TryRemove(result.Url);
@@ -99,7 +107,8 @@ public partial class MainWindow:Window
     private void ShowProgress(SetupProgress p)
     {
         ProgressBar.IsIndeterminate=p.Phase is not("extracting" or "installing_service" or "cleaning_installation" or "deleting_data" or "ready" or "removed");ProgressBar.Value=p.Percent;
-        Status.Text=p.Phase switch{"checking"=>"בודקים מקום פנוי והרשאות.","extracting"=>"מכינים את הרכיבים של יחד.","installing_service"=>"מתקינים את שירות Windows.","cleaning_installation"=>"מסיימים את ההתקנה.","starting_server"=>"מפעילים את יחד ומוודאים שהיא זמינה.","stopping_server"=>"סוגרים את יחד לפני ההסרה.","deleting_data"=>"מוחקים את הנתונים המקומיים שבחרתם להסיר.","rolling_back"=>"מחזירים את הגרסה הקודמת.","ready"=>"יחד זמינה לשימוש","removed"=>"ההסרה הושלמה",_=>"מתקדמים בהתקנה."};
+        if(p.Phase=="waha_unavailable")wahaUnavailable=true;
+        Status.Text=p.Phase switch{"preparing_waha"=>"מכינים את WAHA באמצעות Docker. ההורדה עשויה לקחת כמה דקות.","checking"=>"בודקים מקום פנוי והרשאות.","extracting"=>"מכינים את הרכיבים של יחד.","installing_service"=>"מתקינים את שירות Windows.","cleaning_installation"=>"מסיימים את ההתקנה.","starting_server"=>"מפעילים את יחד ומוודאים שהיא זמינה.","stopping_server"=>"סוגרים את יחד לפני ההסרה.","deleting_data"=>"מוחקים את הנתונים המקומיים שבחרתם להסיר.","rolling_back"=>"מחזירים את הגרסה הקודמת.","ready"=>"יחד זמינה לשימוש","removed"=>"ההסרה הושלמה",_=>"מתקדמים בהתקנה."};
     }
     // Every failure the window shows: the catalog's words, the support code, and the
     // developer's record written once and offered to copy (SetupFailureLog).
@@ -155,6 +164,12 @@ public partial class MainWindow:Window
         if(failureReport is null)return;
         try{Clipboard.SetText(failureReport.Text(failureLog));Status.Text="הפרטים הועתקו. אפשר להדביק אותם בהודעה לצוות של יחד.";}
         catch(ExternalException){FailureTechnical.IsExpanded=true;Status.Text="ההעתקה לא הצליחה. סמנו את הטקסט בפרטים הטכניים והעתיקו אותו.";}
+    }
+    private void DockerHelp_Click(object sender,RoutedEventArgs args)
+    {
+        const string url="https://docs.docker.com/desktop/setup/install/windows-install/";
+        try{Process.Start(new ProcessStartInfo(url){UseShellExecute=true});}
+        catch(Exception error)when(error is Win32Exception or InvalidOperationException){Status.Text=url;}
     }
     private void TryOpenBrowser(SetupResult current)
     {

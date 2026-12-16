@@ -173,7 +173,9 @@ internal sealed class UpgradeHost(InstallerState installed,UpgradeState state,Ac
             RequireThisSetup(release,package);
             if(RequireAdmission(installed,package)!=UpgradeTrack.Infrastructure)throw new IOException("RELEASE_TRACK_MISMATCH");
             using var host=new UpgradeHost(installed,UpgradeState.Begin(UpgradeState.SetupKind,installed.Active,to,DateTimeOffset.UtcNow.ToUnixTimeSeconds()),progress);
-            return await host.ForwardAsync(package);
+            var outcome=await host.ForwardAsync(package);
+            if(outcome.Result.Ok)await ManagedWaha.PrepareAsync();
+            return outcome;
         }
         catch(Exception error){return new(new(false,SetupOperation.Code(error),DataPreserved:true,Failure:SetupFailureDetail.From(error)),from,to);}
     }
@@ -221,7 +223,8 @@ internal sealed class UpgradeHost(InstallerState installed,UpgradeState state,Ac
             Prepare(package);service.ClearFailureActions();updater.ClearFailureActions();Advance("prepared");
             await updater.StopAsync(CancellationToken.None);await StopProxyAsync();
             await service.StopAsync(CancellationToken.None);Advance("stopped");
-            if(state.SchemaChanged)DatabaseBackup.Create(DataPath,Backup);
+            // A provider change can follow an infrastructure update without a schema change.
+            DatabaseBackup.Create(DataPath,Backup);
             Advance("backed_up");
             // Provision the local API key while elevated. The parent initiates the actual switch.
             NativeSetupHost.EnsureWahaKey();
