@@ -233,6 +233,12 @@ await Check("user installer enables existing real connector; only explicit test 
  InstalledLaunch.ApplyWaha(env,Encoding.ASCII.GetBytes(new string('A',64)));
  Assert(env["CONNECTOR"]=="waha"&&env["WAHA_API_KEY"]==new string('A',64));
  Assert(!env.ContainsKey("WAHA_CALLBACK_URL"));
+ var compose=ManagedWaha.Command(env["WAHA_API_KEY"]);
+ Assert(Path.IsPathFullyQualified(compose.FileName)&&!compose.UseShellExecute&&compose.RedirectStandardInput);
+ Assert(!compose.ArgumentList.Contains(env["WAHA_API_KEY"])&&compose.Environment["WAHA_API_KEY"]==env["WAHA_API_KEY"]);
+ Assert(compose.Environment["DOCKER_HOST"]=="npipe:////./pipe/dockerDesktopLinuxEngine");
+ using var spec=typeof(ManagedWaha).Assembly.GetManifestResourceStream("waha.compose.yaml");
+ Assert(spec is {Length:>0});
  Assert(InstalledLaunch.Connector=="waha"&&InstalledLaunch.ConnectorApproval=="I_APPROVE_UNOFFICIAL_LINK");
  return Task.CompletedTask;
 });

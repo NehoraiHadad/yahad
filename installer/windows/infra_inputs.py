@@ -34,7 +34,7 @@ import subprocess
 PREFIX = b'yahad-infrastructure-inputs-v1\n'
 DIRECTORIES = ('installer/Yahad.ServiceHost/', 'installer/Yahad.Updater/', 'installer/Yahad.Platform/',
                'installer/Yahad.Setup/', 'installer/Yahad.Install.Core/', 'installer/windows/')
-FILES = ('installer/Directory.Build.props', 'installer/NuGet.Config', 'installer/package.ps1', 'installer/release-key.spki')
+FILES = ('deploy/waha.compose.yaml', 'installer/Directory.Build.props', 'installer/NuGet.Config', 'installer/package.ps1', 'installer/release-key.spki')
 INPUTS = DIRECTORIES + FILES
 _COMMIT = re.compile(r'[a-f0-9]{40}')
 _ENTRY = re.compile(rb'(100644|100755) blob ([a-f0-9]{40}|[a-f0-9]{64})\t(.+)', re.S)

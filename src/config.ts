@@ -1,14 +1,36 @@
-import { readFileSync } from 'node:fs';
+import { lstatSync, readFileSync } from 'node:fs';
 import { platformFiles, type PlatformFiles } from './platform-files.js';
 import { resolve } from 'node:path';
 import { z } from 'zod';
 import { parseAdditionalOrigins } from './allowed-origins.js';
 import { parseHomeNetwork, type HomeNetwork } from './home-network.js';
+// Only the updater can publish this record. Its directory is root-owned
+// and read-only to the service. Never return the record to a browser.
+function managedWaha() {
+  const path = '/var/lib/yachad-updates/waha.json';
+  try {
+    const st = lstatSync(path);
+    if (!st.isFile() || st.uid !== 0 || (st.mode & 0o777) !== 0o640 || st.size > 1024) return;
+    const record = z.object({ ready: z.boolean(), key: z.string().regex(/^[a-f0-9]{64}$/) })
+      .strict().parse(JSON.parse(readFileSync(path, 'utf8')));
+    if (record.ready) return { url: 'http://127.0.0.1:3100', apiKey: record.key };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new Error('Invalid managed WAHA configuration');
+  }
+}
+
+export function refreshManagedWaha(config: Config) {
+  if (!config.managedWaha || config.waha || config.connector !== 'baileys') return;
+  config.waha = managedWaha();
+  config.wahaUpgrade = !!config.waha;
+}
+
 export interface Config {
   dataDir: string;
   masterKey: Buffer;
   connector: 'mock' | 'baileys' | 'waha';
   wahaUpgrade?: boolean;
+  managedWaha?: boolean;
   waha?: { url: string; apiKey: string; callback?: string; hookKey?: string };
   realAllowed: boolean;
   host: string;
@@ -62,11 +84,16 @@ export function loadConfig(files: PlatformFiles = platformFiles): Config {
     !['localhost', '127.0.0.1', '[::1]'].includes(new URL(origin).hostname)
   )
     throw new Error('Insecure cookies allowed only on localhost');
+  const managed = process.platform === 'linux' && env.CONNECTOR === 'baileys' &&
+    process.env.UPDATE_STATUS_FILE === '/var/lib/yachad-updates/status.json' &&
+    !Object.keys(process.env).some(key => key.startsWith('WAHA_'));
+  const candidate = managed ? managedWaha() : undefined;
   return {
+    managedWaha: managed,
     dataDir: resolve(env.DATA_DIR),
     masterKey,
-    connector: env.CONNECTOR,
-    wahaUpgrade: env.CONNECTOR === 'waha' && process.env.WAHA_UPGRADE === '1',
+    connector: candidate ? 'waha' : env.CONNECTOR,
+    wahaUpgrade: !!candidate || (env.CONNECTOR === 'waha' && process.env.WAHA_UPGRADE === '1'),
     waha: env.CONNECTOR === 'waha' ? {
       url: z.string().regex(/^http:\/\/127\.0\.0\.1:\d{1,5}$/).parse(process.env.WAHA_URL ?? 'http://127.0.0.1:3100'),
       apiKey: z.string().regex(/^[a-zA-Z0-9_-]{32,128}$/).parse(process.env.WAHA_API_KEY),
@@ -74,7 +101,7 @@ export function loadConfig(files: PlatformFiles = platformFiles): Config {
         callback: z.string().regex(/^http:\/\/(?:127\.0\.0\.1|host\.docker\.internal):\d{1,5}\/hooks\/waha$/).parse(process.env.WAHA_CALLBACK_URL),
         hookKey: z.string().regex(/^[a-zA-Z0-9_-]{32,128}$/).parse(process.env.WAHA_HOOK_KEY),
       } : {}),
-    } : undefined,
+    } : candidate,
     realAllowed: env.ALLOW_REAL_WHATSAPP === 'I_APPROVE_UNOFFICIAL_LINK',
     host: env.HOST,
     port: env.PORT,

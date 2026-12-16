@@ -25,18 +25,21 @@ try {
     page.setDefaultTimeout(15000);
     await page.context().addCookies([{ name: 'sid', value: user.sid, url: origin }]);
   }
+  f.store.authSet(f.family.familyId, 'creds', JSON.stringify({ me: { id: '11:2@s.whatsapp.net' } }));
+  f.store.run('UPDATE families SET linked=1');
   f.data.initialStatus = 'SCAN_QR_CODE';
   await parent.goto(origin);
   parent.once('dialog', dialog => void dialog.accept());
   await parent.getByRole('button', { name: 'מעבר ל־WAHA ואיפוס הרשאות הילדים' }).click();
-  await parent.getByText('WAHA שומר עותק מקומי נוסף', { exact: false }).waitFor();
+  await parent.locator('.qr img').waitFor();
+  assert.ok(f.store.session(f.child.sid));
+  assert.equal(f.config.connector, 'baileys');
+  Object.assign(f.data.session as object, { status: 'WORKING' });
+  await parent.getByText('WAHA שומר עותק מקומי נוסף של השיחות ונתוני הקישור. אחרי ניתוק יש לבדוק בטלפון את רשימת המכשירים המקושרים.', { exact: true }).waitFor({ state: 'attached' });
+  await parent.waitForFunction(() => !document.body.textContent?.includes('מעבר ל־WAHA ואיפוס'));
   assert.equal(f.store.session(f.child.sid), undefined);
   const newLogin = f.store.createSession(f.store.user(f.store.one('SELECT * FROM users WHERE id=?', f.family.childId)));
   await child.context().addCookies([{ name: 'sid', value: newLogin.sid, url: origin }]);
-  await parent.getByRole('button', { name: 'קישור החשבון' }).click();
-  await parent.locator('.qr img').waitFor();
-  Object.assign(f.data.session as object, { status: 'WORKING' });
-  await f.hook();
   await parent.locator('.approval-row').filter({ hasText: 'Shared room' }).click();
   await parent.locator('.approval-row.approved').waitFor();
   await child.goto(origin);

@@ -511,9 +511,14 @@ class Installer:
         self.note(complete=True,autoStarting=False)
         detail='automatic updates, root updater updates and parent UI control are active' if self.receipt.get('newInstall') else 'existing update policy, version pin and service enablement preserved; no automatic activation performed'
         print('COMPLETE: healthy app; '+detail+'. Local encrypted backups: at most 7, kept at most 7 days. Device loss can also lose local backups. Keep an off-device copy if you want disaster recovery.')
-    def run(self,new_origin=None):
+    def run(self,new_origin=None,whatsapp=False,install_docker=False):
         self.load()
         node,npm=self.prerequisites();env,fresh=self.paths(new_origin)
+        if whatsapp:
+            if not fresh and env.get('CONNECTOR') != 'baileys':
+                raise InstallError('--whatsapp cannot change an existing data owner')
+            if fresh:env.update(CONNECTOR='baileys',ALLOW_REAL_WHATSAPP='I_APPROVE_UNOFFICIAL_LINK')
+            print('WhatsApp uses an unofficial linked device. WAHA stores a separate local copy of chats.')
         fresh=fresh or bool(self.receipt.get('newInstall') and not self.receipt.get('complete'))
         if fresh and not self.p('/opt/yachad/current').is_symlink():self.fetch_fresh()
         if fresh:
@@ -523,6 +528,11 @@ class Installer:
             print('A fresh install trusts stable Releases of NehoraiHadad/yahad, over certificate-verified HTTPS, for future root updater code.')
             print('Control of that GitHub repository is the publisher authority: hashes check bytes, and there is no separate signature.')
         if self.ask('Continue? [y/N] ').strip().lower()!='y':raise InstallCanceled('CANCELED: no changes made')
+        if install_docker:
+            if self.ask('Install docker.io and the Compose v2 plugin from the configured apt repositories and enable Docker at boot? [y/N] ').strip().lower()!='y':
+                raise InstallCanceled('CANCELED: no changes made')
+            self.s.run(['/usr/bin/apt-get','install','--no-remove','-y','docker.io','docker-compose-v2'],timeout=900)
+            self.s.run(['/usr/bin/systemctl','enable','--now','docker.service'])
         self.app=self.s.account('yachad');self.builder=self.s.account('yachad-update')
         if self.app.pw_uid==self.builder.pw_uid or self.app.pw_gid==self.builder.pw_gid:
             raise InstallError('Application and builder accounts must have separate users and groups')
@@ -546,6 +556,8 @@ class Installer:
             self.verify_update_state(config)
             self.verify_effective_updates(config,env,allow_missing=True)
             if self.receipt.get('complete'):
+                if self.root==pathlib.Path('/') and worker.version(self.active(env)) >= (0,7,1):
+                    worker.prepare_waha(config,self.app.pw_gid)
                 self.verify_guard(env);worker.Worker(config).health(self.active(env))
                 if self.receipt.get('newInstall'):self.web_health(env,'complete')
                 detail=self.verify_completed_updates(config,env)
@@ -560,6 +572,9 @@ class Installer:
                 else:self.write(env['MASTER_KEY_FILE'],base64.b64encode(secrets.token_bytes(32))+b'\n',self.app.pw_uid,self.app.pw_gid,0o600)
                 self.write(ENV,(''.join(k+'='+v+'\n' for k,v in env.items())).encode(),mode=0o600)
                 version=self.active(env) if self.p('/opt/yachad/current').is_symlink() else self.fresh_release(config)
+                if env.get('CONNECTOR')=='baileys' and self.root==pathlib.Path('/'):
+                    if worker.version(version)<(0,7,1) or not worker.prepare_waha(config,self.app.pw_gid):
+                        raise InstallError('WAHA is not ready. Check Docker Engine, Compose v2 and port 3100, then resume installation')
                 self.web(env)
                 self.write('/etc/systemd/system/yachad.service',(HERE/'yachad.service').read_bytes())
                 self.directory('/etc/systemd/system/yachad.service.d')
@@ -588,6 +603,8 @@ class Installer:
 def main():
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--origin')
     parser.add_argument('--check-only',action='store_true',help='Check local prerequisites without sudo, downloads or installation changes')
+    parser.add_argument('--whatsapp',action='store_true',help='Approve unofficial WhatsApp for a new installation')
+    parser.add_argument('--install-docker',action='store_true',help='Offer local Docker and Compose v2 installation via apt')
     args=parser.parse_args()
     if args.check_only:
         if args.origin:origin(args.origin)
@@ -595,7 +612,7 @@ def main():
         print('PREREQUISITES_OK: local tools are available. No installation changes made. Network, existing-install safety, LAN access and certificate trust still require installation/owner checks.')
         return
     if os.geteuid()!=0 or not sys.stdin.isatty():raise InstallError('Run using sudo in the local owner terminal')
-    Installer(Linux()).run(args.origin)
+    Installer(Linux()).run(args.origin,args.whatsapp,args.install_docker)
 if __name__=='__main__':
     try:main()
     except InstallCanceled as error:print(str(error));sys.exit(2)

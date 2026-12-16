@@ -25,6 +25,72 @@ const endpoints = {
 };
 const sessionPath = 'sessions/default';
 
+function startSession(api: WahaApi, config: WahaConfig, binding: string) {
+  return api.json('sessions', 'POST', {
+    name: 'default',
+    start: true,
+    config: {
+      metadata: { yahad: binding },
+      webhooks:
+        config.callback && config.hookKey
+          ? [
+              {
+                url: config.callback,
+                events: ['message.any', 'session.status'],
+                customHeaders: [{ name: 'X-Yahad-Hook', value: config.hookKey }],
+              },
+            ]
+          : [],
+    },
+  });
+}
+
+async function loadCatalog(api: WahaApi, knownGroups: () => string[]) {
+  // Reconciliation deletes groups absent from the catalog. Re-fetch from
+  // WhatsApp before treating a cache miss as loss of membership.
+  const load = async () => z.array(group).parse(await api.json('default/groups?exclude=participants'));
+  let list = await load();
+  const ids = new Set(list.map((x) => x.JID));
+  if (knownGroups().some((id) => !ids.has(id))) {
+    await api.json('default/groups/refresh', 'POST');
+    list = await load();
+    if (!list.length) throw new Error('Empty WAHA catalog after refresh');
+  }
+  return list.map(({ JID, Name }) => ({ id: JID, title: Name }));
+}
+
+// Staging never subscribes, ingests messages or reconciles the family's catalog.
+export async function stageWaha(config: WahaConfig, binding: string, phone: string, cancel: boolean, knownGroups: () => string[]) {
+  const api = new WahaApi(config);
+  await api.verifyVersion();
+  const raw = await api.json(sessionPath);
+  if (raw === null) {
+    if (!cancel) await startSession(api, config, binding);
+    return {};
+  }
+  const current = session.parse(raw);
+  if (current.config?.metadata?.yahad !== binding) throw new Error('Unowned session');
+  if (cancel) {
+    await api.json(sessionPath, 'DELETE');
+    return {};
+  }
+  if (current.status === 'SCAN_QR_CODE') {
+    const qr = z.object({ value: z.string().min(1).max(2048) })
+      .parse(await api.json('default/auth/qr?format=raw'));
+    return { qr: qr.value };
+  }
+  if (current.status === 'FAILED' || current.status === 'STOPPED') throw new Error('Pairing interrupted');
+  if (current.status !== 'WORKING' || !current.me?.id) return {};
+  const account = current.me.id;
+  if (account !== phone + '@c.us' && account !== phone + '@s.whatsapp.net')
+    return { mismatch: true };
+  await loadCatalog(api, knownGroups);
+  const verified = session.parse(await api.json(sessionPath));
+  if (verified.config?.metadata?.yahad !== binding || verified.status !== 'WORKING' || verified.me?.id !== account)
+    throw new Error('Pairing changed');
+  return { account };
+}
+
 export class WahaConnector implements Connector {
   readonly capabilities = {
     reply: true,
@@ -133,23 +199,7 @@ export class WahaConnector implements Connector {
     if (this.stopped) return;
     if (info === null) {
       if (this.hooks.authGet('waha:account')) return this.transition('conflict');
-      await this.api.json('sessions', 'POST', {
-        name: 'default',
-        start: true,
-        config: {
-          metadata: { yahad: this.binding },
-          webhooks:
-            this.config.callback && this.config.hookKey
-              ? [
-                  {
-                    url: this.config.callback,
-                    events: ['message.any', 'session.status'],
-                    customHeaders: [{ name: 'X-Yahad-Hook', value: this.config.hookKey }],
-                  },
-                ]
-              : [],
-        },
-      });
+      await startSession(this.api, this.config, this.binding);
       return;
     }
     const current = session.parse(info);
@@ -191,17 +241,7 @@ export class WahaConnector implements Connector {
     return this.loadGroups();
   }
   private async loadGroups() {
-    // Reconciliation deletes groups absent from the catalog. Re-fetch from
-    // WhatsApp before treating a cache miss as loss of membership.
-    const load = async () => z.array(group).parse(await this.api.json('default/groups?exclude=participants'));
-    let list = await load();
-    const ids = new Set(list.map((x) => x.JID));
-    if (this.knownGroups().some((id) => !ids.has(id))) {
-      await this.api.json('default/groups/refresh', 'POST');
-      list = await load();
-      if (!list.length) throw new Error('Empty WAHA catalog after refresh');
-    }
-    return list.map(({ JID, Name }) => ({ id: JID, title: Name }));
+    return loadCatalog(this.api, this.knownGroups);
   }
   private async admit(row: Envelope, history = false) {
     const msg = incoming(row);

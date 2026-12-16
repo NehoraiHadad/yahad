@@ -14,7 +14,7 @@ import { randomUUID, randomBytes } from 'node:crypto';
 import { Store, type User } from './store.js';
 import { MockConnector } from './connectors/mock.js';
 import { WahaApi } from './connectors/waha-api.js';
-import { WahaConnector } from './connectors/waha.js';
+import { WahaConnector, stageWaha } from './connectors/waha.js';
 import { BaileysConnector } from './connectors/baileys.js';
 import { HistoryTracker } from './history.js';
 import { classifyFailure } from './diagnostics.js';
@@ -98,34 +98,87 @@ export class ChatService {
     if (!c) throw new AppError(409, 'NOT_CONNECTED');
     return c;
   }
-  async migrateWaha(f: string, sid: string) {
+  private knownGroups(f: string) {
+    return this.store.groups(f).filter(g => conversationKind(g.id) === 'group').map(g => g.id);
+  }
+  private linkedPhone(f: string) {
+    const creds = this.store.authGet(f, 'creds');
+    if (!creds) return;
+    try {
+      const id = JSON.parse(creds)?.me?.id;
+      return typeof id === 'string' ? /^(\d+)(?::\d+)?@s\.whatsapp\.net$/.exec(id)?.[1] : undefined;
+    } catch { return; }
+  }
+  async migrateWaha(f: string, sid: string, cancel = false) {
     const { config } = this.store;
     if (this.connectionOps.has(f)) throw new AppError(409, 'CONNECTION_BUSY');
     if (!config.wahaUpgrade || !config.waha || !config.realAllowed || config.connector !== 'baileys')
       throw deny();
     this.connectionOps.add(f);
     try {
-      const api = new WahaApi(config.waha);
-      try {
-        await api.verifyVersion();
-        if (await api.json('sessions/default') !== null) throw new Error('Existing WAHA session');
-      } catch (cause) { throw new AppError(502, 'CONNECT_FAILED', { cause }); }
-      const current = this.store.session(sid);
-      if (current?.user.role !== 'parent' || current.user.familyId !== f) throw deny();
-      this.store.tx(() => {
+      const check = () => {
+        const current = this.store.session(sid);
+        if (current?.user.role !== 'parent' || current.user.familyId !== f) throw deny();
         const families = this.store.all('SELECT id,linked FROM families');
-        if (families.length !== 1 || families[0].id !== f || families[0].linked ||
-            this.connectors.has(f) || this.store.one('SELECT 1 FROM auth') ||
+        if (families.length !== 1 || families[0].id !== f ||
             this.store.one('SELECT value FROM instance_metadata WHERE key=?', 'disconnect-history:' + f)?.value === 'deleting')
           throw new AppError(409, 'CONNECTION_BUSY');
-        // A new pairing cannot inherit permissions from an unverified account.
+        const phone = families[0].linked ? this.linkedPhone(f) : undefined;
+        if (families[0].linked ? !phone : this.connectors.has(f) || this.store.one('SELECT 1 FROM auth'))
+          throw new AppError(409, 'CONNECTION_BUSY');
+        return phone;
+      };
+      const phone = check();
+      let account: string | undefined;
+      const pending = 'waha:pending';
+      const binding = this.store.authGet(f, pending) || randomUUID();
+      try {
+        if (phone) {
+          if (!this.store.authGet(f, pending)) this.store.authSet(f, pending, binding);
+          const result = await stageWaha(config.waha, binding, phone, cancel, () => this.knownGroups(f));
+          if (check() !== phone || this.store.authGet(f, pending) !== binding)
+            throw new AppError(409, 'CONNECTION_BUSY');
+          if (cancel) {
+            this.store.authSet(f, pending, null);
+            return { cancelled: true };
+          }
+          if (!result.account) return { pending: true, qr: result.qr, mismatch: result.mismatch };
+          account = result.account;
+        } else {
+          if (cancel) throw deny();
+          const api = new WahaApi(config.waha);
+          await api.verifyVersion();
+          if (await api.json('sessions/default') !== null) throw new Error('Existing WAHA session');
+        }
+      } catch (cause) {
+        if (cause instanceof AppError) throw cause;
+        throw new AppError(502, 'CONNECT_FAILED', { cause });
+      }
+      this.store.tx(() => {
+        if (check() !== phone) throw new AppError(409, 'CONNECTION_BUSY');
+        if (account) {
+          this.store.run('DELETE FROM auth WHERE family_id=?', f);
+          this.store.authSet(f, 'waha:binding', binding);
+          this.store.authSet(f, 'waha:account', account);
+        }
         this.store.run('DELETE FROM grants WHERE family_id=?', f);
         this.store.run("DELETE FROM chat_unread WHERE family_id=? AND user_id IN (SELECT id FROM users WHERE role='child')", f);
         this.store.run("DELETE FROM sessions WHERE family_id=? AND user_id IN (SELECT id FROM users WHERE role='child')", f);
         this.store.run("UPDATE instance_metadata SET value='waha' WHERE key='connector'");
       });
       config.connector = 'waha';
+      this.generations.set(f, (this.generations.get(f) || 0) + 1);
+      const previous = this.connectors.get(f);
+      this.connectors.delete(f);
+      this.states.delete(f);
+      this.histories.forget(f);
       this.notify(f, undefined, 'reset');
+      if (previous) {
+        this.photos.clear(previous);
+        await previous.stop(false).catch(() => {});
+      }
+      if (account) await this.connectFamily(f);
+      return { ok: true };
     } finally { this.connectionOps.delete(f); }
   }
   async connect(f: string) {
@@ -140,9 +193,7 @@ export class ChatService {
       case 'mock': return new MockConnector(hooks);
       case 'waha': {
         if (!config.waha) throw new AppError(409, 'CONNECT_FAILED');
-        const knownGroups = () => this.store.groups(f)
-          .filter(g => conversationKind(g.id) === 'group').map(g => g.id);
-        return new WahaConnector(hooks, config.waha, knownGroups);
+        return new WahaConnector(hooks, config.waha, () => this.knownGroups(f));
       }
       case 'baileys': {
         const budget = this.ingestionBudgets.get(f) ?? { active: 0 };

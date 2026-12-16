@@ -81,6 +81,7 @@ import {
   Eye,
   EyeOff,
 } from 'lucide-react';
+import { WahaUpgrade } from './WahaUpgrade';
 import { api, ApiError, isTransientApiError, setCsrf, setViewerAccount, setViewerRole, shownError, type ShownError } from './api';
 import { ErrorReference, InlineError } from './ErrorReference';
 import { errorText } from './errorCatalog';
@@ -1934,6 +1935,7 @@ function Parent({
     const request = ++overviewRequest.current;
     try {
       const d = await api<FamilyOverview>('/parent/overview');
+      if (d.connector === 'waha' && me.connector === 'baileys') return window.location.reload();
       if (request !== overviewRequest.current) return;
       setData(d);
       setChild(prev => reconcileChildSelection(d, prev));
@@ -2040,18 +2042,8 @@ function Parent({
             </div>
           </div>
         )}
-        {data?.wahaUpgrade && <section className="parent-connection-details">
-          <h3>מעבר ל־WAHA</h3>
-          <p>תחילה גבו את הנתונים והפעילו את WAHA במחשב עם Docker. ההיסטוריה המקומית תישמר בכפוף לחברות בקבוצות. יש לקשר שוב את אותו טלפון ולאשר מחדש את השיחות לילדים.</p>
-          {data.linked || data.state !== 'idle' ?
-            <p>אחרי שהשירות מוכן, נתקו את החשבון למטה עם שמירת ההיסטוריה ובדקו בטלפון שהמכשיר הישן הוסר.</p> :
-            <button className="outline-button" disabled={busy || overviewStale || !browserOnline}
-              onClick={async () => {
-                if (!window.confirm('לעבור ל־WAHA? הילדים ינותקו וכל הרשאות השיחות שלהם יאופסו.')) return;
-                const result = await act('/parent/migrate-waha', { resetChildAccess: true });
-                if (result.ok) window.location.reload();
-              }}>מעבר ל־WAHA ואיפוס הרשאות הילדים</button>}
-        </section>}
+        {data?.wahaPreparing && <p>WAHA עדיין אינו מוכן. ודאו ש־Docker ו־Compose v2 מותקנים ופועלים בשרת. שירות העדכון ינסה שוב אוטומטית. החיבור הקיים נשמר.</p>}
+        {data?.wahaUpgrade && <WahaUpgrade linked={!!data.linked} disabled={busy || overviewStale || !browserOnline} />}
         {data && familyProgress(data).completed < 3 && <FamilyProgress data={data} busy={busy} stale={overviewStale} onAdd={() => setAddingChild(true)} onSelect={id => { setChild(id); setCreatedChild(''); }} />}
         <details className="parent-connection-details" open={connectionReadUnavailable || data?.state !== 'connected' || !!data?.disconnect}>
           <summary>חיבור החשבון <span>{!connectionReadUnavailable && data?.state === 'connected' && !data?.disconnect ? 'מחובר' : 'נדרשת בדיקה'}</span></summary>

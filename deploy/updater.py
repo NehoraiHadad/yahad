@@ -6,6 +6,8 @@ operator and paths are root configuration, never supplied by a web request.
 """
 import fcntl
 import hashlib
+import http.client
+import secrets
 import io
 import json
 import os
@@ -155,6 +157,99 @@ def sync_directory(path):
         os.fsync(fd)
     finally:
         os.close(fd)
+
+
+# The supervisor ships this single file. Never run Compose from the application
+# directory or interpolate an application-supplied path, image or command.
+WAHA_ENV = pathlib.Path('/etc/yachad/yachad.env')
+WAHA_STATE = pathlib.Path('/var/lib/yachad-updates')
+WAHA_IMAGES = {
+    'x86_64': 'devlikeapro/waha:gows-2026.11.1@sha256:21fe3a3be3f500764ab7705609ad045e147845726423e896a90f7ba4ca179b76',
+    'aarch64': 'devlikeapro/waha:gows-arm-2026.11.1@sha256:748ea1b7d5d58fda52f1041a6e69c9d84fd8d491fdef055086b25b683e4df720',
+}
+
+
+def waha_spec(image):
+    service = dict(image=image, restart='unless-stopped', ports=['127.0.0.1:3100:3000'],
+                   environment=dict(WHATSAPP_DEFAULT_ENGINE='GOWS', WAHA_API_KEY='${WAHA_API_KEY:?required}',
+                                    WAHA_PRINT_QR='false', WAHA_LOG_LEVEL='error', WAHA_DASHBOARD_ENABLED='false',
+                                    WHATSAPP_SWAGGER_ENABLED='false', WAHA_EVENTS_DOWNLOAD_MEDIA='false',
+                                    WAHA_API_DOWNLOAD_MEDIA='false', WHATSAPP_FILES_LIFETIME='180'),
+                   volumes=['sessions:/app/.sessions'], tmpfs=['/tmp/whatsapp-files:size=128m,mode=1777'],
+                   logging={'driver': 'none'})
+    return dict(services={'waha': service}, volumes={'sessions': {}})
+
+
+def waha_approved(group):
+    info = WAHA_ENV.lstat()
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid or info.st_size > 65536 or
+            stat.S_IMODE(info.st_mode) not in (0o600, 0o640) or
+            info.st_mode & 0o040 and info.st_gid != group):
+        return False
+    values = {}
+    for line in WAHA_ENV.read_text().splitlines():
+        if not line.strip() or line.lstrip().startswith('#'):
+            continue
+        name, sep, raw = line.partition('=')
+        if not sep or not re.fullmatch('[A-Z0-9_]+', name) or name in values or name.startswith('WAHA_'):
+            return False
+        values[name] = raw.strip()
+    return (values.get('CONNECTOR') == 'baileys' and
+            values.get('ALLOW_REAL_WHATSAPP') == 'I_APPROVE_UNOFFICIAL_LINK')
+
+
+def waha_ready(key):
+    connection = http.client.HTTPConnection('127.0.0.1', 3100, timeout=2)
+    try:
+        connection.request('GET', '/api/server/version', headers={'X-Api-Key': key})
+        response = connection.getresponse()
+        info = json.loads(response.read(4096)) if response.status == 200 else {}
+        return isinstance(info, dict) and info.get('engine') == 'GOWS' and info.get('version') == '2026.11.1'
+    except (OSError, ValueError, http.client.HTTPException):
+        return False
+    finally:
+        connection.close()
+
+
+def prepare_waha(config, group):
+    """Optional dependency. Keep a working binding across outages and app rollbacks."""
+    if config.get('appUser') != 'yachad' or config.get('stateDirectory') != str(WAHA_STATE) or not group:
+        return
+    try:
+        if not waha_approved(group):
+            return
+        record = WAHA_STATE / 'waha.json'
+        if record.exists():
+            info = record.lstat()
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid or info.st_gid != group or
+                    stat.S_IMODE(info.st_mode) != 0o640 or info.st_size > 1024):
+                return
+            state = json.loads(record.read_bytes())
+            if not isinstance(state, dict) or not re.fullmatch('[0-9a-f]{64}', str(state.get('key'))):
+                return
+        else:
+            state = dict(key=secrets.token_hex(32), ready=False)
+            atomic_json(record, state, group)
+        image = WAHA_IMAGES.get(os.uname().machine)
+        if not image:
+            return
+        # A private working directory prevents automatic .env and override discovery.
+        with tempfile.TemporaryDirectory(dir=WAHA_STATE) as directory:
+            subprocess.run(['/usr/bin/docker', 'compose', '--project-name', 'yahad-managed',
+                            '--env-file', '/dev/null', '-f', '-', 'up', '-d'],
+                           cwd=directory, input=json.dumps(waha_spec(image)).encode(),
+                           env={'PATH': '/usr/bin:/bin', 'HOME': directory, 'WAHA_API_KEY': state['key'],
+                                'DOCKER_HOST': 'unix:///var/run/docker.sock'},
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=240, check=True)
+        for _ in range(30):
+            if waha_ready(state['key']):
+                if not state.get('ready'):
+                    atomic_json(record, dict(key=state['key'], ready=True), group)
+                return True
+            time.sleep(2)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        # A later timer can retry, including after an owner installs Docker.
+        return
 
 
 def safe_url(url):
@@ -782,6 +877,8 @@ class Worker:
             passphrase = private_file(self.c['backupPassphraseFile']).strip()
             if not 18 <= len(passphrase) <= 1024:
                 raise UpdateError('configuration')
+            if version(manifest["version"]) >= (0, 7, 1):
+                prepare_waha(self.c, self.group)
             # Persist the complete new tree before publishing the intent to switch.
             self.command(['/usr/bin/sync', '-f', str(destination)], timeout=120, code='storage')
             request = self.status.get('lastRequest')
@@ -802,7 +899,8 @@ class Worker:
             backups_before = self.backup_inventory()
             self.command(['/usr/bin/python3', '/usr/local/lib/yachad-updater/data-lock.py', self.c['dataDirectory'],
                           self.c['node'], '--import', 'tsx', 'scripts/update-backup.ts', self.c['dataDirectory'],
-                          self.c['masterKeyFile'], self.c['backupDirectory']], user=self.c['appUser'],
+                          self.c['masterKeyFile'], self.c['backupDirectory'],
+                          *(['--verify'] if version(self.status['currentVersion']) >= (0, 7, 0) else [])], user=self.c['appUser'],
                          cwd=current, input=passphrase, timeout=900, code='backup')
             self.command(['/usr/bin/sync', '-f', self.c['backupDirectory']], timeout=120, code='backup')
             created_backups = self.backup_inventory() - backups_before
@@ -873,6 +971,8 @@ class Worker:
             return
         if request_only and not action:
             return
+        if not action and (WAHA_STATE / 'waha.json').is_file():
+            prepare_waha(self.c, self.group)
         selected = getattr(self, 'release_selection', None)
         usable_selection = isinstance(selected, dict) and 'release' in selected
         if (not action and not usable_selection and self.status.get('checkedAt', 0) and

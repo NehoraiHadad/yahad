@@ -276,11 +276,13 @@ internal sealed class NativeSetupHost(InstallPackage? package,UpdateSetupChoice?
     }
     // The only place a first install records "committed", with the schema the Runtime
     // reported healthy. The migration copy is no longer the data's only safe state.
-    public Task CommitAsync(Action<SetupProgress> progress,CancellationToken cancellation)=>Task.Run(()=>
+    public Task CommitAsync(Action<SetupProgress> progress,CancellationToken cancellation)=>Task.Run(async ()=>
     {
         var schema=reportedSchema??throw new IOException("SERVER_NOT_READY");
         if(!committed){state=state! with{Active=state.Active with{App=state.Active.App with{DatabaseSchema=schema}}};Save("committed");}
         UpgradeFiles.Remove(MigrationBackup);
+        progress(new("preparing_waha",95));
+        if(!await ManagedWaha.PrepareAsync())progress(new("waha_unavailable",95));
     },cancellation);
 
     private static void SaveRemoval(RemovalIntent intent)
