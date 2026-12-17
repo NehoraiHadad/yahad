@@ -204,7 +204,7 @@ function AnchoredPopover({ onClose, anchor, label, children, kind = 'dialog', pr
     el.className = 'y-popover-host';
     return el;
   });
-  const [pos, setPos] = useState<{ inlineStart: number; blockStart: number; maxBlockSize: number } | null>(null);
+  const [pos, setPos] = useState<ReturnType<typeof placePopover> | null>(null);
   useLayoutEffect(() => {
     inheritContext(anchor.current, host);
     document.body.appendChild(host);
@@ -252,6 +252,8 @@ function AnchoredPopover({ onClose, anchor, label, children, kind = 'dialog', pr
         insetBlockStart: pos?.blockStart ?? 0,
         maxBlockSize: pos?.maxBlockSize,
         visibility: pos ? undefined : 'hidden',
+        // Springs out of the side that faces the trigger.
+        ['--pop-origin' as string]: pos?.side === 'block-end' ? '50% 0%' : '50% 100%',
       }}
     >
       {children}

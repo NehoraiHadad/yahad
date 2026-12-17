@@ -48,6 +48,8 @@ const scale = `:root {
   --t-base: 200ms;
   --t-slow: 320ms;
   --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  /* Overshoot for things the user moves (switch thumb, press release, pop-ins). Short, never looping. */
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
   --z-sticky: 10;
   --z-popover: 20;
   --z-dialog: 30;

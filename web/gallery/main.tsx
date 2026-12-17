@@ -19,6 +19,7 @@ const set = (k: string, v: string) => { root.setAttribute(k, v); const u = new U
 if (q.get('scheme')) root.setAttribute('data-scheme', q.get('scheme')!);
 if (q.get('theme')) root.setAttribute('data-theme', q.get('theme')!);
 if (q.get('dir')) root.setAttribute('dir', q.get('dir')!);
+if (q.get('effects')) root.setAttribute('data-effects', q.get('effects')!);
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -45,6 +46,7 @@ function Controls() {
   const [scheme, setScheme] = useState(root.getAttribute('data-scheme') ?? 'light');
   const [theme, setTheme] = useState(root.getAttribute('data-theme') ?? 'mint');
   const [dir, setDir] = useState(root.getAttribute('dir') ?? 'rtl');
+  const [effects, setEffects] = useState(root.getAttribute('data-effects') ?? 'off');
   return (
     <header className="g-bar">
       <h1 className="t-heading">רכיבים משותפים</h1>
@@ -54,6 +56,8 @@ function Controls() {
         options={[{ id: 'mint', label: 'מרווה' }, { id: 'lilac', label: 'לילך' }, { id: 'peach', label: 'אפרסק' }]} />
       <SegmentedControl label="כיוון" value={dir} onChange={(v) => { setDir(v); set('dir', v); }}
         options={[{ id: 'rtl', label: 'RTL' }, { id: 'ltr', label: 'LTR' }]} />
+      <SegmentedControl label="קצת קסם בתנועה" value={effects} onChange={(v) => { setEffects(v); set('data-effects', v); }}
+        options={[{ id: 'off', label: 'רגוע' }, { id: 'on', label: 'קסם ✨' }]} />
     </header>
   );
 }

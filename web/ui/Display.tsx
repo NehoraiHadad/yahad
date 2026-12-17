@@ -64,7 +64,7 @@ export function Meter({ value, max, label, valueText, warnAt = 0.85, className }
       aria-valuenow={Math.min(value, max)}
       aria-valuetext={valueText}
     >
-      <span className="y-meter__fill" style={{ inlineSize: `${ratio * 100}%` }} />
+      <span className="y-meter__fill" style={{ '--meter': ratio } as React.CSSProperties} />
     </div>
   );
 }

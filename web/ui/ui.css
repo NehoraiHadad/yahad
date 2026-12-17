@@ -20,9 +20,9 @@
   cursor: pointer;
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
-  transition: background-color var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
+  transition: background-color var(--t-fast) var(--ease), transform var(--t-base) var(--ease-spring);
 }
-.y-btn:active:not([aria-disabled='true']) { transform: scale(0.98); }
+.y-btn:active:not([aria-disabled='true']) { transform: scale(0.96); transition-duration: var(--t-fast); transition-timing-function: var(--ease); }
 .y-btn--primary { background: var(--accent); color: var(--on-accent); }
 .y-btn--primary:hover:not([aria-disabled='true']) { background: var(--accent-strong); }
 .y-btn--secondary { background: var(--surface); color: var(--ink); border-color: var(--line-strong); }
@@ -57,8 +57,9 @@
   cursor: pointer;
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
-  transition: background-color var(--t-fast) var(--ease);
+  transition: background-color var(--t-fast) var(--ease), transform var(--t-base) var(--ease-spring);
 }
+.y-icon-btn:active:not([aria-disabled='true']) { transform: scale(0.88); transition-duration: var(--t-fast); }
 .y-icon-btn svg { inline-size: 24px; block-size: 24px; stroke-width: 2; }
 .y-icon-btn:hover:not([aria-disabled='true']),
 .y-icon-btn[aria-pressed='true'] { background: var(--sunken); color: var(--ink); }
@@ -201,8 +202,10 @@
   block-size: 20px;
   border-radius: var(--r-full);
   background: var(--line-strong);
-  transition: transform var(--t-base) var(--ease);
+  transition: transform var(--t-base) var(--ease-spring);
 }
+/* The thumb squashes while pressed, then springs across. */
+.y-switch-row__button:active:not([aria-disabled='true']) .y-switch::after { transform: scaleX(1.25); }
 [aria-checked='true'] > .y-switch { background: var(--accent); border-color: var(--accent); }
 [aria-checked='true'] > .y-switch::after { background: var(--on-accent); transform: translateX(20px); }
 [dir='rtl'] [aria-checked='true'] > .y-switch::after { transform: translateX(-20px); }
@@ -241,7 +244,7 @@
   border-radius: var(--r-l);
   background: var(--raised);
   box-shadow: var(--e3);
-  animation: y-rise var(--t-base) var(--ease);
+  animation: y-rise var(--t-slow) var(--ease-spring);
 }
 .y-modal__panel:focus-visible { outline-offset: -3px; }
 .y-modal__title { margin: 0; font-size: var(--fs-title); line-height: var(--lh-title); font-weight: 600; }
@@ -273,7 +276,7 @@
 .y-sheet__footer { flex: none; padding: var(--s3) var(--s4); border-block-start: 1px solid var(--line); background: var(--raised); }
 
 @keyframes y-fade { from { opacity: 0; } }
-@keyframes y-rise { from { opacity: 0; transform: translateY(8px) scale(0.98); } }
+@keyframes y-rise { from { opacity: 0; transform: translateY(8px) scale(0.94); } }
 @keyframes y-slide-up { from { transform: translateY(100%); } }
 /* Reduced motion: sheets and popovers fade instead of moving. */
 @media (prefers-reduced-motion: reduce) {
@@ -297,7 +300,8 @@
   font-family: var(--font);
   font-size: var(--fs-body);
   line-height: var(--lh-body);
-  animation: y-rise var(--t-base) var(--ease);
+  animation: y-rise var(--t-base) var(--ease-spring);
+  transform-origin: var(--pop-origin, 50% 100%);
 }
 .y-menu { display: grid; }
 .y-menu__item {
@@ -431,7 +435,7 @@
   color: var(--paper);
   box-shadow: var(--e2);
   pointer-events: auto;
-  animation: y-rise var(--t-base) var(--ease);
+  animation: y-rise var(--t-slow) var(--ease-spring);
 }
 .y-toast__msg { flex: 1; }
 .y-toast__action {
@@ -535,13 +539,17 @@
 .y-badge--neutral { background: var(--sunken); color: var(--ink-2); }
 
 .y-meter { position: relative; block-size: 8px; overflow: hidden; border-radius: var(--r-full); background: var(--sunken); }
+/* The fill is full width and scaled (transform only), growing from inline-start. */
 .y-meter__fill {
   position: absolute;
-  inset-block: 0;
-  inset-inline-start: 0;
+  inset: 0;
   border-radius: inherit;
   background: var(--accent);
+  transform: scaleX(var(--meter, 0));
+  transform-origin: 0 50%;
+  transition: transform var(--t-slow) var(--ease-spring), background-color var(--t-base) var(--ease);
 }
+[dir='rtl'] .y-meter__fill { transform-origin: 100% 50%; }
 .y-meter.is-warning .y-meter__fill { background: var(--warning); }
 
 /* ---------- List row ---------- */
@@ -573,3 +581,58 @@
 .y-row__secondary { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-small); color: var(--ink-2); }
 .y-row__trailing { flex: none; display: inline-flex; align-items: center; padding-inline-end: var(--s2); }
 .y-field__control:has(input:disabled) { opacity: 0.45; }
+
+/* ---------- Motion (docs/DESIGN.md §2.4; the owner asked for a playful feel for children) ----------
+ * Calm by default: every component answers a tap with a short spring. Under [data-effects='on']
+ * (the child's "קצת קסם בתנועה" switch) the answers get bigger. transform and opacity only;
+ * reduced motion turns all of it into a 1ms change (tokens.css, base.css). */
+@keyframes y-pop { 0% { transform: scale(0.6); opacity: 0; } 70% { transform: scale(1.12); opacity: 1; } 100% { transform: scale(1); } }
+@keyframes y-grow-x { from { transform: scaleX(0); } }
+@keyframes y-in-item { from { opacity: 0; transform: translateY(6px); } }
+@keyframes y-burst { from { transform: scale(0.4); opacity: 0.55; } to { transform: scale(1.9); opacity: 0; } }
+@keyframes y-wiggle { 25% { transform: rotate(-8deg); } 75% { transform: rotate(8deg); } }
+@keyframes y-bob { 50% { transform: translateY(-4px); } }
+
+.y-badge { animation: y-pop var(--t-slow) var(--ease-spring); }
+.y-check input:checked { animation: y-pop var(--t-base) var(--ease-spring); }
+.y-tabs__tab[aria-selected='true']::after { animation: y-grow-x var(--t-base) var(--ease-spring); }
+.y-segmented__option[aria-checked='true'] { animation: y-pop var(--t-base) var(--ease-spring); }
+.y-menu__item { animation: y-in-item var(--t-base) var(--ease) backwards; }
+.y-menu__item:nth-child(2) { animation-delay: 20ms; }
+.y-menu__item:nth-child(3) { animation-delay: 40ms; }
+.y-menu__item:nth-child(4) { animation-delay: 60ms; }
+.y-menu__item:nth-child(5) { animation-delay: 80ms; }
+.y-menu__item:nth-child(n + 6) { animation-delay: 100ms; }
+.y-empty__icon { animation: y-pop var(--t-slow) var(--ease-spring); }
+.y-row__button { transition: transform var(--t-base) var(--ease-spring); }
+.y-row__button:active { transform: scale(0.985); transition-duration: var(--t-fast); }
+
+/* Effects on: a soft ring bursts from a switch turning on, icons wiggle, empty states breathe. */
+[data-effects='on'] .y-switch { isolation: isolate; }
+[data-effects='on'] [aria-checked='true'] > .y-switch::before {
+  content: '';
+  position: absolute;
+  inset: -6px;
+  z-index: -1;
+  border-radius: var(--r-full);
+  background: var(--accent-soft);
+  opacity: 0;
+  animation: y-burst var(--t-slow) var(--ease) 1;
+}
+[data-effects='on'] .y-icon-btn:active:not([aria-disabled='true']) svg { animation: y-wiggle var(--t-base) var(--ease); }
+[data-effects='on'] .y-btn--primary:active:not([aria-disabled='true']) { transform: scale(0.92); }
+[data-effects='on'] .y-badge { animation-duration: 480ms; }
+[data-effects='on'] .y-empty__icon svg { animation: y-bob 2.4s ease-in-out 3; }
+[data-effects='on'] .y-avatar:hover { animation: y-wiggle var(--t-slow) var(--ease); }
+
+@media (prefers-reduced-motion: reduce) {
+  .y-badge,
+  .y-check input:checked,
+  .y-segmented__option[aria-checked='true'],
+  .y-empty__icon,
+  .y-menu__item { animation-name: y-fade; }
+  [data-effects='on'] .y-switch::before,
+  [data-effects='on'] .y-empty__icon svg,
+  [data-effects='on'] .y-avatar:hover,
+  [data-effects='on'] .y-icon-btn svg { animation: none; }
+}
