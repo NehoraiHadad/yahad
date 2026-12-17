@@ -100,7 +100,8 @@ test('failed permission verification suspends content and exposes retry without 
       title: 'Synthetic group', checking, onBack() {}, onRetry() {},
     }));
     assert.ok(html.includes('ההודעות והשליחה מושהות'));
-    assert.equal(html.includes('disabled=""'), checking);
+    // aria-disabled: the shared Button stays focusable but its guard ignores the click.
+    assert.equal(html.includes('aria-disabled="true"'), checking);
     assert.doesNotMatch(html, /<textarea|<input|message-viewport|composer|history-panel/);
     assert.ok(!html.includes('אינה מאושרת'));
   }
@@ -198,7 +199,13 @@ test('message-only refreshes preserve verified selection/draft lifetime; permiss
   for (const type of ['revoked', 'reset', 'session', 'some-future-type']) assert.equal(Object.hasOwn(REFRESH_REASONS, type), false);
   assert.match(server, /if \(!reason\) \{ emit\('refresh', \{ reason: 'access' \}\); return; \}/);
   const source = readFileSync(new URL('../web/chat/useConversation.ts', import.meta.url), 'utf8');
-  assert.match(source, /if \(isGroupDataRefresh\(\(event as MessageEvent\)\.data\)\) void refreshGroupData\(\);\s*else void refreshList\(\);/);
+  // Only `access` (or an unknown reason) runs the full, invalidating refresh; quiet
+  // reasons refetch without invalidating; chat events only touch that chat.
+  assert.match(source, /const action = refreshAction\(\(event as MessageEvent\)\.data\);\s*if \(action\.kind === 'access'\) \{[^}]*void refreshList\(\);/);
+  assert.match(source, /if \(action\.kind === 'quiet'\) \{\s*void refreshCatalog\(\);/);
+  const quiet = source.slice(source.indexOf('const refreshCatalog'), source.indexOf('useEffect(', source.indexOf('const refreshCatalog')));
+  assert.match(quiet, /if \(!groupsVerifiedRef\.current\) return refreshList\(\);/, 'an unverified page verifies instead');
+  assert.ok(!quiet.includes('invalidateFilter') && !quiet.includes('setFilterVerified') && !quiet.includes('setGroupsVerified'));
   const messageRefresh = source.slice(source.indexOf('const refreshGroupData'), source.indexOf('const refreshMessages'));
   assert.ok(!messageRefresh.includes('invalidateFilter'));
   assert.ok(!messageRefresh.includes('setSelected'));
