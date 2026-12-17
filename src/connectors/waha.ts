@@ -3,9 +3,10 @@ import { z } from 'zod';
 import { SendNotSubmittedError } from '../send-outcome.js';
 import { conversationKind } from '../conversation-id.js';
 import type { Connector, ConnectorHooks, ConnectionState, Outgoing, StoredMessage } from './types.js';
-import { WahaApi, type WahaConfig } from './waha-api.js';
+import { WahaApi, sendTimeout, type WahaConfig } from './waha-api.js';
+import { WahaDirectory } from './waha-directory.js';
 import { applyRecipientReceipt, groupReceiptStatus, initialRecipients, recipientOf } from './group-receipts.js';
-import { changeEvents, envelope, incoming, messageChange, messageReceipt, providerId, receiptEvents, sameAuthor, type Envelope } from './waha-message.js';
+import { bareId, changeEvents, envelope, incoming, localId, mentionedIds, messageChange, messageReceipt, providerId, receiptEvents, resolveMentions, sameAuthor, type Envelope } from './waha-message.js';
 import { readOnlyKind } from '../rich-content.js';
 
 const session = z.object({
@@ -130,12 +131,16 @@ export class WahaConnector implements Connector {
   private nextCatalog = 0;
   private verified = false;
   private events?: WebSocket;
+  private directory: WahaDirectory;
+  /** Receipt patches gathered during one pass of the change queue. */
+  private receipts?: Map<string, { g: string; id: string; patch: Partial<StoredMessage> }>;
   constructor(
     private hooks: ConnectorHooks,
     private config: WahaConfig,
     private knownGroups: () => string[],
   ) {
     this.api = new WahaApi(config);
+    this.directory = new WahaDirectory(this.api, (id) => this.hooks.allowed(id));
   }
   private transition(state: ConnectionState, qr?: string) {
     if (this.stopped || (!qr && this.state === state)) return;
@@ -257,6 +262,11 @@ export class WahaConnector implements Connector {
       if (this.stopped) return;
       this.hooks.discoverGroups?.(groups);
       this.nextCatalog = Date.now() + 60000;
+      // Private chats are offered from the provider's own list; a failure here
+      // leaves the connection and the existing catalog untouched.
+      const direct = await this.directory.discover().catch(() => []);
+      if (this.stopped) return;
+      if (direct.length) this.hooks.discoverDirect?.(direct);
     }
     this.transition('connected');
     await this.catchUp();
@@ -269,12 +279,23 @@ export class WahaConnector implements Connector {
   private async loadGroups() {
     return loadCatalog(this.api, this.knownGroups);
   }
-  private async admit(row: Envelope, history = false) {
+  private async admit(row: Envelope, history = false, chat?: string) {
     const msg = incoming(row);
     if (!msg || this.stopped) return;
+    const info = row._data.Info;
+    if (!msg.fromMe) {
+      this.directory.link(info.Sender, info.SenderAlt);
+      for (const id of [info.Sender, info.SenderAlt]) if (id) this.directory.seen(bareId(localId(id))!, info.PushName);
+    }
+    if (conversationKind(msg.groupId) === 'direct') {
+      // The same person under the other identity stays in the chat the family already has.
+      if (!chat && !this.hooks.allowed(msg.groupId)) await this.directory.resolveLids([msg.groupId]).catch(() => undefined);
+      if (this.stopped) return;
+      const known = chat ?? this.directory.knownAs(msg.groupId) ?? this.directory.preferredId(msg.groupId);
+      msg.groupId = known;
+      if (!this.hooks.allowed(known)) this.hooks.discoverDirect?.([{ id: known, title: this.directory.title(known), kind: 'direct' }]);
+    }
     const g = msg.groupId;
-    if (conversationKind(g) === 'direct' && !this.hooks.allowed(g))
-      this.hooks.discoverDirect?.([{ id: g, title: msg.fromMe ? 'שיחה פרטית' : msg.sender, kind: 'direct' }]);
     if (!this.hooks.allowed(g)) {
       this.nextCatalog = 0;
       return;
@@ -282,18 +303,50 @@ export class WahaConnector implements Connector {
     msg.guard = () => !this.stopped;
     if (history) msg.history = {};
     if (msg.mime && !msg.restricted) msg.download = () => this.api.media(row, this.hooks.maxMedia);
+    if (msg.text && !msg.restricted) await this.mentions(row, msg, g);
+    if (this.stopped) return;
     await this.hooks.incoming(msg);
+  }
+  /** Show mentioned people by name. Unknown ones keep the text exactly as sent. */
+  private async mentions(row: Envelope, msg: { text: string; mentions?: { start: number; length: number; name: string }[] }, g: string) {
+    const ids = mentionedIds(row);
+    if (!ids.length) return;
+    if (conversationKind(g) === 'group') {
+      // A participant listed under a LID also names its phone number, and vice versa.
+      const members = await this.participants(g).catch(() => []);
+      for (const p of members) if (p.phoneNumber) this.directory.link(p.id, p.phoneNumber);
+    }
+    await this.directory.resolve(ids.filter((id) => msg.text.includes('@' + id.split('@')[0])));
+    if (this.stopped) return;
+    const resolved = resolveMentions(msg.text, ids, (id) => id === bareId(this.self[0]) || id === bareId(this.self[1]) ? undefined : this.directory.name(id));
+    msg.text = resolved.text;
+    if (resolved.mentions) msg.mentions = resolved.mentions;
   }
   /** Runs inside the tick, after the page pull, so an original precedes its change. */
   private async applyChanges() {
-    for (const item of this.changes.splice(0)) {
-      if (this.stopped) return;
-      const done = await item.apply().catch(() => false);
-      // The provider may list an original a moment after announcing its edit.
-      if (!done && ++item.attempts < 5) this.changes.push(item);
+    // Receipts for one message are gathered and written once: a large group
+    // can deliver hundreds of them together.
+    this.receipts = new Map();
+    try {
+      for (const item of this.changes.splice(0)) {
+        if (this.stopped) return;
+        const done = await item.apply().catch(() => false);
+        // The provider may list an original a moment after announcing its edit.
+        if (!done && ++item.attempts < 5) this.changes.push(item);
+      }
+    } finally {
+      const pending = this.receipts;
+      this.receipts = undefined;
+      for (const { g, id, patch } of pending.values())
+        if (!this.stopped && this.hooks.allowed(g)) this.hooks.update(g, id, patch);
     }
   }
+  private patchReceipt(g: string, id: string, patch: Partial<StoredMessage>) {
+    if (this.receipts) this.receipts.set(g + '\n' + id, { g, id, patch });
+    else this.hooks.update(g, id, patch);
+  }
   private async applyChange({ message, author }: Change) {
+    if (conversationKind(message.groupId) === 'direct') message.groupId = this.directory.knownAs(message.groupId) ?? message.groupId;
     const g = message.groupId;
     if (!this.hooks.allowed(g)) return true;
     if (message.edited) {
@@ -301,7 +354,7 @@ export class WahaConnector implements Connector {
       if (!existing) return false;
       if (existing.deleted || existing.restricted || existing.kind === 'unsupported' || readOnlyKind(existing.kind)) return true;
       // An edit may only change its author's own message.
-      if (!sameAuthor(author, (await this.api.message(g, message.id))._data.Info)) return true;
+      if (!sameAuthor(author, (await this.original(g, message.id))._data.Info)) return true;
       message.kind = existing.kind;
     }
     message.guard = () => !this.stopped;
@@ -313,16 +366,28 @@ export class WahaConnector implements Connector {
     if (!g) return false;
     const direct = conversationKind(g) === 'direct';
     const participants = direct ? [] : await this.participants(g);
-    const m = this.hooks.getMessage(g, id);
-    if (!m?.fromMe || m.deleted || this.stopped || !this.hooks.allowed(g)) return true;
+    const stored = this.hooks.getMessage(g, id);
+    if (!stored?.fromMe || stored.deleted || this.stopped || !this.hooks.allowed(g)) return true;
+    // Build on receipts already gathered in this pass, not yet written.
+    const m = { ...stored, ...this.receipts?.get(g + '\n' + id)?.patch };
     if (direct) {
-      if (m.status !== 'read' && m.status !== level) this.hooks.update(g, id, { status: level });
+      if (m.status !== 'read' && m.status !== level) this.patchReceipt(g, id, { status: level });
       return true;
     }
     const recipient = users.map((user) => recipientOf({ participants }, user, this.self)).find(Boolean);
     const states = recipient && applyRecipientReceipt(m.groupReceipts || initialRecipients({ participants }, this.self), recipient, level);
-    if (states) this.hooks.update(g, id, { groupReceipts: states, status: groupReceiptStatus(states) });
+    if (states) this.patchReceipt(g, id, { groupReceipts: states, status: groupReceiptStatus(states) });
     return true;
+  }
+  /** A private chat's message may be held under the person's other identity. */
+  private async original(g: string, id: string) {
+    try {
+      return await this.api.message(g, id);
+    } catch (error) {
+      const other = conversationKind(g) === 'direct' ? this.directory.alias(g) : undefined;
+      if (!other) throw error;
+      return this.api.message(other, id);
+    }
   }
   private async participants(g: string) {
     const known = this.members.get(g);
@@ -367,7 +432,8 @@ export class WahaConnector implements Connector {
       }
       if (!cursor || rows.length < 100) break;
     }
-    if (latest && !this.stopped) this.hooks.authSet('waha:cursor', String(latest));
+    // Unchanged progress needs no write.
+    if (latest > (cursor || 0) && !this.stopped) this.hooks.authSet('waha:cursor', String(latest));
   }
   async history(g: string, oldest?: StoredMessage) {
     const token = this.hooks.retentionToken?.(g);
@@ -378,8 +444,9 @@ export class WahaConnector implements Connector {
     for (const row of rows.reverse()) {
       if (!token || this.stopped || this.hooks.retentionToken?.(g) !== token)
         throw new Error('History expired');
-      if (incoming(row)?.groupId !== g) throw new Error('Unexpected chat in history');
-      await this.admit(row, true);
+      const chat = incoming(row)?.groupId;
+      if (!chat || !this.directory.same(chat, g)) throw new Error('Unexpected chat in history');
+      await this.admit(row, true, g);
     }
     return { processed: rows.length };
   }
@@ -394,6 +461,8 @@ export class WahaConnector implements Connector {
         }
       : { text: m.text };
     m.beforeSend?.();
+    // From here on a failure, a timeout included, may follow a submission: it is
+    // never reported as not sent, and never retried here.
     const ack = z.object({ id: z.string() }).parse(
       await this.api.json(endpoints[m.kind], 'POST', {
         session: 'default',
@@ -402,7 +471,7 @@ export class WahaConnector implements Connector {
         reply_to: m.reply?.id,
         linkPreview: false,
         ...data,
-      }),
+      }, m.bytes ? sendTimeout(m.bytes.length) : undefined),
     );
     const [mine, chat, id] = ack.id.split('_');
     if (mine !== 'true' || chat !== chatId || id !== m.id) throw new Error('Unmatched acknowledgement');
@@ -440,7 +509,7 @@ export class WahaConnector implements Connector {
   async react(g: string, m: StoredMessage, emoji: string) {
     this.requireConnected();
     // In a group, the provider needs the original sender, which only its full message ID carries.
-    const { id } = await this.api.message(g, m.id);
+    const { id } = await this.original(g, m.id);
     this.requireConnected();
     await this.api.json('reaction', 'PUT', { session: 'default', messageId: id, reaction: emoji });
     const time = Date.now();
@@ -454,6 +523,12 @@ export class WahaConnector implements Connector {
   async delete(g: string, m: StoredMessage) {
     await this.api.json(this.ownPath(g, m), 'DELETE');
     this.hooks.update(g, m.id, { text: '', deleted: true });
+  }
+  async lookupDirect(phone: string) {
+    this.requireConnected();
+    const found = await this.directory.lookup(phone);
+    this.requireConnected();
+    return found;
   }
   async presence() {
     throw new Error('Unsupported');

@@ -48,6 +48,11 @@ export async function fixture(upgrade = false) {
     picture: null as string | null,
     actions: [] as { method: string; target: string; body?: unknown }[],
     session: undefined as unknown,
+    /** Synthetic private chats, contacts and LID pairs for the provider's lists. */
+    chats: [] as { id: string; name?: string | null; conversationTimestamp?: number }[],
+    contacts: [] as { id: string; name?: string | null; pushname?: string | null }[],
+    lids: {} as Record<string, string>,
+    listed: [] as string[],
     rows: [
       message('one', 'First'),
       message('one', 'First'),
@@ -113,6 +118,18 @@ export async function fixture(upgrade = false) {
       return data.rows.slice(offset, offset + Number(req.query.limit));
     },
   );
+  provider.get<{ Querystring: Record<string, string> }>('/api/default/chats', async (req) => {
+    data.listed.push('chats');
+    const offset = Number(req.query.offset), limit = Number(req.query.limit);
+    return [{ id: allowed, name: 'Shared room' }, ...data.chats].slice(offset, offset + limit);
+  });
+  provider.get<{ Params: { lid: string } }>('/api/default/lids/:lid', async (req) =>
+    ({ lid: req.params.lid, pn: data.lids[req.params.lid] ?? null }));
+  provider.get<{ Querystring: Record<string, string> }>('/api/contacts/all', async (req) => {
+    data.listed.push('contacts');
+    const offset = Number(req.query.offset), limit = Number(req.query.limit);
+    return data.contacts.slice(offset, offset + limit);
+  });
   provider.get('/api/default/groups/:id/participants/v2', async () => [
     { id: '900@lid', pn: '11@c.us', role: 'admin' },
     { id: '123@lid', pn: '972500000000@c.us', role: 'participant' },
