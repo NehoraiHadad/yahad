@@ -30,7 +30,8 @@ export function Login({ onLogin }: { onLogin: () => Promise<void> }) {
     onDone={() => { setupToken = ''; setSetupDone(true); void onLogin(); }}
     onClose={() => { setupToken = ''; setSetupDone(true); }} />;
   return (
-    <main className="login-page">
+    // data-scheme="light": TEMPORARY until the auth area supports dark (listed in web/ui/aliases.css).
+    <main className="login-page" data-theme="mint" data-scheme="light">
       {setupState === 'closed' && <p className="setup-link-notice" role="status">קישור ההכנה תקף ל־15 דקות, והוא פג. כדי להמשיך, הפעילו שוב את המתקין של יחד באותו מחשב והוא יפתח קישור חדש. שום דבר לא אבד.</p>}
       {setupState === 'ready' && !setupToken && <p className="setup-link-notice" role="status">ההכנה עדיין פתוחה. חזרו לקישור הפרטי שהציג המתקין. רענון הדף מסיר את הקישור הפרטי להגנה על החשבון; אין צורך ליצור משפחה נוספת.</p>}
       {setupCheck && <div className="setup-link-notice" role="status"><p>לא הצלחנו לבדוק את מצב השרת של יחד, ולכן ייתכן שגם הכניסה תיכשל. {setupCheck.text}</p>

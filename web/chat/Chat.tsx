@@ -6,6 +6,7 @@ import { ChatSidebar } from './ChatSidebar';
 import { ConversationView } from './ConversationView';
 import { ThemePanel } from './ThemePanel';
 import { useConversation } from './useConversation';
+import { useScheme } from '../ui/scheme';
 
 export function Chat({
   me,
@@ -28,20 +29,21 @@ export function Chat({
     [theme, setTheme] = useState(() => localStorage.getItem('yachad-theme') || 'mint'),
     [effects, setEffects] = useState(() => localStorage.getItem('yachad-effects') === 'on'),
     [flair, setFlair] = useState(() => localStorage.getItem('yachad-flair') || 'flower'),
-    [dark, setDark] = useState(() => localStorage.getItem('yachad-dark') === 'true'),
     [wallpaper, setWallpaper] = useState(() => localStorage.getItem('yachad-wallpaper') || 'dots'),
     [settingsOpen, setSettingsOpen] = useState(false);
+  // Scheme now lives on <html> (web/ui/scheme.ts); the toggle sets an explicit choice.
+  const { scheme, setPreference } = useScheme(), dark = scheme === 'dark',
+    setDark = (on: boolean) => setPreference(on ? 'dark' : 'light');
   const conversation = useConversation({ me, onMe, routeGroup, onSelect, onError, overlayOpen: settingsOpen || themeOpen });
   const { budget, usageVerifying, usageSuspended, current, verifyingSelection, composerGroup } = conversation;
   useEffect(() => {
     localStorage.setItem('yachad-theme', theme);
-    localStorage.setItem('yachad-dark', String(dark));
     localStorage.setItem('yachad-wallpaper', wallpaper);
-  }, [theme, dark, wallpaper]);
+  }, [theme, wallpaper]);
   return (
     <>
     <UsageOverlay reason={budget.reason || (usageVerifying ? 'checking' : '')} status={budget.status} resume={budget.resume} logout={logout}/>
-    <main inert={usageSuspended} style={usageSuspended ? { visibility: 'hidden' } : undefined} aria-hidden={usageSuspended || undefined} className={`chat-app theme-${theme} ${effects ? 'playful' : ''} ${dark ? 'dark' : ''} ${current || (verifyingSelection && composerGroup) ? 'has-chat' : ''}`}>
+    <main data-theme={theme} inert={usageSuspended} style={usageSuspended ? { visibility: 'hidden' } : undefined} aria-hidden={usageSuspended || undefined} className={`chat-app theme-${theme} ${effects ? 'playful' : ''} ${dark ? 'dark' : ''} ${current || (verifyingSelection && composerGroup) ? 'has-chat' : ''}`}>
       <ChatSidebar
         me={me}
         conversation={conversation}
