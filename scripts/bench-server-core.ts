@@ -76,8 +76,14 @@ const results = [
   await measure('child GET messages', child, `/api/groups/${g}/messages`),
   await measure('parent GET messages', parent, `/api/groups/${g}/messages`),
 ];
+// An unchanged provider catalogue reloaded (WAHA does this every minute).
+store.db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+const reloadChanges = Number(store.one('SELECT total_changes() AS n').n), reloadWal = walBytes();
+for (let i = 0; i < 10; i++) store.syncGroups(f, groups);
+const catalogReload = { rowsWrittenPerReload: (Number(store.one('SELECT total_changes() AS n').n) - reloadChanges) / 10,
+  walBytesPerReload: Math.round((walBytes() - reloadWal) / 10) };
 console.table(results);
-console.log(JSON.stringify({ chats, perChat, results }));
+console.log(JSON.stringify({ chats, perChat, results, catalogReload }));
 await app.close();
 store.close();
 rmSync(dir, { recursive: true, force: true });
