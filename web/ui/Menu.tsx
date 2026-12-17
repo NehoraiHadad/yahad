@@ -19,7 +19,8 @@ export type MenuProps = {
   /** Accessible name of the menu (and the sheet title on phones). */
   label: string;
   items: MenuItem[];
-  /** Extra content above the items, e.g. a reaction row. */
+  /** Extra content above the items, e.g. a reaction row. Its buttons with role="menuitem"
+   * join the arrow-key order (before the items); focus still starts on the first item. */
   header?: React.ReactNode;
   prefer?: 'block-start' | 'block-end';
   className?: string;
@@ -29,10 +30,12 @@ export type MenuProps = {
  * Arrow keys move, Home/End jump, a letter selects by first letter, Enter/Space activate,
  * Escape or Tab close. The trigger should have aria-haspopup="menu" and aria-expanded. */
 export function Menu({ open, onClose, anchor, label, items, header, prefer, className }: MenuProps) {
-  const list = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLDivElement>(null), headerRef = useRef<HTMLDivElement>(null);
   const ordered = [...items.filter((i) => !i.danger), ...items.filter((i) => i.danger)];
   const firstDanger = ordered.findIndex((i) => i.danger);
-  const nodes = () => Array.from(list.current?.querySelectorAll<HTMLElement>('[role=menuitem]:not([aria-disabled=true])') ?? []);
+  const enabled = '[role=menuitem]:not([aria-disabled=true])';
+  const listItems = () => Array.from(list.current?.querySelectorAll<HTMLElement>(enabled) ?? []);
+  const nodes = () => [...Array.from(headerRef.current?.querySelectorAll<HTMLElement>(enabled) ?? []), ...listItems()];
   const onKeyDown = (e: React.KeyboardEvent) => {
     const all = nodes();
     const at = all.indexOf(document.activeElement as HTMLElement);
@@ -48,10 +51,10 @@ export function Menu({ open, onClose, anchor, label, items, header, prefer, clas
       if (hit) { e.preventDefault(); hit.focus(); }
     }
   };
-  const first = { get current() { return nodes()[0] ?? null; } } as RefObject<HTMLElement | null>;
+  const first = { get current() { return listItems()[0] ?? null; } } as RefObject<HTMLElement | null>;
   return (
     <Popover open={open} onClose={onClose} anchor={anchor} label={label} kind="menu" prefer={prefer} className={cx('y-menu-pop', className)} initialFocus={first}>
-      {header}
+      {header && <div ref={headerRef} style={{ display: 'contents' }} onKeyDown={onKeyDown}>{header}</div>}
       <div ref={list} role="menu" aria-label={label} className="y-menu" onKeyDown={onKeyDown}>
         {ordered.map((item, i) => (
           <React.Fragment key={item.id}>

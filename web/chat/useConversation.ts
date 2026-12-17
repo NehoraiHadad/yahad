@@ -5,7 +5,8 @@ import type { Group, Me } from '../app/types';
 import { compareChatActivity } from '../chatOrder';
 import { resilientEventStream } from '../eventStream';
 import type { FamilyOverview } from '../FamilyProgress';
-import { LatestRequest, isGroupDataRefresh } from '../latestRequest';
+import { LatestRequest, refreshAction } from '../latestRequest';
+import { unreadAnchor } from './conversationLayout';
 import { filterParentGroups, searchChatGroups, type ChatFilter } from '../ParentChatFilter';
 import { useUsageBudget } from '../useUsageBudget';
 import { useVisibleChatRead } from '../useVisibleChatRead';
@@ -49,9 +50,24 @@ export function useConversation({
     [editing, setEditing] = useState<PublicMessage | null>(null),
     [oldBusy, setOldBusy] = useState(false),
     [newCount, setNewCount] = useState(0),
-    [needsRefresh, setNeedsRefresh] = useState(false);
+    [needsRefresh, setNeedsRefresh] = useState(false),
+    // The unread divider is placed once when a chat opens and stays until it closes.
+    [unread, setUnread] = useState<{ id: string; count: number } | null>(null),
+    // A jump target (quote, search result): `n` repeats a jump to the same message.
+    [jump, setJump] = useState<{ id: string; n: number } | null>(null),
+    [searchIndex, setSearchIndex] = useState(-1),
+    // Bumped by `history` events for the open chat and on reconnect; HistoryPanel refetches.
+    [historyTick, setHistoryTick] = useState(0),
+    // The chat that was open when a verified snapshot took it away.
+    [revoked, setRevoked] = useState<{ id: string; title: string } | null>(null);
   useEffect(() => { if (routeGroup !== undefined) setSelected(routeGroup); }, [routeGroup]);
-  const selectGroup = (group: string | null) => { setSelected(group); onSelect?.(group); };
+  const lastOpened = useRef<{ id: string; title: string } | null>(null), openUnread = useRef(0);
+  const selectGroup = (group: string | null) => {
+    if (group !== lastOpened.current?.id) lastOpened.current = null;
+    setRevoked(null);
+    setSelected(group);
+    onSelect?.(group);
+  };
   const [chatFilter, setChatFilter] = useState<ChatFilter>({ mode: 'all', childId: '' });
   const [filterOverview, setFilterOverview] = useState<FamilyOverview | null>(null);
   const [filterVerified, setFilterVerified] = useState(false);
@@ -71,7 +87,11 @@ export function useConversation({
     requestGeneration = useRef(0),
     typingTimer = useRef<ReturnType<typeof setTimeout> | null>(null),
     seenIds = useRef(new Set<string>()),
-    composerPending = useRef(false);
+    composerPending = useRef(false),
+    messagesRef = useRef(messages),
+    cursorRef = useRef(cursor);
+  messagesRef.current = messages;
+  cursorRef.current = cursor;
   const composerBusyChanged = useCallback((value: boolean) => { composerPending.current = value; }, []);
   selectedRef.current = activeSelected;
   const verifyingSelection = usageSuspended || !groupsVerified || (me.user.role === 'parent' && chatFilter.mode === 'child' && !filterVerified);
@@ -120,11 +140,25 @@ export function useConversation({
       setGroupsChecking(false);
       setNeedsRefresh(me.user.role === 'parent' && overview === null);
       setListBusy(false);
+      // The open chat is gone or no longer readable: say so in its place (§5.2 Revocation).
+      const opened = lastOpened.current;
+      if (opened && !data.some(group => group.id === opened.id && group.canRead)) {
+        lastOpened.current = null;
+        setRevoked(opened);
+      }
       // Content invalidation clears selectedRef before the request. Reconcile
       // the raw selection separately so removed/readded catalog rows cannot reopen.
       setSelected(previous => previous && data.some(group => group.id === previous) ? previous : null);
     } catch (e) {
       if (!listGeneration.current.isCurrent(generation)) return;
+      // Usage was checked for this activation even though the list was not: lift the
+      // "checking" curtain so a child sees the list's error and retry. Access stays
+      // unverified (groupsVerified false), and a child keeps no list from before, so
+      // nothing of any chat shows until a load succeeds.
+      if (me.user.role === 'child' && !budget.suspendedRef.current && usageActivation === budget.activation.current) {
+        setGroups([]);
+        setConfirmedUsage(usageActivation);
+      }
       setGroupsChecking(false);
       setListBusy(false);
       setNeedsRefresh(true);
@@ -166,8 +200,15 @@ export function useConversation({
           for (const m of data.messages) byId.set(m.id, m);
           return [...byId.values()].sort((a, b) => a.time - b.time || a.id.localeCompare(b.id));
         });
-        if (initial) setCursor(data.cursor);
-        if (initial || nearBottom.current)
+        const anchor = initial ? unreadAnchor(data.messages, openUnread.current) : null;
+        if (initial) { setCursor(data.cursor); setUnread(anchor); }
+        // A chat opens at its first unread message, not at the bottom (§4 Conversation).
+        if (anchor) setTimeout(() => {
+          const divider = viewport.current?.querySelector<HTMLElement>('[data-unread-divider]');
+          if (divider && viewport.current) viewport.current.scrollTop = divider.offsetTop - viewport.current.clientHeight * 0.2;
+          else bottom.current?.scrollIntoView({ behavior: 'instant' });
+        }, 20);
+        else if (initial || nearBottom.current)
           setTimeout(
             () => bottom.current?.scrollIntoView({ behavior: initial ? 'instant' : 'smooth' }),
             20,
@@ -184,6 +225,23 @@ export function useConversation({
     },
     [c.read, onError],
   );
+  // Catalog, connection and identity changes leave access as it was: refetch the list
+  // (and the parent's filter snapshot) without invalidating, so the open chat keeps its
+  // messages, scroll position and draft. Without a verified snapshot, verify instead.
+  const refreshCatalog = useCallback(async () => {
+    if (!groupsVerifiedRef.current) return refreshList();
+    const generation = groupDataGeneration.current.begin();
+    try {
+      const [data, overview] = await Promise.all([
+        api<Group[]>('/groups'),
+        me.user.role === 'parent' ? api<FamilyOverview>('/parent/overview').catch(() => null) : Promise.resolve(null),
+      ]);
+      if (!groupDataGeneration.current.isCurrent(generation)) return;
+      setGroups(data);
+      if (overview) setFilterOverview(overview);
+      setSelected(previous => previous && data.some(group => group.id === previous) ? previous : null);
+    } catch { /* The next event or reconnect retries; nothing was hidden or shown. */ }
+  }, [refreshList, me.user.role]);
   useEffect(() => {
     void refreshList();
     const source = resilientEventStream(() => new EventSource('/api/events'));
@@ -196,15 +254,32 @@ export function useConversation({
       refreshMe();
       setOnline(true);
       void refreshList();
+      setHistoryTick((n) => n + 1);
       const g = selectedRef.current;
       if (g) void refreshMessages(g);
     });
+    // The SSE reason contract (docs/handoff/server-core.md). Only `access`, or a reason
+    // this code does not know, hides content and re-verifies; the rest keep the open chat.
     source.addEventListener('refresh', (event) => {
-      if (isGroupDataRefresh((event as MessageEvent).data)) void refreshGroupData();
-      else void refreshList();
-      refreshMe();
+      const action = refreshAction((event as MessageEvent).data);
+      if (action.kind === 'access') {
+        // Clears selectedRef and the stream synchronously, before any response returns.
+        void refreshList();
+        refreshMe();
+        return;
+      }
+      if (action.kind === 'quiet') {
+        void refreshCatalog();
+        refreshMe();
+        return;
+      }
       const g = selectedRef.current;
-      if (g) void refreshMessages(g);
+      if (action.kind === 'history') {
+        if (action.group === g) setHistoryTick((n) => n + 1);
+        return;
+      }
+      void refreshGroupData();
+      if (g && (action.group === null || action.group === g)) void refreshMessages(g);
     });
     source.addEventListener('expired', () => window.dispatchEvent(new Event('session-expired')));
     source.addEventListener('typing', (e) => {
@@ -245,8 +320,14 @@ export function useConversation({
     setTyping(false);
     setNewCount(0);
     setCursor(null);
+    setUnread(null);
+    setJump(null);
+    setSearchIndex(-1);
     nearBottom.current = true;
     if (activeSelected) {
+      openUnread.current = current?.unreadCount ?? 0;
+      lastOpened.current = { id: activeSelected, title: current?.title ?? '' };
+      setRevoked(null);
       setBusy(true);
       void refreshMessages(activeSelected, true);
     }
@@ -259,6 +340,21 @@ export function useConversation({
       onError(e);
     }
   };
+  /** One older page, merged into the stream. Returns the merged list, or null when the
+   * chat changed or access was re-verified meanwhile. */
+  const fetchOlder = async (g: string, gen: number, from: string) => {
+    const data = await api<{ messages: PublicMessage[]; cursor: string | null }>(
+      '/groups/' + encodeURIComponent(g) + '/messages?cursor=' + encodeURIComponent(from),
+    );
+    if (g !== selectedRef.current || gen !== requestGeneration.current) return null;
+    const ids = new Set(data.messages.map((m) => m.id));
+    const merged = [...data.messages, ...messagesRef.current.filter((m) => !ids.has(m.id))];
+    messagesRef.current = merged;
+    cursorRef.current = data.cursor;
+    setMessages((prev) => [...data.messages, ...prev.filter((m) => !ids.has(m.id))]);
+    setCursor(data.cursor);
+    return merged;
+  };
   const loadOlder = async () => {
     if (!selected || !cursor) return;
     setOldBusy(true);
@@ -267,15 +363,7 @@ export function useConversation({
       v = viewport.current,
       old = v?.scrollHeight || 0;
     try {
-      const data = await api(
-        '/groups/' + encodeURIComponent(g) + '/messages?cursor=' + encodeURIComponent(cursor),
-      );
-      if (g !== selectedRef.current || gen !== requestGeneration.current) return;
-      setMessages((prev) => [
-        ...data.messages,
-        ...prev.filter((m) => !data.messages.some((x: PublicMessage) => x.id === m.id)),
-      ]);
-      setCursor(data.cursor);
+      if (!(await fetchOlder(g, gen, cursor))) return;
       setTimeout(() => {
         if (v) v.scrollTop += v.scrollHeight - old;
       }, 0);
@@ -285,6 +373,31 @@ export function useConversation({
       setOldBusy(false);
     }
   };
+  /** Opens the stream at one message, loading older pages until it is there (§5.2 Jump).
+   * Resolves false when the message cannot be reached. */
+  const jumpTo = async (id: string): Promise<boolean> => {
+    const g = selectedRef.current;
+    if (!g) return false;
+    const gen = requestGeneration.current;
+    let list = messagesRef.current, pages = 0;
+    if (!list.some((m) => m.id === id) && cursorRef.current) setOldBusy(true);
+    try {
+      while (!list.some((m) => m.id === id) && cursorRef.current && pages++ < 40) {
+        const merged = await fetchOlder(g, gen, cursorRef.current);
+        if (!merged) return false;
+        list = merged;
+      }
+    } catch (e) {
+      onError(e);
+      return false;
+    } finally {
+      setOldBusy(false);
+    }
+    if (!list.some((m) => m.id === id)) return false;
+    nearBottom.current = false;
+    setJump((j) => ({ id, n: (j?.n ?? 0) + 1 }));
+    return true;
+  };
   const find = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selected) return;
@@ -293,18 +406,29 @@ export function useConversation({
     try {
       if (!search.trim()) {
         setResults(null);
+        setSearchIndex(-1);
         return;
       }
       const data = await api(
         '/groups/' + encodeURIComponent(g) + '/search?q=' + encodeURIComponent(search),
       );
       if (g === selectedRef.current && gen === requestGeneration.current) {
-        setResults(data.messages);
+        const found = (data.messages as PublicMessage[]).slice().sort((a, b) => a.time - b.time || a.id.localeCompare(b.id));
+        setResults(found);
+        setSearchIndex(found.length - 1);
+        if (found.length) void jumpTo(found[found.length - 1].id);
         if (data.limited) onError('החיפוש הוגבל ל־2,000 ההודעות האחרונות שנשמרו.');
       }
     } catch (e) {
       onError(e);
     }
+  };
+  /** Moves between search results: -1 is older, +1 is newer. */
+  const stepSearch = (delta: number) => {
+    if (!results?.length) return;
+    const next = Math.min(results.length - 1, Math.max(0, searchIndex + delta));
+    setSearchIndex(next);
+    void jumpTo(results[next].id);
   };
   return {
     budget, usageVerifying, usageSuspended,
@@ -315,6 +439,7 @@ export function useConversation({
     viewport, bottom, nearBottom,
     searchOpen, setSearchOpen, search, setSearch, results, setResults, find,
     menu, setMenu, reply, setReply, editing, setEditing, composerPending, composerBusyChanged, action,
+    unread, jump, setJump, jumpTo, searchIndex, stepSearch, historyTick, revoked,
   };
 }
 export type Conversation = ReturnType<typeof useConversation>;
