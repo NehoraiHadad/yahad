@@ -8,7 +8,9 @@ const history = {
   get state() { return entries[at]; },
   pushState(s: any) { entries.splice(++at); entries[at] = s; },
   replaceState(s: any) { entries[at] = s; },
-  back() { setImmediate(() => { at--; const e = { state: entries[at], stopped: false, stopImmediatePropagation() { this.stopped = true; } };
+  back() { history.go(-1); },
+  forward() { history.go(1); },
+  go(step: number) { setImmediate(() => { if (!entries[at + step]) return; at += step; const e = { state: entries[at], stopped: false, stopImmediatePropagation() { this.stopped = true; } };
     for (const l of listeners) { if (e.stopped) break; l(e); } }); },
 };
 (globalThis as any).window = { history, addEventListener: (type: string, l: any) => { if (type === 'popstate') listeners.push(l); } };
@@ -34,4 +36,17 @@ test('navigating from a layer replaces its entry; navigating just after closing 
   closeLayer(openLayer(() => {}));
   appHistory.pushState({ route: 'next' }, ''); await settle();
   assert.equal(history.state.route, 'next'); assert.equal(at, 2);
+});
+
+test('back and forward pass an entry whose layer has closed, in the direction pressed', async () => {
+  // A sheet with a dialog over it; the dialog leads to a page, and the sheet closes.
+  const start = at, sheet = openLayer(() => {}), dialog = openLayer(() => {});
+  appHistory.pushState({ route: 'page' }, ''); closeLayer(dialog); closeLayer(sheet); await settle();
+  assert.equal(history.state.route, 'page');
+  history.back(); await settle(); assert.equal(at, start);
+  history.forward(); await settle(); assert.equal(history.state.route, 'page');
+  // At the end of the history there is nothing to go forward to.
+  closeLayer(openLayer(() => {})); await settle();
+  const end = at; history.forward(); await settle(); assert.equal(at, end);
+  appHistory.pushState({ route: 'after' }, ''); assert.equal(history.state.route, 'after');
 });

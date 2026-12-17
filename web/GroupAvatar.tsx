@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { accountUrl } from './api';
 import { avatarTint } from './ui/Display';
 
 /** Same-origin image only. Decorative: the adjacent group title supplies its name.
@@ -10,8 +11,8 @@ export function GroupAvatar({ groupId, title, className, retryKey, kind, size = 
   groupId: string; title: string; className?: string; retryKey?: string | number;
   kind?: 'group' | 'person'; size?: 'sm' | 'md' | 'lg';
 }) {
-  const url = `/api/groups/${encodeURIComponent(groupId)}/photo` +
-    (retryKey === undefined ? '' : `?v=${encodeURIComponent(String(retryKey))}`);
+  const url = accountUrl(`/api/groups/${encodeURIComponent(groupId)}/photo` +
+    (retryKey === undefined ? '' : `?v=${encodeURIComponent(String(retryKey))}`));
   const classes = kind
     ? `y-avatar y-avatar--${kind} y-avatar--${size} y-avatar--t${avatarTint(groupId)}${className ? ' ' + className : ''}`
     : className || 'avatar av-0';

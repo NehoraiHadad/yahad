@@ -410,7 +410,6 @@ export function ConversationView({
             onRestoreReply={setReply}
             viewport={viewport}
             onSent={() => {
-              setReply(null);
               setEditing(null);
               nearBottom.current = true;
               void refreshGroupData();

@@ -30,7 +30,7 @@ export function harness(extra: Record<string, unknown> = {}, initial: Record<str
   const start = source.indexOf('function Composer('), end = source.indexOf('  return (\n    <div className="composer-wrap"', start);
   assert.ok(end > start);
   const code = ts.transpileModule(`${source.slice(start, end)} return {text, setText, items, setItems, addFiles, removeItem, voice, setVoice, id, send, record,
-    sendUncertain, checkSend, settleUncertain, resendAnyway, queueNote, missing, unsure, canResend, busy}; }; Composer;`,
+    sendUncertain, checkSend, settleUncertain, resendAnyway, queueNote, missing, unsure, canResend, busy, replyRestore}; }; Composer;`,
     { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText;
   let cursor = 0, nextId = 0; const slots: any[] = [], effects: (() => void)[] = [], cleanups = new Map<number, () => void>();
   const requests: Request[] = [];
@@ -43,6 +43,7 @@ export function harness(extra: Record<string, unknown> = {}, initial: Record<str
       if (!previous || deps.some((d, j) => !Object.is(d, previous[j]))) effects.push(() => {
         cleanups.get(i)?.(); const cleanup = fn(); if (typeof cleanup === 'function') cleanups.set(i, cleanup); else cleanups.delete(i); }); },
     newId: () => `00000000-0000-4000-8000-${String(++nextId).padStart(12, '0')}`, useChatCelebration: () => ({ celebrate() {} }),
+    accountUrl: (url: string) => url,
     api: (path: string, method = 'GET', body: any) => new Promise<any>((resolve, reject) => requests.push({ path, method, body, resolve, reject })),
     URL: { createObjectURL() { return 'blob:synthetic'; }, revokeObjectURL() {} },
     requestAnimationFrame: (fn: () => void) => fn(),

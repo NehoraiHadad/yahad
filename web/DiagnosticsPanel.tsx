@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Download, RefreshCw, Trash2 } from 'lucide-react';
-import { api, shownError, type ShownError } from './api';
+import { accountUrl, api, shownError, type ShownError } from './api';
 import { InlineError } from './ErrorReference';
 import { Banner, Button, Dialog } from './ui';
 import type { DiagnosticsReport, Operation } from '../src/diagnostics';
@@ -70,7 +70,7 @@ export function DiagnosticsPanel() {
       </>}
       <div className="diagnostics-actions">
         <Button icon={<RefreshCw aria-hidden/>} loading={busy && !confirmClear} onClick={() => void refresh()}>רענון</Button>
-        <a className="y-btn y-btn--secondary" href="/api/parent/diagnostics?download=1" download><span className="y-btn__icon" aria-hidden="true"><Download/></span><span className="y-btn__label">הורדת דוח</span></a>
+        <a className="y-btn y-btn--secondary" href={accountUrl('/api/parent/diagnostics?download=1')} download><span className="y-btn__icon" aria-hidden="true"><Download/></span><span className="y-btn__label">הורדת דוח</span></a>
         <Button variant="danger" icon={<Trash2 aria-hidden/>} onClick={() => setConfirmClear(true)}>מחיקת מדדי המשפחה</Button>
       </div>
       <Dialog open={confirmClear} destructive onClose={() => { if (!busy) setConfirmClear(false); }} title="למחוק את מדדי המשפחה?"

@@ -195,10 +195,15 @@ const flights = new Map<string, SendPart>(), settleListeners = new Map<string, S
 const chat = (userId: string | undefined, groupId: string) => (userId ?? '') + '\n' + groupId;
 
 /** A request is about to leave the browser. Until settleSend(), the chat cannot send again
- * (whichever composer is mounted for it), and a reload finds it as uncertain. */
-export function beginSend(userId: string | undefined, groupId: string, part: SendPart) {
+ * (whichever composer is mounted for it), and a reload finds it as uncertain. Returns false,
+ * and changes nothing, when another tab is sending from this chat or has changed the draft:
+ * checked and marked in one step, so it belongs right before the request. */
+export function beginSend(userId: string | undefined, groupId: string, part: SendPart): boolean {
+  const other = userId ? readDraft(userId, groupId)?.pending : undefined;
+  if (other && other !== part.clientId || userId && part.carriesText && draftChangedElsewhere(userId, groupId)) return false;
   flights.set(chat(userId, groupId), part);
   if (userId) markPending(userId, groupId, part.clientId);
+  return true;
 }
 
 /** The send still waiting for its answer in this chat, if any. */
@@ -215,17 +220,19 @@ export function settleSend(userId: string | undefined, groupId: string, part: Se
   const previous = userId ? readDraft(userId, groupId) : null;
   // Every send in flight or unsure is marked in the stored draft; none means the account signed out.
   if (userId && previous) {
+    // Without a copy of what was sent, only the draft still marked with this send is known to be it.
+    const own = previous.pending === part.clientId;
     let files = previous?.files ?? [];
     if (outcome === 'sent') {
       const at = part.file ? files.findIndex(f => f.name === part.file!.name && f.size === part.file!.size) : -1;
       if (at >= 0) files = files.filter((_, i) => i !== at);
-      if (!part.part) files = []; // After a reload nobody knows which file it was: the names to attach again go too.
+      if (!part.part && own) files = []; // After a reload nobody knows which file it was: the names to attach again go too.
     }
     // Only what was sent leaves the draft: another tab may have written a newer text meanwhile.
-    const sentText = outcome === 'sent' && part.carriesText && (part.text === undefined || part.text === previous.text);
+    const sentText = outcome === 'sent' && part.carriesText && (part.text === undefined ? own : part.text === previous.text);
     writeDraft(userId, groupId, {
       text: sentText ? '' : previous?.text ?? '', replyId: sentText ? undefined : previous?.replyId, files,
-      pending: outcome === 'unknown' ? part.clientId : previous.pending === part.clientId ? undefined : previous.pending,
+      pending: outcome === 'unknown' ? part.clientId : own ? undefined : previous.pending,
     });
     // An unknown outcome is kept with what it carried, so coming back offers the explicit resend for that part.
     const kept = session.get(k) as KeptSend | undefined ?? (outcome === 'unknown' ? { items: [], voice: null } : undefined);

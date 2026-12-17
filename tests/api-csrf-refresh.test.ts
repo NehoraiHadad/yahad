@@ -30,3 +30,14 @@ test('the same account recovers its token and resends exactly once', async () =>
   assert.deepEqual(await api.api('/x', 'POST', { n: 3 }), { ok: true });
   assert.deepEqual(sent.filter(r => r.method === 'POST').map(r => r.token), ['token-stale', 'token-account-a']);
 });
+
+test('a request refused for another account was not sent, and direct addresses name the account', async () => {
+  const before = globalThis.fetch;
+  (globalThis as any).fetch = async () => new Response(JSON.stringify({ error: 'ACCOUNT_CHANGED' }), { status: 409 });
+  try {
+    api.setViewerAccount('account-a');
+    assert.equal(api.accountUrl('/api/x'), '/api/x?account=account-a');
+    assert.equal(api.accountUrl('/api/x?v=1'), '/api/x?v=1&account=account-a');
+    await assert.rejects(api.api('/x', 'POST', {}), (e: any) => e.sendOutcome === 'not_submitted');
+  } finally { (globalThis as any).fetch = before; }
+});

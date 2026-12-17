@@ -14,6 +14,10 @@ let viewerId: string | undefined;
 export function setViewerAccount(id: string | undefined) {
   viewerId = id;
 }
+/** An address the browser loads by itself (an image, a video, a download), where no header can
+ * name the account: the query does, and the server refuses it for any other account. */
+export const accountUrl = (url: string) =>
+  viewerId ? url + (url.includes('?') ? '&' : '?') + 'account=' + encodeURIComponent(viewerId) : url;
 export class ApiError extends Error {
   constructor(message: string, readonly status: number, readonly code: string, readonly sendOutcome?: 'not_submitted',
     readonly ref?: string) {
@@ -105,7 +109,11 @@ export async function api<T = any>(path: string, method = 'GET', body?: unknown,
     } catch {}
     if (ref !== undefined && !refPattern.test(ref)) ref = undefined;
     if (res.status === 401 && path !== '/login') window.dispatchEvent(new Event('session-expired'));
-    if (error === 'ACCOUNT_CHANGED') window.dispatchEvent(new Event('session-changed'));
+    if (error === 'ACCOUNT_CHANGED') {
+      // Refused before any route ran, so nothing was sent.
+      sendOutcome = 'not_submitted';
+      window.dispatchEvent(new Event('session-changed'));
+    }
     if (error.startsWith('USAGE_') && path !== '/usage/heartbeat') window.dispatchEvent(new Event('usage-required'));
     throw new ApiError(errorText(error, viewerRole), res.status, error, sendOutcome, ref);
   }

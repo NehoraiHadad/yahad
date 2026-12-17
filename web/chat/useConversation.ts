@@ -191,14 +191,18 @@ export function useConversation({
   }, []);
   useVisibleChatRead(viewport, activeSelected, groupsVerified && !busy && results === null && !overlayOpen, !!c.read, messages, refreshGroupData);
   const fetching = useRef<{ group: string; generation: number; done: Promise<void>; next: Promise<void> | null } | null>(null);
+  // Until the first page of the open chat arrives, every request is its opening one.
+  const opening = useRef(false);
   const loadMessages = useCallback(
-    async (g: string, initial: boolean) => {
+    async (g: string) => {
       const generation = requestGeneration.current;
       try {
         const data = await api<{ messages: PublicMessage[]; cursor: string | null }>(
           '/groups/' + encodeURIComponent(g) + '/messages',
         );
         if (selectedRef.current !== g || generation !== requestGeneration.current) return;
+        const initial = opening.current;
+        opening.current = false;
         const added = data.messages.filter((m) => !seenIds.current.has(m.id)).length;
         for (const m of data.messages) seenIds.current.add(m.id);
         setMessages((prev) => {
@@ -236,13 +240,14 @@ export function useConversation({
    * A refresh asked for meanwhile runs once after it, and every caller waits for that one. */
   const refreshMessages = useCallback((g: string, initial = false): Promise<void> => {
     const running = fetching.current, generation = requestGeneration.current;
+    if (initial) opening.current = true;
     if (running && running.group === g && running.generation === generation)
       return running.next ??= running.done.then(() => {
         if (selectedRef.current === g && generation === requestGeneration.current) return refreshMessages(g);
       });
     const run = { group: g, generation, done: Promise.resolve(), next: null as Promise<void> | null };
     fetching.current = run;
-    return run.done = loadMessages(g, initial).finally(() => { if (fetching.current === run) fetching.current = null; });
+    return run.done = loadMessages(g).finally(() => { if (fetching.current === run) fetching.current = null; });
   }, [loadMessages]);
   // Catalog, connection and identity changes leave access as it was: refetch the list
   // (and the parent's filter snapshot) without invalidating, so the open chat keeps its
@@ -407,11 +412,11 @@ export function useConversation({
     try {
       while (!list.some((m) => m.id === id) && cursorRef.current && pages++ < 40) {
         const merged = await fetchOlder(g, gen, cursorRef.current);
-        if (!merged) return false;
+        if (!merged || !jumpRequest.current.isCurrent(request)) return false;
         list = merged;
       }
     } catch (e) {
-      onError(e);
+      if (jumpRequest.current.isCurrent(request)) onError(e);
       return false;
     } finally {
       setOldBusy(false);
@@ -431,6 +436,7 @@ export function useConversation({
     e.preventDefault();
     if (!selected) return;
     const request = searchRequest.current.begin();
+    jumpRequest.current.invalidate();
     const g = selected,
       gen = requestGeneration.current;
     try {

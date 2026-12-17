@@ -269,3 +269,49 @@ test('a late answer removes only the text that was sent', async () => {
   settleSend('u', 'g', part, 'sent');
   assert.equal(readDraft('u', 'g')!.text, 'a newer text'); assert.equal(readDraft('u', 'g')!.pending, undefined);
 });
+
+test('a draft sent from another tab while a file is being prepared is not sent again with it', async () => {
+  const who = { userId: 'u', group: 'g' };
+  writeDraft('u', 'g', { text: 'shared caption' });
+  let prepared!: () => void;
+  const preparing = new Promise<undefined>(r => { prepared = () => r(undefined); });
+  const a = harness({ ...withForm, attachmentPreviewKind: () => preparing }, who), tab = await otherTab();
+  (globalThis as any).window = tab.here;
+  try {
+    const b = harness(tab.module, who); b.flush();
+    a.flush().addFiles([file('a.txt')]); const state = a.flush(); tab.announce(); b.flush();
+    const slow = state.send(); await tick(); assert.equal(a.requests.length, 0);
+    const quick = b.flush().send(); await tick(); b.requests[0].resolve({}); await quick; b.flush();
+    prepared(); await slow;
+    assert.equal(a.requests.length, 0, 'the caption left once');
+    assert.equal(a.flush().text, ''); assert.equal(a.flush().items.length, 1, 'the file still waits here');
+    assert.equal(a.flush().busy, false);
+  } finally { delete (globalThis as any).window; }
+});
+
+test('following another tab takes its reply target together with its text', async () => {
+  const messages = [{ id: 'X', groupId: 'g', sender: 's', text: 'x' }, { id: 'Y', groupId: 'g', sender: 's', text: 'y' }];
+  const tab = await otherTab(); (globalThis as any).window = tab.here;
+  try {
+    let restored: any = null;
+    const b = harness(tab.module, { userId: 'u', group: 'g', messages, reply: messages[0], onRestoreReply: (m: any) => { restored = m; } });
+    b.flush().setText('mine'); b.flush();
+    writeDraft('u', 'g', { text: 'other', replyId: 'Y' }); tab.announce();
+    assert.equal(restored.id, 'Y');
+    const state = b.flush({ reply: restored }); assert.equal(state.text, 'other');
+    writeDraft('u', 'g', { text: 'no reply now' }); const cleared = b.replyCleared; tab.announce();
+    assert.equal(b.replyCleared, cleared + 1); b.flush({ reply: null });
+    assert.deepEqual([readDraft('u', 'g')!.text, readDraft('u', 'g')!.replyId], ['no reply now', undefined]);
+  } finally { delete (globalThis as any).window; }
+});
+
+test('a late check of an old send, its text unknown, leaves a newer draft alone', async () => {
+  const { settleSend } = await import('../web/chat/drafts.ts');
+  const part = { clientId: '00000000-0000-4000-8000-000000000001', part: '', carriesText: true };
+  writeDraft('u', 'g', { text: 'sent', pending: part.clientId });
+  writeDraft('u', 'g', { text: 'newer', replyId: 'Y', pending: undefined });
+  settleSend('u', 'g', part, 'sent');
+  assert.equal(readDraft('u', 'g')!.text, 'newer'); assert.equal(readDraft('u', 'g')!.replyId, 'Y');
+  writeDraft('u', 'g', { text: 'sent', pending: part.clientId }); settleSend('u', 'g', part, 'sent');
+  assert.equal(readDraft('u', 'g'), null);
+});

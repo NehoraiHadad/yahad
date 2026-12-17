@@ -4,7 +4,7 @@ import { Check, FileText, Mic, Paperclip, Pencil, SendHorizontal, Smile, Square,
 import type { Capabilities } from '../../src/connectors/types';
 import { VOICE_MAX_BYTES, VOICE_MAX_SECONDS } from '../../src/opus';
 import type { PublicMessage } from '../../src/service';
-import { api } from '../api';
+import { accountUrl, api } from '../api';
 import { ChatCelebration, useChatCelebration } from '../ChatCelebrationView';
 import { newClientId as newId } from '../clientId';
 import { insertEmoji, rememberEmoji } from '../emojiSelection';
@@ -328,7 +328,7 @@ export function Composer({
     });
   };
   const availableStickers = [...new Map(messages.filter(m => m.groupId === group && m.kind === 'sticker' && !m.deleted && m.mediaId)
-    .map(m => [m.mediaId!, { id: m.mediaId!, url: `/api/groups/${encodeURIComponent(group)}/media/${encodeURIComponent(m.mediaId!)}`, label: m.text || `מדבקה מאת ${m.sender}` }])).values()];
+    .map(m => [m.mediaId!, { id: m.mediaId!, url: accountUrl(`/api/groups/${encodeURIComponent(group)}/media/${encodeURIComponent(m.mediaId!)}`), label: m.text || `מדבקה מאת ${m.sender}` }])).values()];
   const chooseSticker = async (mediaId: string) => {
     if (!available.current || busy || editing || !caps.sticker || !availableStickers.some(s => s.id === mediaId)) return;
     const controller = new AbortController();
@@ -342,6 +342,12 @@ export function Composer({
     } finally { if (mounted.current && stickerRequest.current === controller) { setBusy(false); onBusyChange(false); } }
     if (chosen && mounted.current && !controller.signal.aborted) addFiles([chosen], true);
   };
+  /** Shows the stored draft's reply target; one that is not loaded waits for its message. */
+  const adoptReply = (want: string | undefined) => {
+    const original = want ? messages.find(m => m.groupId === group && m.id === want && !m.deleted) : undefined;
+    replyRestore.current = original && onRestoreReply ? undefined : want;
+    if (original && onRestoreReply) onRestoreReply(original); else clearReply();
+  };
   const storedText = () => (userId && readDraft(userId, group)?.text) || '';
   /** The same chat is open in another tab, which changed the draft or began or settled a send:
    * this composer follows it, so one draft is never sent from both. */
@@ -349,8 +355,11 @@ export function Composer({
     if (!userId || submitting.current || waiting.current) return; // Its own send decides; see follow().
     const draft = readDraft(userId, group), next = draft?.text ?? '';
     markDraftSeen(userId, group);
-    if (editing || copiedEdit.current) beforeEdit.current = next;
-    else if (next !== text) { adopted.current = next; setText(next); }
+    if (editing || copiedEdit.current) { beforeEdit.current = next; replyRestore.current = draft?.replyId; }
+    else {
+      if (next !== text) { adopted.current = next; setText(next); }
+      if (draft?.replyId !== (reply?.id ?? replyRestore.current)) adoptReply(draft?.replyId);
+    }
     if (draft?.pending && draft.pending !== unsure.current?.clientId) {
       uncertain.current = true; unsure.current = { clientId: draft.pending, part: '', carriesText: true };
       setSendUncertain(true); setEmojiOpen(false); setAttachOpen(false); onBusyChange(true);
@@ -363,7 +372,6 @@ export function Composer({
   /** After a send, files that could not be sent stay in the tray with their reason. */
   const clearDraft = (keepRejected = false) => {
     setText(storedText()); setItems(previous => keepRejected ? previous.filter(i => i.error) : []); setVoice(null); setMissing([]); setQueueNote('');
-    replyRestore.current = undefined;
     uncertain.current = false; unsure.current = null;
     setSendUncertain(false); lastAttempt.current = null; id.current = newId();
   };
@@ -384,7 +392,7 @@ export function Composer({
       setItems(previous => previous.filter(i => i.key !== part.part));
       if (part.part === 'voice') setVoice(null);
       if (part.carriesText) {
-        setText(storedText()); clearReply(); replyRestore.current = undefined; id.current = newId(); lastAttempt.current = null;
+        setText(storedText()); adoptReply(userId ? readDraft(userId, group)?.replyId : undefined); id.current = newId(); lastAttempt.current = null;
       }
       if (!part.part) setMissing([]);
     }
@@ -480,9 +488,15 @@ export function Composer({
           route = '/media'; body = form;
         }
         if (!mounted.current) { if (sent) noteSend(userId, group, left()); return; }
+        if (!beginSend(userId, group, part)) {
+          // Another tab took the draft while this message was being prepared: follow it.
+          submitting.current = false;
+          adoptRef.current();
+          if (sent) { setQueueNote(left()); onSent(); }
+          return;
+        }
         // Only a request that left the browser can have an unknown outcome.
         current = part;
-        beginSend(userId, group, part);
         await api(path + route, 'POST', body);
         current = null; sent++;
         const more = sent < queue.length;

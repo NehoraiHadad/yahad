@@ -442,3 +442,21 @@ test('a slow search never replaces a newer one, nor reopens a search that was cl
   h.requests[3].resolve({ messages: [{ id: 'a', time: 1 }] }); await tick();
   assert.equal(h.flush().results, null); assert.equal(h.flush().jump.id, 'b');
 });
+
+test('when the opening request fails, the refresh after it opens the chat', async () => {
+  const { h } = await openedChat();
+  const next = h.flush().refreshMessages('approved');
+  h.requests[0].reject(new Error('synthetic')); await tick(); await tick();
+  h.requests[1].resolve({ messages: [{ id: 'a', time: 1 }], cursor: 'older' }); await next;
+  assert.equal(h.flush().cursor, 'older', 'older pages stay reachable');
+});
+
+test('a new search stops the jump of the one before it', async () => {
+  const { h } = await openedChat();
+  h.requests[0].resolve({ messages: [{ id: 'b', time: 2 }], cursor: 'older' }); await tick(); h.flush();
+  const submit = (text: string) => { h.flush().setSearch(text); void h.flush().find({ preventDefault() {} }); };
+  submit('first'); h.requests[1].resolve({ messages: [{ id: 'old', time: 1 }] }); await tick(); h.flush();
+  submit('second'); h.requests[3].resolve({ messages: [] }); await tick();
+  h.requests[2].resolve({ messages: [{ id: 'old', time: 1 }], cursor: null }); await tick();
+  assert.equal(h.flush().jump, null);
+});

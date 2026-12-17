@@ -7,6 +7,7 @@ import { MessageImage } from '../MessageImage';
 import { PollMessage } from '../PollMessage';
 import { SharedContentMessage } from '../SharedContentMessage';
 import { cx } from '../ui';
+import { accountUrl } from '../api';
 import { fullTime, type ConversationMessage } from './conversationLayout';
 import { RichText } from './RichText';
 import { time } from './shared';
@@ -22,7 +23,7 @@ const mediaMissing: Record<string, string> = {
   document: 'הקובץ לא נשמר כאן. אולי יגיע בהמשך, ואולי הוא כבר לא זמין.',
 };
 export const mediaUrl = (group: string, m: PublicMessage) =>
-  m.mediaId ? `/api/groups/${encodeURIComponent(group)}/media/${encodeURIComponent(m.mediaId)}` : null;
+  m.mediaId ? accountUrl(`/api/groups/${encodeURIComponent(group)}/media/${encodeURIComponent(m.mediaId)}`) : null;
 
 /** Long-press (touch), right-click and Shift+F10 / the menu key open the message menu. */
 function useMenuGestures(open: (anchor: HTMLElement) => void, enabled: boolean) {

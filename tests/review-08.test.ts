@@ -11,6 +11,10 @@ test('a page never receives another account\'s data after the shared cookie was 
     assert.equal(refused.statusCode, 409); assert.equal(refused.json().error, 'ACCOUNT_CHANGED');
     assert.equal((await get(f.a.parentId)).statusCode, 200);
     assert.equal((await get()).statusCode, 200);
+    // Images and downloads cannot send a header, so their address names the account.
+    const photo = (account: string) => f.app.inject({ url: `/api/groups?account=${account}`, headers: { cookie: 'sid=' + parent.sid } });
+    assert.equal((await photo(f.a.childId)).json().error, 'ACCOUNT_CHANGED');
+    assert.equal((await photo(f.a.parentId)).statusCode, 200);
   } finally { await f.close(); }
 });
 

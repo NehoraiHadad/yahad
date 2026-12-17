@@ -164,7 +164,7 @@ export async function createApp(
     if (req.url === '/api/login' || req.url === '/api/setup' || req.url === '/api/setup/status') return;
     const s = store.session(req.cookies.sid || '');
     if (!s) throw new AppError(401, 'SIGN_IN_REQUIRED');
-    const account = req.headers['x-yahad-account'];
+    const account = req.headers['x-yahad-account'] ?? (req.query as Record<string, unknown>).account;
     if (account !== undefined && account !== s.user.id) throw new AppError(409, 'ACCOUNT_CHANGED');
     req.session = s;
     if (!['GET', 'HEAD'].includes(req.method)) {
