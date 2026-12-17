@@ -422,13 +422,11 @@ test('changes made by others arrive from events; forged edits and hidden chats d
   await react('one', '', phone, stamp + 1);
   await until(() => !get('one')?.reactions['123@lid']);
 
-  // A deletion announced during an outage is applied once the provider answers again.
+  // A deletion announced during an outage is applied at once: it needs nothing from the provider.
   f.data.offline = true;
   await f.hook({ event: 'message.revoked', payload: { revokedMessageId: 'one', _data: base() } });
-  await delay(400);
-  assert.notEqual(get('one')?.deleted, true);
-  f.data.offline = false;
   await until(() => get('one')?.deleted === true);
+  f.data.offline = false;
 
   // An edit can precede both the original and the page listing it.
   await edited('slow', 'Edited slow');
@@ -824,16 +822,22 @@ test('a quiet private chat appears for the parent by name, and for a child only 
   assert.ok(!f.data.actions.some((a) => a.method === 'PICTURE'));
 });
 
-test('a full change queue gives up receipts, never a deletion', async () => {
+test('a deletion never waits in the change queue, and the queue stays bounded', async () => {
   const h = fakeHooks(new Set([allowed]));
   const c = connectorWith(fakeApi(() => []), h);
-  h.stored.set(allowed + '/gone', { id: 'gone', groupId: allowed, fromMe: false, sender: 'x', time: 1, kind: 'text', text: 'secret', status: 'sent', reactions: {} });
-  c.wake({ event: 'message.revoked', payload: { ...message('r1', '', allowed), revokedMessageId: 'gone' } });
+  for (let n = 0; n < 1500; n++)
+    c.wake({ event: 'message.revoked', payload: { ...message('r' + n, '', allowed), revokedMessageId: 'gone' + n } });
+  await delay(0);
+  assert.equal(h.log.incoming.filter((m: any) => m.deleted).length, 1500, 'applied without a pass, before any account check');
+  assert.equal((c as any).changes.length, 0);
+  // A private chat not recognized yet waits, behind everything else that is given up first.
+  const unknown = '99999@lid';
+  c.wake({ event: 'message.revoked', payload: { ...message('u', '', unknown), revokedMessageId: 'private' } });
   for (let n = 0; n < 1500; n++)
     c.wake({ event: 'message.ack.group', payload: { id: 'true_' + allowed + '_mine_x', fromMe: true, ack: 3, _data: { Chat: allowed, Sender: n + '@lid' } } });
-  assert.ok((c as any).changes.length <= 1000);
-  await c.applyChanges(); await c.stop();
-  assert.ok(h.log.incoming.some((m: any) => m.id === 'gone' && m.deleted));
+  assert.equal((c as any).changes.length, 1000);
+  assert.equal((c as any).changes[0].kind, 'deletion');
+  await c.stop();
 });
 
 test('a reaction is stopped when access ends while the original is looked up', async () => {

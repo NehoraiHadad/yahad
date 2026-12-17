@@ -161,10 +161,13 @@ export class WahaConnector implements Connector {
     // Most receipts concern chats that were never granted, or our own reading.
     if (!receipt && receiptEvents.some((name) => name === (event as { event?: unknown } | undefined)?.event)) return;
     if (receipt && !receipt.chats.some((g) => this.hooks.allowed(g))) return;
-    if (change || receipt) {
+    if (change?.message.deleted && this.hooks.allowed(this.directory.knownAs(change.message.groupId) ?? change.message.groupId)) {
+      // Needs nothing from the provider, and is stored even before its original arrives. At once,
+      // so neither an outage nor a full queue can lose it: nothing would announce it again.
+      void this.applyChange(change).catch(() => this.hold({ kind: 'deletion', apply: () => this.applyChange(change), attempts: 0 }));
+    } else if (change || receipt) {
       const kind = !change ? 'receipt' : change.message.deleted ? 'deletion' : change.message.edited ? 'edit' : 'reaction';
-      this.changes.push({ kind, apply: () => change ? this.applyChange(change) : this.applyReceipt(receipt!), attempts: 0 });
-      if (this.changes.length > 1000) this.dropLeastImportant();
+      this.hold({ kind, apply: () => change ? this.applyChange(change) : this.applyReceipt(receipt!), attempts: 0 });
     }
     if (this.again) return;
     if (this.running) this.again = true;
@@ -173,10 +176,12 @@ export class WahaConnector implements Connector {
       this.schedule(100);
     }
   }
-  /** A full queue gives up its oldest receipt first, then reactions, then edits. A deletion
-   * always stays: nothing would announce it again, and the message would remain readable. */
-  private dropLeastImportant() {
-    for (const kind of ['receipt', 'reaction', 'edit'] as const) {
+  /** Queues a change for the next pass. A full queue gives up its oldest receipt first, then
+   * reactions, edits, and last a deletion (here only for a private chat not yet recognized). */
+  private hold(change: QueuedChange) {
+    this.changes.push(change);
+    if (this.changes.length <= 1000) return;
+    for (const kind of ['receipt', 'reaction', 'edit', 'deletion'] as const) {
       const at = this.changes.findIndex((item) => item.kind === kind);
       if (at >= 0) { this.changes.splice(at, 1); return; }
     }
@@ -342,7 +347,7 @@ export class WahaConnector implements Connector {
         if (this.stopped) return;
         const done = await item.apply().catch(() => false);
         // The provider may list an original a moment after announcing its edit.
-        if (!done && (++item.attempts < 5 || item.kind === 'deletion')) this.changes.push(item);
+        if (!done && ++item.attempts < 5) this.changes.push(item);
       }
     } finally {
       const pending = this.receipts;
