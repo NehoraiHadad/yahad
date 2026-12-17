@@ -4,13 +4,13 @@ On `feat/ui-foundation`. Unmerged.
 
 ## What changed
 
-- **Sign-in** (`auth/Login.tsx`, new `auth/AuthLayout.tsx`): leaf mark, `Field`s, 52px button, error under the password (linked, announced). No light pin; every auth screen follows the device scheme. A leaf panel shows from 1024px.
+- **Sign-in** (`auth/Login.tsx`, new `auth/AuthLayout.tsx`): leaf mark, `Field`s, 52px button, error under the password (linked, announced). No light pin; every auth screen follows the device scheme. Leaf panel from 1024px.
 - **Setup-link screens:** with no family yet, an expired or missing link gets its own screen, not a login form.
 - **Setup / add child** (`FamilySetup.tsx`): an auth page and a `Sheet`. Uncertain-create lock kept.
 - **Crash screen:** `EmptyState`, reference in a disclosure (`ErrorReference disclosure`). Splash, error references, inline errors and the error row use tokens.
 - **Pill:** "נשארו 42 דק׳", M:SS under 2 minutes (warning), "הזמן נגמר", "הזמן מושהה". Hidden when unlimited. Announcements only at 2 and 1 minutes.
 - **Curtain:** used up, timezone missing, idle, offline, tabs, server refusal. A check in flight conceals without the curtain; after 400ms a "בודקים את הזמן…" banner shows.
-- **Hook (after peer review):** focus is ignored. Visible, online and not idle = active, so an unfocused side-by-side window keeps billing and receives revocations. Hidden or `pagehide` pauses (inactive heartbeat) and conceals as `checking`. On return nothing shows until a fresh lease; then `activation` bumps and grants are re-read. Returning from hidden resets the idle timer. Server untouched; `usage-budgets.md` and DESIGN (§5.4, §7, summary row) updated.
+- **Hook (after peer review):** focus is ignored. Visible, online and not idle = active, so an unfocused side-by-side window keeps billing and receives revocations. Hidden or `pagehide` pauses (inactive heartbeat) and conceals as `checking`. On return nothing shows until a fresh lease; then `activation` bumps and grants are re-read. A hidden return resets the idle timer. Server untouched; `usage-budgets.md` and DESIGN (§5.4, §7, summary row) updated.
 - **Time tab:** today's use with a meter, "עוד 15 דק׳ להיום" (idempotent; **no Undo**, the server cannot reverse), 15-minute stepper or "ללא הגבלה", timezone. **No 7-day chart or active days**: the server keeps neither.
 
 ## Contracts
