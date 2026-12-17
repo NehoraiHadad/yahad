@@ -647,6 +647,7 @@ export class ChatService {
   }
   update(f: string, g: string, id: string, patch: Partial<StoredMessage>) {
     let m = this.store.getMessage(f, g, id);
+    const before = m ? JSON.stringify(m) : undefined;
     if (!m) {
       if (!patch.deleted || !this.store.retained(f,g)) return;
       m={id,groupId:g,sender:'',fromMe:false,time:Date.now(),kind:'text',text:'',status:'unknown',reactions:{}};
@@ -683,6 +684,14 @@ export class ChatService {
       m.groupReceipts = undefined;
       m.replyId = undefined;
       clearPendingReactions(this.store,f,g,id);
+    }
+    // Providers repeat receipts and states; an unchanged message is neither rewritten
+    // nor announced. Per-recipient receipts are private (never in the public message):
+    // when only they changed, they are persisted without notifying anyone.
+    if (before !== undefined) {
+      if (JSON.stringify(m) === before) return;
+      const visible = (value: StoredMessage) => JSON.stringify({ ...value, groupReceipts: undefined });
+      if (visible(m) === visible(JSON.parse(before))) { this.store.putMessage(f, m); return; }
     }
     this.store.putMessage(f, m);
     this.notify(f, g);

@@ -401,20 +401,14 @@ export async function createApp(
   app.get('/api/groups', async (req) => {
     const s = req.session,
       f = s.user.familyId;
-    return store
-      .groups(f)
-      // A single authorization policy governs lists and every content route.
-      .filter((g) => store.allowed(s.user, g.id))
-      .map((g) => ({
-        ...g,
-        canRead: store.allowed(s.user, g.id),
-        unreadCount: unreadCount(store, s.user, g.id),
-        last: (() => {
-          if (!store.allowed(s.user, g.id)) return undefined;
-          const m = store.messages(f, g.id, undefined, 1)[0];
-          return m ? service.public(f, m) : undefined;
-        })(),
-      }));
+    // A single authorization policy governs lists and every content route; the list
+    // applies it once, in the same query that reads each chat's latest message.
+    return store.chatList(s.user).map(({ unreadCount: unread, last, ...g }) => ({
+      ...g,
+      canRead: true,
+      unreadCount: unread,
+      last: last ? service.public(f, last) : undefined,
+    }));
   });
   app.get<{ Params: { g: string }; Querystring: { cursor?: string; q?: string } }>(
     '/api/groups/:g/messages',

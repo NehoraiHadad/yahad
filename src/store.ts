@@ -1,7 +1,7 @@
 import {initializePollContexts,savePollState,loadPollState} from './polls/storage.js';
 import {initializePollVotes} from './polls/pending.js';
 import { conversationKind } from './conversation-id.js';
-import { DatabaseSync, backup } from 'node:sqlite';
+import { DatabaseSync, backup, type StatementSync } from 'node:sqlite';
 import { initializeChatReadState, recordUnread } from './chat-read-state.js';
 import { initializePendingReactions } from './message-reactions.js';
 import { initializeMediaAttempts } from './media-attempts.js';
@@ -110,14 +110,25 @@ export class Store {
       this.cleanOrphans();
     } catch (error) { this.db.close(); throw error; }
   }
+  private statements = new Map<string, StatementSync>();
+  /** Statements are compiled once per SQL text and reused (bounded; SQL here is literal). */
+  private statement(sql: string) {
+    let statement = this.statements.get(sql);
+    if (!statement) {
+      if (this.statements.size >= 512) this.statements.clear();
+      statement = this.db.prepare(sql);
+      this.statements.set(sql, statement);
+    }
+    return statement;
+  }
   one(sql: string, ...args: any[]): any {
-    return this.db.prepare(sql).get(...args);
+    return this.statement(sql).get(...args);
   }
   all(sql: string, ...args: any[]): any[] {
-    return this.db.prepare(sql).all(...args);
+    return this.statement(sql).all(...args);
   }
   run(sql: string, ...args: any[]) {
-    return this.db.prepare(sql).run(...args);
+    return this.statement(sql).run(...args);
   }
   tx<T>(f: () => T, familyId?: string): T {
     this.db.exec('BEGIN IMMEDIATE');
@@ -321,7 +332,11 @@ export class Store {
     const row = this.diagnostics.measure(f, 'db_read', () => this.one(
       'SELECT body FROM messages WHERE family_id=? AND group_id=? AND id=?', f, g, id));
     if(!row)return;
-    const message:StoredMessage=JSON.parse(open(this.groupKey(f,g),row.body,`${f}:${g}:${id}`).toString());
+    return this.readMessage(f, g, this.groupKey(f, g), id, row.body);
+  }
+  /** Decrypts one stored row with an already opened group key. */
+  private readMessage(f: string, g: string, key: Buffer, id: string, body: Uint8Array): StoredMessage {
+    const message:StoredMessage=JSON.parse(open(key,body,`${f}:${g}:${id}`).toString());
     // Lazy cleanup for legacy rows admitted before retention markers were checked.
     // No scan or recovery: discard identified payload when that row is requested.
     if(!message.deleted && !message.restricted && restrictedStoredMessage(message)){
@@ -335,6 +350,30 @@ export class Store {
     delete message.pollState;
     message.pollState=loadPollState(this,f,message);
     return message;
+  }
+  /** Every chat this account may open, with its latest message and unread count:
+   * one authorization and one joined query for the whole list (the same policy as
+   * allowed(): parents see the family's known chats, children their grants unless paused). */
+  chatList(user: User) {
+    const f = user.familyId;
+    if (user.role === 'child' && this.childAccess(f, user.id).paused) return [];
+    const rows = this.diagnostics.measure(f, 'db_read', () => this.all(`SELECT g.id,g.title,k.key AS gkey,
+        m.id AS mid,m.time AS mtime,m.body AS mbody,
+        (SELECT count(*) FROM chat_unread u WHERE u.family_id=g.family_id AND u.user_id=? AND u.group_id=g.id) AS unread
+      FROM groups g
+      LEFT JOIN group_keys k ON k.family_id=g.family_id AND k.group_id=g.id
+      LEFT JOIN messages m ON m.rowid=(SELECT l.rowid FROM messages l WHERE l.family_id=g.family_id AND l.group_id=g.id
+        ORDER BY l.time DESC,l.id DESC LIMIT 1)
+      WHERE g.family_id=? AND (?=1 OR EXISTS(SELECT 1 FROM grants r WHERE r.family_id=g.family_id AND r.user_id=? AND r.group_id=g.id))
+      ORDER BY COALESCE(m.time,0) DESC,g.id ASC`, user.id, f, user.role === 'parent' ? 1 : 0, user.id));
+    return rows.map(x => ({
+      id: x.id as string,
+      kind: conversationKind(x.id),
+      lastMessageTime: Number(x.mtime || 0),
+      title: open(this.config.masterKey, x.title, `${f}:title:${x.id}`).toString(),
+      unreadCount: Number(x.unread || 0),
+      last: x.mid && x.gkey ? this.readMessage(f, x.id, open(this.config.masterKey, x.gkey, `${f}:key:${x.id}`), x.mid, x.mbody) : undefined,
+    }));
   }
   putMessage(f: string, m: StoredMessage, live = true) {
     if (!this.retained(f, m.groupId)) return false;
@@ -362,11 +401,11 @@ export class Store {
     }
     return true;
   }
-  messages(f: string, g: string, cursor?: { time: number; id: string }, limit = 40) {
+  messages(f: string, g: string, cursor?: { time: number; id: string }, limit = 40): StoredMessage[] {
     if (!this.retained(f, g)) return [];
-    const rows = cursor
+    const rows = this.diagnostics.measure(f, 'db_read', () => cursor
       ? this.all(
-          'SELECT id FROM messages WHERE family_id=? AND group_id=? AND (time<? OR (time=? AND id<?)) ORDER BY time DESC,id DESC LIMIT ?',
+          'SELECT id,body FROM messages WHERE family_id=? AND group_id=? AND (time<? OR (time=? AND id<?)) ORDER BY time DESC,id DESC LIMIT ?',
           f,
           g,
           cursor.time,
@@ -375,12 +414,14 @@ export class Store {
           limit,
         )
       : this.all(
-          'SELECT id FROM messages WHERE family_id=? AND group_id=? ORDER BY time DESC,id DESC LIMIT ?',
+          'SELECT id,body FROM messages WHERE family_id=? AND group_id=? ORDER BY time DESC,id DESC LIMIT ?',
           f,
           g,
           limit,
-        );
-    return rows.map((x) => this.getMessage(f, g, x.id)!).reverse();
+        ));
+    if (!rows.length) return [];
+    const key = this.groupKey(f, g);
+    return rows.map((x) => this.readMessage(f, g, key, x.id, x.body)).reverse();
   }
   mediaPath(f: string, g: string, id: string) {
     return join(this.config.dataDir, 'media', hash(`${f}:${g}:${id}`));
@@ -496,6 +537,7 @@ export class Store {
     for (const name of requireFiles(dir)) if (!keep.has(name)) unlinkSync(join(dir, name));
   }
   close() {
+    this.statements.clear();
     this.db.close();
   }
 }
