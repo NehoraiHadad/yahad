@@ -17,7 +17,7 @@ The single source of truth for how Yahad looks and behaves. Colour values live i
 | **7 type sizes, 7 spaces, 5 radii, 3 elevations**, all tokens | These replace about 35 font sizes, 32 radii and 196 hex values. Nothing below 13px. Secondary text (`ink-2`) is at least 5.4:1 on every surface it sits on. |
 | Parent = **bottom tab bar on phone, rail on desktop**. Child detail = **tabs** (Chats, Time, Account, Tablet) | Today the parent page is one 5,090px scroll, with chat picking 3,000px down. Now every task is at most two taps from Home. |
 | Message actions: **bottom sheet on phones, anchored popover elsewhere**, always clamped to the viewport | Fixes the off-screen menu. A sheet is also easier to reach with a thumb. |
-| The time-paused **curtain only when time is really stopped** (used up, idle, setup, too many tabs). Blur shows a "paused" pill instead | Today the curtain covers the screen whenever the window loses focus. |
+| The time-paused **curtain only when time is really stopped** (used up, idle, setup, too many tabs). A window that only loses focus keeps counting and shows its content | Today the curtain covers the screen whenever the window loses focus. |
 | Destructive actions = **outlined danger button → dialog** that names the consequences, with a solid danger button | Replaces 10px links and native `confirm()`. |
 | Dark mode follows the system by default, can be overridden in settings, and **covers parent screens too** | The audit found the parent area ignoring dark mode. |
 | Shadows are flat in light mode and become hairline outlines in dark mode. **No `backdrop-filter`** | Older tablets drop frames on blur. Outlines read better on dark surfaces. |
@@ -347,8 +347,9 @@ Above the input, in this order: mention suggestions (popover, up to 5 rows, arro
 ### 5.4 Time and the curtain
 
 - The curtain (full screen, `paper` at 100%, no blur) appears **only** when the time is used up, the user is idle, setup is needed, there are too many tabs, or the server is unavailable. Its copy stays as it is now.
-- When the window loses focus or is hidden, the time pill shows "הזמן מושהה" and the content stays as it is.
-- On return, the app checks silently. If the check takes over 400ms, an info banner "בודקים את הזמן…" appears above the stream. Nothing covers the screen.
+- Time counts while the page is visible, online and within the idle window, whether or not it has focus. A plain blur changes nothing: no pause, no curtain, and access changes keep arriving.
+- When the page is really hidden (`visibilityState` hidden or `pagehide`), time pauses and the content is concealed without the curtain. On return it stays concealed until a fresh lease and the chat permissions are confirmed; if that takes over 400ms, an info banner "בודקים את הזמן…" appears. No stale chat may show, and drafts survive.
+- The pill shows "הזמן מושהה" with a pause icon whenever content is held.
 - When less than 2 minutes remain, the pill turns warning and the existing live announcements play.
 
 ## 6. Copy guidance
@@ -425,7 +426,8 @@ Each package builds against these tokens and components. "Done" means its accept
 **Usage** (time and curtain):
 - Build: §5.4 (pill states, curtain reasons, no curtain on blur, check banner) and the Time tab.
 - Acceptance:
-  - Blurring the window never covers content.
+  - Blurring the window never covers content, and a visible unfocused window keeps counting and receives revocations.
+  - A hidden page pauses and conceals; on return nothing shows before verification, and a chat revoked while hidden never reappears.
   - A used-up budget covers within 1s and pauses media.
   - Drafts survive the curtain.
   - Announcements fire at 2 and 1 minutes only.
