@@ -21,24 +21,27 @@ export async function copyText(text: string) {
   finally { field.remove(); }
 }
 
-export function ErrorReference({ code, refId }: { code?: string; refId?: string }) {
+export function ErrorReference({ code, refId, disclosure }: { code?: string; refId?: string;
+  /** Behind a "פרטים לתמיכה" disclosure, for error states (docs/DESIGN.md §3). */
+  disclosure?: boolean }) {
   const [copied, setCopied] = useState<'idle' | 'done' | 'failed'>('idle');
   useEffect(() => setCopied('idle'), [code, refId]);
   if (!code) return null;
   const reference = supportReference(code, refId);
-  return <p className="error-reference">
+  const line = <p className="error-reference y-errref">
     <span>קוד לתמיכה: <bdi dir="ltr" className="error-reference-code">{reference}</bdi></span>
     <button type="button" className="text-button error-reference-copy" onClick={() => {
       copyText(reference).then(() => setCopied('done'), () => setCopied('failed'));
     }}><Copy size={14} aria-hidden="true" />{copied === 'done' ? 'הועתק' : 'העתקה'}</button>
     {copied === 'failed' && <span role="status">ההעתקה לא זמינה בדפדפן הזה. אפשר לסמן את הקוד ולהעתיק אותו.</span>}
   </p>;
+  return disclosure ? <details className="y-errref-details"><summary>פרטים לתמיכה</summary>{line}</details> : line;
 }
 
 /** An inline error next to the form or panel it belongs to, with its support reference. */
 export function InlineError({ error, id }: { error: { text: string; code?: string; ref?: string } | null; id?: string }) {
   if (!error) return null;
-  return <div className="inline-error" role="alert" id={id}>
+  return <div className="inline-error y-inline-error" role="alert" id={id}>
     <p className="error">{error.text}</p>
     <ErrorReference code={error.code} refId={error.ref} />
   </div>;

@@ -1,11 +1,16 @@
 import React, { useRef, useState } from 'react';
-import { ShieldCheck, X } from 'lucide-react';
+import { XCircle } from 'lucide-react';
 import { ApiError, ApiNetworkError, api, isTransientApiError, shownError, type ShownError } from './api';
 import { ErrorReference } from './ErrorReference';
 import { normalizeAccountName } from '../src/account-name';
-import { useDialogFocus } from './useDialogFocus';
+import { AuthLayout } from './auth/AuthLayout';
+import { Button, Field, Sheet } from './ui';
 
 export const passphraseHelp = 'אפשר לבחור קוד קצר של 4 תווים לפחות — מספרים, אותיות או שילוב. סיסמה ארוכה עדיין נתמכת ובטוחה יותר. בחרו קוד שונה לכל חשבון; אחרי ניסיונות שגויים הכניסה תושהה זמנית.';
+
+/** First-run setup (the parent's account, a full page) or adding a child (a sheet over the
+ * parent's screen). A lost response may still have created the account, so the form then
+ * locks and says where to check instead of offering a second create. */
 export function FamilySetup({ setupToken, onDone, onClose }: {
   setupToken?: string; onDone: (childId?: string) => void; onClose?: () => void;
 }) {
@@ -14,10 +19,8 @@ export function FamilySetup({ setupToken, onDone, onClose }: {
     [password, setPassword] = useState(''), [confirmation, setConfirmation] = useState(''),
     [uncertain, setUncertain] = useState(false),
     [nameInvalid, setNameInvalid] = useState(false),
-    [show, setShow] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState<ShownError | null>(null);
+    [busy, setBusy] = useState(false), [error, setError] = useState<ShownError | null>(null);
   const submitting = useRef(false);
-  const form = useRef<HTMLFormElement>(null);
-  useDialogFocus(form, !setup);
   const submit = async (e: React.FormEvent) => {
     e.preventDefault(); if (submitting.current || uncertain) return; setError(null); setNameInvalid(false);
     if (password !== confirmation) { setError({ text: 'הסיסמאות אינן זהות. נסו שוב בשדה האישור.' }); return; }
@@ -45,25 +48,47 @@ export function FamilySetup({ setupToken, onDone, onClose }: {
     }
     finally { submitting.current = false; setBusy(false); }
   };
-  return <div className={setup ? 'family-setup-page' : 'modal-backdrop'} dir="rtl">
-    <form ref={form} className="family-form modal" role={setup ? undefined : 'dialog'} aria-modal={setup ? undefined : true}
-      aria-labelledby="family-form-title" aria-busy={busy} onSubmit={submit}
-      onKeyDown={e => { if (e.key === 'Escape' && !busy) onClose?.(); }}>
-      <div className="modal-top"><span className="eyebrow"><ShieldCheck size={18}/> {setup ? 'מתחילים יחד · חשבון ההורה' : 'חשבון אישי · בלי גישה אוטומטית לקבוצות'}</span>
-        {onClose && <button type="button" className="icon-button" aria-label={setup ? 'מעבר לכניסה' : 'סגירה'} disabled={busy} onClick={onClose}><X/></button>}</div>
-      <h1 id="family-form-title">{setup ? 'ברוכים הבאים למשפחה' : 'מוסיפים ילד או ילדה'}</h1>
-      <p>{setup ? 'יוצרים חשבון הורה, ואחר כך מוסיפים ילדים ובוחרים קבוצות. הכול כאן בדפדפן.' : 'אחרי יצירת החשבון נבחר יחד אילו קבוצות להציג.'}</p>
-      {setup && <label htmlFor="family-label">שם המשפחה באפליקציה<input disabled={busy || uncertain} id="family-label" autoComplete="off" maxLength={80} value={familyName} onChange={e => setFamilyName(e.target.value)} /></label>}
-      <label htmlFor="account-name">{setup ? 'השם שלך' : 'שם הילד או הילדה'}<input disabled={busy || uncertain} id="account-name" dir="auto" autoFocus={setup} required autoComplete="username" spellCheck={false} autoCapitalize="none" autoCorrect="off" maxLength={120} aria-invalid={nameInvalid} aria-describedby="account-name-help family-error" value={name} onChange={e => { setName(e.target.value); setNameInvalid(false); setError(null); }} /></label>
-      <small id="account-name-help">שם אחד שמופיע באפליקציה וגם משמש לכניסה. אפשר בעברית או באנגלית, עד 60 תווים.</small>
-      <label htmlFor="family-password">סיסמה<input disabled={busy || uncertain} id="family-password" dir="auto" spellCheck={false} autoCapitalize="none" autoCorrect="off" type={show ? 'text' : 'password'} autoComplete="new-password" required minLength={4} maxLength={256} aria-describedby="passphrase-help family-error" value={password} onChange={e => setPassword(e.target.value)}/></label>
-      <label htmlFor="family-confirmation">אישור הסיסמה<input disabled={busy || uncertain} id="family-confirmation" dir="auto" spellCheck={false} autoCapitalize="none" autoCorrect="off" type={show ? 'text' : 'password'} autoComplete="new-password" required minLength={4} maxLength={256} aria-describedby="family-error" value={confirmation} onChange={e => setConfirmation(e.target.value)}/></label>
-      <label className="secret-toggle"><input type="checkbox" checked={show} onChange={e => setShow(e.target.checked)}/> הצגת הסיסמה</label>
-      <p id="passphrase-help" className="muted">{passphraseHelp}</p>
-      <p id="family-error" role={error ? 'alert' : undefined} className="error">{error?.text}</p>
-      {error && <ErrorReference code={error.code} refId={error.ref}/>}
-      <div className="family-form-actions"><button className="primary" disabled={busy || uncertain}>{busy ? 'יוצרים את החשבון…' : setup ? 'יצירת חשבון והמשך' : 'יצירה ובחירת קבוצות'}</button>
-        {onClose && <button type="button" disabled={busy} onClick={onClose}>{setup ? 'מעבר לכניסה' : 'אחר כך'}</button>}</div>
+  const locked = busy || uncertain;
+  const fields = <>
+    {setup && <Field id="family-label" label="שם המשפחה באפליקציה" disabled={locked} autoComplete="off" maxLength={80}
+      value={familyName} onChange={e => setFamilyName(e.target.value)} />}
+    <Field id="account-name" label={setup ? 'השם שלך' : 'שם הילד או הילדה'} disabled={locked} dir="auto" autoFocus={setup} required
+      autoComplete="username" spellCheck={false} autoCapitalize="none" autoCorrect="off" maxLength={120}
+      className={nameInvalid ? 'is-invalid' : undefined} aria-invalid={nameInvalid} aria-describedby="family-error"
+      hint="שם אחד שמופיע באפליקציה וגם משמש לכניסה. אפשר בעברית או באנגלית, עד 60 תווים."
+      value={name} onChange={e => { setName(e.target.value); setNameInvalid(false); setError(null); }} />
+    <Field id="family-password" label="סיסמה" type="password" disabled={locked} dir="auto" spellCheck={false} autoCapitalize="none"
+      autoCorrect="off" autoComplete="new-password" required minLength={4} maxLength={256} hint={passphraseHelp}
+      aria-describedby="family-error" value={password} onChange={e => setPassword(e.target.value)} />
+    <Field id="family-confirmation" label="אישור הסיסמה" type="password" disabled={locked} dir="auto" spellCheck={false} autoCapitalize="none"
+      autoCorrect="off" autoComplete="new-password" required minLength={4} maxLength={256}
+      aria-describedby="family-error" value={confirmation} onChange={e => setConfirmation(e.target.value)} />
+    <div className="family-error" id="family-error" role={error ? 'alert' : undefined}>
+      {error && <p><XCircle aria-hidden /><span>{error.text}</span></p>}
+      {error && <ErrorReference code={error.code} refId={error.ref} />}
+    </div>
+  </>;
+  const create = setup ? 'יצירת חשבון והמשך' : 'יצירה ובחירת שיחות';
+  if (setup) return <AuthLayout labelledBy="family-form-title">
+    <header className="auth__head">
+      <h1 id="family-form-title" className="auth__title">ברוכים הבאים ליחד</h1>
+      <p>יוצרים את חשבון ההורה. אחר כך מוסיפים ילדים ובוחרים אילו שיחות הם רואים.</p>
+    </header>
+    <form className="auth__form family-form" aria-labelledby="family-form-title" aria-busy={busy} onSubmit={submit}>
+      {fields}
+      <Button type="submit" variant="primary" size="lg" block loading={busy} disabled={uncertain}>{create}</Button>
+      {onClose && <Button variant="quiet" block disabled={busy} onClick={onClose}>מעבר לכניסה</Button>}
     </form>
-  </div>;
+  </AuthLayout>;
+  return <Sheet open title={<span id="family-form-title">מוסיפים ילד או ילדה</span>} onClose={() => { if (!busy) onClose?.(); }}
+    className="family-sheet"
+    footer={<div className="family-sheet__actions">
+      <Button type="submit" form="family-form" variant="primary" loading={busy} disabled={uncertain}>{create}</Button>
+      {onClose && <Button disabled={busy} onClick={onClose}>אחר כך</Button>}
+    </div>}>
+    <form id="family-form" className="family-form" aria-labelledby="family-form-title" aria-busy={busy} onSubmit={submit}>
+      <p className="family-form__lead">חשבון אישי, בלי גישה אוטומטית לשיחות. אחרי היצירה בוחרים יחד מה להציג.</p>
+      {fields}
+    </form>
+  </Sheet>;
 }

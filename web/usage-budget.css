@@ -1,22 +1,134 @@
-.child-usage-settings { margin-block: 1.5rem; padding: 1.25rem; border: 1px solid var(--line, #d9e3df); border-radius: 18px; background: var(--surface, #f7fbf9); }
-.child-usage-settings h4 { margin: 0 0 .6rem; font-size: 1.15rem; }
-.child-usage-settings fieldset { border: 0; padding: .5rem 0; margin: 0; display: flex; gap: .75rem; align-items: end; flex-wrap: wrap; }
-.child-usage-settings label { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; }
-.child-usage-settings input[type=number] { width: 8rem; }
-.child-usage-settings label:has(input:not([type=checkbox])) { display: grid; gap: .35rem; font-size: .9rem; }
-.child-usage-settings input:not([type=checkbox]) { min-height: 44px; border: 1px solid #bfcfc7; border-radius: 10px; padding: .6rem .75rem; background: #fff; color: #183d30; font: inherit; }
-.child-usage-settings .small-note { font-size: .85rem; line-height: 1.6; }
-.child-usage-settings select { min-height: 44px; max-width: 100%; padding: .6rem; border: 1px solid #bfcfc7; border-radius: 10px; background: white; color: #183d30; font: inherit; }
-.usage-setup-note { padding: .75rem; border-radius: 10px; background: #fff1d1; color: #694414; }
-.child-usage-settings input[type=checkbox] { width: 1.25rem; height: 1.25rem; }
-.usage-summary, .usage-indicator { padding: .75rem 1rem; background: #e9f5ef; color: #204b3b; border-radius: 12px; }
-.usage-indicator { margin: .5rem .9rem; padding: .5rem .7rem; font-weight: 600; font-size: .85rem; display: flex; align-items: center; justify-content: space-between; gap: .5rem; flex-wrap: wrap; }
-.usage-indicator small { font-weight: 400; font-size: .8rem; }
-.usage-time { font-variant-numeric: tabular-nums; direction: ltr; display: inline-block; min-width: 3.2em; }
-.usage-indicator + .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
-.usage-warning { background: #fff1d1; color: #694414; }
-.usage-backdrop { position: fixed; inset: 0; z-index: 2000; background: #edf5f1; display: grid; place-items: center; padding: 1rem; overflow: auto; }
-.usage-overlay { width: min(100%, 460px); border-radius: 24px; padding: 2rem; background: white; color: #183d30; box-shadow: 0 18px 70px #183d3020; }
-.usage-overlay h2 { font-size: 1.6rem; }
-.usage-overlay p { line-height: 1.7; }
-.usage-overlay button { min-height: 48px; margin: .4rem; }
+/* Usage time: the pill, the curtain and the check banner (docs/DESIGN.md §4, §5.4),
+ * and the parent's Time tab. Tokens only, logical properties only. */
+
+/* ---------- Time pill ---------- */
+.usage-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-block-size: 36px;
+  inline-size: fit-content;
+  /* Default placement under the list header; the shell can place it beside the title. */
+  margin: var(--s2) var(--s4);
+  padding-inline: var(--s3);
+  border-radius: var(--r-full);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  font-size: var(--fs-small);
+  line-height: var(--lh-small);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  transition: background-color var(--t-base) var(--ease), color var(--t-base) var(--ease);
+}
+.usage-pill.is-paused { background: var(--sunken); color: var(--ink-2); }
+.usage-pill.is-warning { background: var(--warning-soft); color: var(--warning); }
+.usage-pill svg { flex: none; }
+.usage-time { font-variant-numeric: tabular-nums; unicode-bidi: isolate; direction: ltr; }
+
+/* ---------- Check banner: never covers, sits at block-start above the stream ---------- */
+.usage-check {
+  position: fixed;
+  inset-block-start: max(var(--s3), env(safe-area-inset-top));
+  inset-inline: var(--s3);
+  z-index: var(--z-toast);
+  display: grid;
+  justify-items: center;
+  pointer-events: none;
+  animation: y-fade var(--t-base) var(--ease);
+}
+.usage-check .y-banner { inline-size: min(420px, 100%); box-shadow: var(--e2); pointer-events: auto; }
+
+/* ---------- Curtain: paper at 100%, no blur ---------- */
+.usage-curtain {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-curtain);
+  display: grid;
+  place-items: center;
+  padding: var(--s5) var(--s4);
+  overflow: auto;
+  background: var(--paper);
+  color: var(--ink);
+  animation: y-fade var(--t-base) var(--ease);
+}
+@media (prefers-reduced-motion: reduce) {
+  .usage-curtain, .usage-check { animation-duration: var(--t-fast); }
+}
+.usage-curtain__panel {
+  inline-size: min(100%, 420px);
+  display: grid;
+  justify-items: center;
+  gap: var(--s4);
+  text-align: center;
+}
+.usage-curtain__panel:focus-visible { outline-offset: 8px; border-radius: var(--r-l); }
+.usage-curtain__icon {
+  display: grid;
+  place-items: center;
+  inline-size: 72px;
+  block-size: 72px;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  border-start-start-radius: 32px;
+  border-end-end-radius: 32px;
+  border-start-end-radius: var(--r-s);
+  border-end-start-radius: var(--r-s);
+}
+.usage-curtain__icon svg { inline-size: 36px; block-size: 36px; }
+.usage-curtain__title { margin: 0; font-size: var(--fs-heading); line-height: var(--lh-heading); font-weight: 600; }
+.usage-curtain__body { display: grid; gap: var(--s2); }
+.usage-curtain__body p { margin: 0; max-inline-size: 60ch; }
+.usage-curtain__note { margin: 0; font-size: var(--fs-small); line-height: var(--lh-small); color: var(--ink-2); }
+.usage-curtain__actions { display: grid; gap: var(--s2); inline-size: 100%; margin-block-start: var(--s2); }
+
+/* ---------- Parent: the Time tab ---------- */
+.usage-settings { display: grid; gap: var(--s5); max-inline-size: 640px; }
+.usage-settings__section { display: grid; gap: var(--s3); padding: var(--s4); border-radius: var(--r-l); background: var(--surface); box-shadow: var(--e1); }
+.usage-settings__section > h3 { margin: 0; font-size: var(--fs-title); line-height: var(--lh-title); font-weight: 600; }
+.usage-settings__section p { margin: 0; }
+.usage-settings__lead { color: var(--ink-2); font-size: var(--fs-small); line-height: var(--lh-small); }
+.usage-settings fieldset { display: grid; gap: var(--s3); min-inline-size: 0; margin: 0; padding: 0; border: 0; }
+.usage-settings__row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s3); }
+.usage-settings__done { color: var(--accent-strong); font-size: var(--fs-small); font-weight: 500; }
+
+.usage-stepper { display: inline-flex; align-items: center; gap: var(--s2); }
+.usage-stepper__value { display: grid; justify-items: center; min-inline-size: 7rem; }
+.usage-stepper input {
+  inline-size: 6.5rem;
+  min-block-size: 48px;
+  padding-inline: var(--s3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-m);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: var(--fs-title);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+.usage-stepper input::-webkit-inner-spin-button,
+.usage-stepper input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+.usage-stepper input:focus-visible { outline: 0; border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.usage-stepper__unit { font-size: var(--fs-small); color: var(--ink-2); }
+.usage-stepper .y-icon-btn { border: 1px solid var(--line-strong); }
+
+.usage-today { display: grid; gap: var(--s2); }
+.usage-today__numbers { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--s2); font-variant-numeric: tabular-nums; }
+.usage-today__big { font-size: var(--fs-heading); line-height: var(--lh-heading); font-weight: 600; }
+.usage-today__meta { color: var(--ink-2); font-size: var(--fs-small); line-height: var(--lh-small); }
+
+.usage-select {
+  inline-size: 100%;
+  min-block-size: 48px;
+  padding-inline: var(--s3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-m);
+  background: var(--surface);
+  color: var(--ink);
+}
+.usage-select:focus-visible { outline: 0; border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.usage-settings__label { font-size: var(--fs-small); font-weight: 500; }
+.usage-settings__how { color: var(--ink-2); font-size: var(--fs-small); line-height: var(--lh-small); }
