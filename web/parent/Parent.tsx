@@ -8,17 +8,17 @@ import { useBrowserOnline } from '../ConnectionGuidanceView';
 import { resilientEventStream } from '../eventStream';
 import { familyProgress, type FamilyOverview } from '../FamilyProgress';
 import { FamilySetup } from '../FamilySetup';
-import { Badge, Banner, Button, ToastProvider, cx, useMediaQuery } from '../ui';
+import { Badge, Banner, Button, cx, useMediaQuery } from '../ui';
 import { AlertsScreen } from './Alerts';
 import { ChildDetail } from './ChildDetail';
 import { ChildList, useChildUsage } from './ChildList';
-import { missingRoute, readSafety, type Safety } from './familyApi';
+import { readSafety, type Safety } from './familyApi';
 import { HomeScreen } from './Home';
 import { formatRoute, useParentRoute, type ParentRoute } from './route';
 import { SettingsScreen } from './Settings';
 
-/** What the 0.8 family routes give this server: unknown while loading, false when absent. */
-export type FamilyFeatures = { safety: Safety | null; available: boolean | null; refresh: () => void; setUnread: (n: number) => void };
+/** Word alerts for the family: `safety` is null until it was read; `failed` says the last read did not work. */
+export type FamilyFeatures = { safety: Safety | null; failed: boolean; refresh: () => void; setUnread: (n: number) => void };
 
 export function Parent({
   me,
@@ -41,11 +41,12 @@ export function Parent({
     [busy, setBusy] = useState(false),
     [settings, setSettings] = useState(false),
     [addingChild, setAddingChild] = useState(false);
-  const [safety, setSafety] = useState<Safety | null>(null), [familyApi, setFamilyApi] = useState<boolean | null>(null);
+  const [safety, setSafety] = useState<Safety | null>(null), [safetyFailed, setSafetyFailed] = useState(false);
   const [alertsRevision, setAlertsRevision] = useState(0);
   const [route, navigate] = useParentRoute();
   const browserOnline = useBrowserOnline();
   const wide = useMediaQuery('(min-width: 1024px)');
+  const safetyRequest = useRef(0);
   const acting = useRef(false), overviewRequest = useRef(0);
   const load = useCallback(async (background = false) => {
     const request = ++overviewRequest.current;
@@ -101,20 +102,26 @@ export function Parent({
   };
   const selectedChild = route.view === 'child' && data ? familyProgress(data).children.find(item => item.id === route.childId) : undefined;
   const loadSafety = useCallback(async () => {
-    try { setSafety(await readSafety()); setFamilyApi(true); }
-    catch (e) { if (missingRoute(e)) { setFamilyApi(false); setSafety(null); } }
+    const request = ++safetyRequest.current;
+    try {
+      const value = await readSafety();
+      if (request !== safetyRequest.current) return;
+      setSafety(value); setSafetyFailed(false);
+    } catch { if (request === safetyRequest.current) setSafetyFailed(true); }
   }, []);
   useEffect(() => {
     void load();
     void loadSafety();
+    const alertsChanged = () => { setAlertsRevision(value => value + 1); void loadSafety(); };
     const source = resilientEventStream(() => new EventSource('/api/events'));
-    source.addEventListener('ready', () => void load(true));
+    // Also after a reconnect: alerts raised while the stream was down are read now.
+    source.addEventListener('ready', () => { void load(true); alertsChanged(); });
     source.addEventListener('refresh', () => void load(true));
-    source.addEventListener('alerts', () => { setAlertsRevision(value => value + 1); void loadSafety(); });
+    source.addEventListener('alerts', alertsChanged);
     source.addEventListener('expired', () => window.dispatchEvent(new Event('session-expired')));
     const timer = setInterval(() => void load(true), 10000);
     return () => {
-      overviewRequest.current++;
+      overviewRequest.current++; safetyRequest.current++;
       source.close();
       clearInterval(timer);
     };
@@ -136,7 +143,7 @@ export function Parent({
     }
   };
   const features: FamilyFeatures = {
-    safety, available: familyApi, refresh: () => { void loadSafety(); setAlertsRevision(value => value + 1); },
+    safety, failed: safetyFailed, refresh: () => { void loadSafety(); setAlertsRevision(value => value + 1); },
     setUnread: unread => setSafety(current => current && { ...current, unread }),
   };
   const children = data ? familyProgress(data).children : [];
@@ -184,9 +191,9 @@ export function Parent({
       showChildren={!listPane} usage={usage} features={features} navigate={navigate} openChat={openChat} revision={alertsRevision}
       onAdd={() => setAddingChild(true)} onRetry={() => void load()} onConnect={() => void act('/parent/connect')}/>;
   return (
-    <ToastProvider>
+    <>
       <main className={cx('parent-page', wide && 'is-wide', route.view === 'child' && 'is-child')} data-theme="mint">
-        <ParentNav route={route} navigate={navigate} unread={unread} alerts={familyApi === true} rail={wide}
+        <ParentNav route={route} navigate={navigate} unread={unread} rail={wide}
           openChat={openChat} logout={logout}/>
         {listPane && <aside className="parent-list-pane" aria-label="הילדים">
           <ChildList children={children} usage={usage} selected={route.view === 'child' ? route.childId : ''} loading={!data} stale={overviewStale}
@@ -212,19 +219,19 @@ export function Parent({
           onClose={() => setSettings(false)}
         />
       )}
-    </ToastProvider>
+    </>
   );
 }
 
 /** Home, Alerts and Settings: a bottom tab bar on phones and tablets, a rail at ≥ 1024px. */
-function ParentNav({ route, navigate, unread, alerts, rail, openChat, logout }: {
-  route: ParentRoute; navigate: (route: ParentRoute) => void; unread: number; alerts: boolean; rail: boolean;
+function ParentNav({ route, navigate, unread, rail, openChat, logout }: {
+  route: ParentRoute; navigate: (route: ParentRoute) => void; unread: number; rail: boolean;
   openChat: () => void; logout: () => Promise<void>;
 }) {
   const current = route.view === 'child' ? 'home' : route.view;
   const items: { id: 'home' | 'alerts' | 'settings'; label: string; icon: ReactNode; badge?: number }[] = [
     { id: 'home', label: 'בית', icon: <Home aria-hidden/> },
-    ...(alerts ? [{ id: 'alerts' as const, label: 'התראות', icon: <Bell aria-hidden/>, badge: unread }] : []),
+    { id: 'alerts', label: 'התראות', icon: <Bell aria-hidden/>, badge: unread },
     { id: 'settings', label: 'הגדרות', icon: <SettingsIcon aria-hidden/> },
   ];
   return <nav className={rail ? 'parent-rail' : 'parent-tabbar'} aria-label="ניווט ראשי">

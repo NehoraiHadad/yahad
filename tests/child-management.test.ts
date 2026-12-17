@@ -16,10 +16,10 @@ const overview = (): FamilyOverview => ({ state: 'connected', children: [
 ], groups: [{ id: 'one', title: 'משפחה סינתטית' }, { id: 'two', title: 'כיתה סינתטית' }, { id: '972500000000@c.us', title: 'סבתא סינתטית', kind: 'direct' }],
 grants: [{ user_id: 'a', group_id: 'one' }, { user_id: 'b', group_id: 'two' }] });
 const shared = () => { const data = overview(); data.grants.push({ user_id: 'b', group_id: 'one' }); return data; };
-const features = { safety: null, available: true, refresh() {}, setUnread() {} };
+const features = { safety: null, failed: false, refresh() {}, setUnread() {} };
 const child = (data: FamilyOverview, id: string) => familyProgress(data).children.find(item => item.id === id)!;
 const chats = (data = overview(), id = 'a', overrides: Record<string, unknown> = {}) => renderToStaticMarkup(React.createElement(ToastProvider, null,
-  React.createElement(ChildChats, { data, child: child(data, id), busy: false, stale: false, features,
+  React.createElement(ChildChats, { data, child: child(data, id), busy: false, stale: false,
     onGrant: async () => ({ ok: true as const }), onGrantMany: async () => ({ granted: 0 }), onRefresh() {}, onChanged() {}, ...overrides })));
 const list = (data: FamilyOverview | null, overrides: Record<string, unknown> = {}) => renderToStaticMarkup(React.createElement(ChildList, {
   children: data ? familyProgress(data).children : [], usage: {}, selected: '', loading: !data, stale: false, busy: false,
@@ -58,7 +58,6 @@ test('private chats are their own section and the phone row hides when the serve
   const data = overview(); data.grants.push({ user_id: 'a', group_id: '972500000000@c.us' });
   const html = chats(data, 'a');
   assert.ok(html.indexOf('סבתא סינתטית') > html.indexOf('שיחות פרטיות'));
-  assert.ok(!chats(data, 'a', { features: { ...features, available: false } }).includes('הוספה לפי מספר טלפון'));
 });
 
 test('loading, failed load, zero children, created child and stale snapshots have explicit safe states', () => {

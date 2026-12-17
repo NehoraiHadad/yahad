@@ -7,12 +7,11 @@ import { ChildActionGuard, confirmedChildGrant, type ChildGrantChange } from './
 import { ApiError, shownError, type ShownError } from './api';
 import { ErrorReference } from './ErrorReference';
 import { AddByPhone } from './parent/AddByPhone';
-import type { FamilyFeatures } from './parent/Parent';
 import { Button, EmptyState, IconButton, Switch, cx } from './ui';
 
 type Child = ReturnType<typeof familyProgress>['children'][number];
 type Props = {
-  data: FamilyOverview; child: Child; busy: boolean; stale: boolean; photoRetryKey?: string; features?: FamilyFeatures;
+  data: FamilyOverview; child: Child; busy: boolean; stale: boolean; photoRetryKey?: string;
   onGrant: (change: ChildGrantChange) => Promise<ActionOutcome>;
   onGrantMany: (childId: string, groupIds: string[]) => Promise<{ granted: number; error?: unknown }>;
   onRefresh: () => void; onChanged: () => void;
@@ -20,7 +19,7 @@ type Props = {
 type Change = ChildGrantChange & { title: string; phase: 'saving' | 'settled'; acknowledged?: boolean; rejected?: ShownError };
 
 /** The Chats tab: granted chats in Groups and Private, a switch each, then the picker. */
-export function ChildChats({ data, child, busy, stale, photoRetryKey, features, onGrant, onGrantMany, onRefresh, onChanged }: Props) {
+export function ChildChats({ data, child, busy, stale, photoRetryKey, onGrant, onGrantMany, onRefresh, onChanged }: Props) {
   const [change, setChange] = useState<Change | null>(null);
   // Chats turned off here stay listed (switch off) until the parent leaves, so a slip can be undone.
   const [kept, setKept] = useState<string[]>([]);
@@ -77,7 +76,7 @@ export function ChildChats({ data, child, busy, stale, photoRetryKey, features, 
                   busy={pending} disabled={disabled} error={error} onChange={value => void toggle(group.id, value)}/>
               </li>;
             })}
-            {section.kind === 'direct' && features?.available !== false && <li>
+            {section.kind === 'direct' && <li>
               <button type="button" className="grant-add" disabled={disabled} onClick={() => setByPhone(true)}>
                 <span className="y-avatar y-avatar--person y-avatar--sm grant-add__icon" aria-hidden="true"><Phone/></span>
                 <span className="grant-add__text"><strong>הוספה לפי מספר טלפון</strong><small>גם למי שעוד לא כתב לחשבון</small></span>
@@ -85,7 +84,7 @@ export function ChildChats({ data, child, busy, stale, photoRetryKey, features, 
             </li>}
           </ul>
         </section>)}
-    {!rows.length && features?.available !== false && <Button variant="quiet" icon={<Phone aria-hidden/>} disabled={disabled} onClick={() => setByPhone(true)}>הוספה לפי מספר טלפון</Button>}
+    {!rows.length && <Button variant="quiet" icon={<Phone aria-hidden/>} disabled={disabled} onClick={() => setByPhone(true)}>הוספה לפי מספר טלפון</Button>}
     <p className="t-small t-muted child-chats__note">כיבוי שיחה מסתיר אותה מיד מהטאבלט של <bdi>{child.name}</bdi>, ולא משנה את הגישה של אחרים. עותקים שכבר הורדו למכשיר לא נמחקים מרחוק.</p>
     <div className="parent-sticky-foot">
       <Button variant="primary" block icon={<Plus aria-hidden/>} disabled={disabled} onClick={() => setPicking(true)}>בחירת שיחות</Button>

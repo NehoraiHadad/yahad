@@ -50,7 +50,7 @@ export function ChildDetail({ me, data, child, route, navigate, busy, stale, cre
     {createdChild === child.id && <Banner tone="info" live="polite" title={<>החשבון של <bdi>{child.name}</bdi> נוצר</>}>עכשיו בוחרים אילו שיחות יראו בו.</Banner>}
     {stale && <p className="t-small t-muted child-sync-note" role="status">מציגים את המידע האחרון. שינויים יתאפשרו אחרי אימות מול השרת.</p>}
     <TabPanel idPrefix={idPrefix} id={route.tab} className="child-detail__panel">
-      {route.tab === 'chats' && <ChildChats data={data} child={child} busy={busy} stale={stale} photoRetryKey={photoRetryKey} features={features}
+      {route.tab === 'chats' && <ChildChats data={data} child={child} busy={busy} stale={stale} photoRetryKey={photoRetryKey}
         onGrant={onGrant} onGrantMany={onGrantMany} onRefresh={onRefreshCatalog} onChanged={onChanged}/>}
       {route.tab === 'time' && <ChildUsageSettings key={child.id} childId={child.id} name={child.name} disabled={busy || stale}/>}
       {route.tab === 'account' && <ChildAccount child={child} busy={busy} stale={stale} features={features} onSettings={onSettings}

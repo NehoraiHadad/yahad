@@ -5,8 +5,8 @@ import { ChildAccessSettings } from '../ChildAccessSettings';
 import type { ActionOutcome, ChildAccessChange } from '../childManagementState';
 import { InlineError } from '../ErrorReference';
 import type { familyProgress } from '../FamilyProgress';
-import { Button, Dialog, Field, IconButton, Sheet, Switch, useToast } from '../ui';
-import { checkWord, deleteChild, missingRoute, saveSafety, type SafetyEntry } from './familyApi';
+import { Button, Dialog, EmptyState, Field, IconButton, Sheet, Switch, useToast } from '../ui';
+import { checkWord, deleteChild, saveSafety, type SafetyEntry } from './familyApi';
 import { chatCount } from './format';
 import { IdentitySettings } from './IdentitySettings';
 import type { FamilyFeatures } from './Parent';
@@ -20,7 +20,8 @@ export function ChildAccount({ child, busy, stale, features, onSettings, onAcces
 }) {
   const [signature, setSignature] = useState(false), [deleting, setDeleting] = useState(false);
   const disabled = busy || stale;
-  const safety = features.safety?.children.find(entry => entry.childId === child.id) ?? { childId: child.id, enabled: false, words: [] };
+  // Only a list that was really read can be edited: saving over an unread one would erase it.
+  const safety = features.safety && (features.safety.children.find(entry => entry.childId === child.id) ?? { childId: child.id, enabled: false, words: [] });
   return <div className="child-account">
     <ul className="parent-card kv-rows">
       <li><span className="kv-rows__text"><strong>שם</strong><small dir="auto">{child.name}</small></span>
@@ -30,12 +31,18 @@ export function ChildAccount({ child, busy, stale, features, onSettings, onAcces
       <li><span className="kv-rows__text"><strong>חתימה בהודעות</strong><small dir="auto">{child.senderLabel ? `${child.senderLabel}: …` : 'בלי חתימה'}</small></span>
         <Button disabled={disabled} onClick={() => setSignature(true)}>עריכת החתימה</Button></li>
     </ul>
-    {features.available === true && <WordAlerts key={child.id} child={child} entry={safety} disabled={disabled} onSaved={features.refresh}/>}
+    {safety ? <WordAlerts key={child.id} child={child} entry={safety} disabled={disabled} onSaved={features.refresh}/>
+      : <section className="parent-section" aria-labelledby="word-alerts-title">
+          <h2 id="word-alerts-title" className="parent-subhead">התראות על מילים</h2>
+          {features.failed
+            ? <EmptyState tone="error" text="לא הצלחנו לטעון את הגדרות ההתראות." action={<Button onClick={features.refresh}>ניסיון נוסף</Button>}/>
+            : <p className="parent-card t-small t-muted" role="status">טוענים…</p>}
+        </section>}
     <ChildAccessSettings child={child} disabled={disabled} stale={stale} onChange={onAccess}/>
-    {features.available === true && <section className="parent-section" aria-labelledby="delete-child-title">
+    <section className="parent-section" aria-labelledby="delete-child-title">
       <h2 id="delete-child-title" className="parent-subhead">מחיקה</h2>
       <Button variant="danger" block icon={<Trash2 aria-hidden/>} disabled={disabled} onClick={() => setDeleting(true)}>מחיקת החשבון של <bdi>{child.name}</bdi></Button>
-    </section>}
+    </section>
     <Sheet open={signature} onClose={() => setSignature(false)} title="חתימה אוטומטית להודעות">
       <IdentitySettings key={child.id} childId={child.id} disabled={disabled} value={child.senderLabel || ''}
         onSave={label => onIdentity(child.id, label)}/>
@@ -55,7 +62,7 @@ export function WordAlerts({ child, entry, disabled, onSaved }: { child: { id: s
     try { setValue(await saveSafety(child.id, { enabled: next.enabled, words: next.words })); onSaved(); return true; }
     catch (e) {
       setValue(previous);
-      setError(missingRoute(e) ? { text: 'ההתראות עוד לא זמינות בגרסה הזו של השרת.' } : shownError(e));
+      setError(shownError(e));
       return false;
     } finally { setSaving(false); }
   };
@@ -105,7 +112,7 @@ export function DeleteChildDialog({ open, child, onClose, onDeleted }: {
       toast.show({ message: `החשבון של ${child.name} נמחק.` });
       onDeleted();
     } catch (e) {
-      setError(missingRoute(e) ? { text: 'מחיקת חשבון אחד עוד לא זמינה בגרסה הזו של השרת.' } : shownError(e));
+      setError(shownError(e));
     } finally { setWorking(false); }
   };
   return <Dialog open={open} destructive onClose={() => { if (!working) onClose(); }} title={<>למחוק את החשבון של <bdi>{child.name}</bdi>?</>}

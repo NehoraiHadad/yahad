@@ -1,10 +1,7 @@
-import { api, ApiError } from '../api';
+import { api } from '../api';
 import type { PublicMessage } from '../../src/service';
 
-/** The 0.8 family routes (docs/handoff/briefs/wave2-api.md). A server without them answers
- * 404 NOT_FOUND, and the screens that need them hide instead of failing. */
-export const missingRoute = (error: unknown) => error instanceof ApiError && error.status === 404 && error.code === 'NOT_FOUND';
-
+/** The family routes: src/family-api.ts and src/safety/routes.ts. */
 export type SafetyEntry = { childId: string; enabled: boolean; words: string[] };
 export type Safety = { children: SafetyEntry[]; unread: number };
 export type AlertKind = 'word' | 'shown';

@@ -5,7 +5,7 @@ import { InlineError } from '../ErrorReference';
 import type { FamilyOverview } from '../FamilyProgress';
 import type { PublicMessage } from '../../src/service';
 import { Banner, Button, EmptyState, SegmentedControl, Sheet, SkeletonRows, cx, useToast } from '../ui';
-import { markAlertsRead, missingRoute, readAlerts, readContext, type AlertItem, type AlertKind } from './familyApi';
+import { markAlertsRead, readAlerts, readContext, type AlertItem, type AlertKind } from './familyApi';
 import { fullTime, listTime } from './format';
 import type { FamilyFeatures } from './Parent';
 
@@ -48,10 +48,10 @@ export function AlertRow({ alert, data, onOpen }: { alert: AlertItem; data: Fami
   </li>;
 }
 
-/** Latest alerts for Home; null while the family API is absent. */
+/** Alerts of one kind, newest first; `revision` reloads them. */
 export function useAlerts(kind: AlertKind | 'all', revision: number, enabled: boolean) {
   const [items, setItems] = useState<AlertItem[] | null>(null), [cursor, setCursor] = useState<string | null>(null);
-  const [error, setError] = useState<ShownError | null>(null), [loading, setLoading] = useState(false), [missing, setMissing] = useState(false);
+  const [error, setError] = useState<ShownError | null>(null), [loading, setLoading] = useState(false);
   const generation = useRef(0);
   const load = async (more = false) => {
     const request = ++generation.current;
@@ -63,12 +63,12 @@ export function useAlerts(kind: AlertKind | 'all', revision: number, enabled: bo
       setCursor(page.cursor);
     } catch (e) {
       if (request !== generation.current) return;
-      if (missingRoute(e)) setMissing(true); else setError(shownError(e));
+      setError(shownError(e));
     } finally { if (request === generation.current) setLoading(false); }
   };
   useEffect(() => { if (enabled) void load(); }, [kind, revision, enabled]);
   const update = (ids: string[]) => setItems(current => current && current.map(item => ids.includes(item.id) ? { ...item, read: true } : item));
-  return { items, cursor, error, loading, missing, load, update };
+  return { items, cursor, error, loading, load, update };
 }
 
 export function AlertsScreen({ data, features, revision, openChat }: {
@@ -77,7 +77,7 @@ export function AlertsScreen({ data, features, revision, openChat }: {
   const [kind, setKind] = useState<AlertKind | 'all'>('all');
   const [open, setOpen] = useState<AlertItem | null>(null);
   const [marking, setMarking] = useState(false), [markError, setMarkError] = useState<ShownError | null>(null);
-  const alerts = useAlerts(kind, revision, features.available === true);
+  const alerts = useAlerts(kind, revision, true);
   const toast = useToast();
   const unreadIds = (alerts.items ?? []).filter(item => !item.read).map(item => item.id);
   const mark = async (ids: string[]) => {
@@ -100,9 +100,7 @@ export function AlertsScreen({ data, features, revision, openChat }: {
     <SegmentedControl label="סינון התראות" value={kind} onChange={value => setKind(value as AlertKind | 'all')}
       options={[{ id: 'all', label: 'הכול' }, { id: 'word', label: 'מילים' }, { id: 'shown', label: 'הוצגו לי' }]}/>
     <InlineError error={markError}/>
-    {features.available === false || alerts.missing
-      ? <EmptyState text="ההתראות עוד לא זמינות בגרסה הזו של השרת. אחרי עדכון הן יופיעו כאן."/>
-      : alerts.error && !alerts.items
+    {alerts.error && !alerts.items
         ? <EmptyState tone="error" text="לא הצלחנו לטעון את ההתראות." action={<Button onClick={() => void alerts.load()}>ניסיון נוסף</Button>}>
             <InlineError error={alerts.error}/></EmptyState>
         : !alerts.items

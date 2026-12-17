@@ -106,8 +106,8 @@ export function SettingsScreen({ me, route, navigate, data, qr, busy, stale, fai
 }
 
 function StorageCard() {
-  const storage = useStorage();
-  if (storage === false) return <EmptyState text="פירוט האחסון יופיע כאן אחרי עדכון השרת. בינתיים, המקום הפנוי מופיע במצב המערכת."/>;
+  const [storage, retry] = useStorage();
+  if (storage === 'failed') return <EmptyState tone="error" text="לא הצלחנו לטעון את מצב האחסון." action={<Button onClick={retry}>ניסיון נוסף</Button>}/>;
   if (!storage) return <p className="parent-card t-small t-muted" role="status">טוענים את מצב האחסון…</p>;
   const other = Math.max(0, storage.used - storage.media.bytes - storage.database.bytes);
   return <section className="parent-card storage-card" aria-labelledby="storage-title">

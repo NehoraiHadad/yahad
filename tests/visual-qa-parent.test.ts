@@ -21,9 +21,8 @@ test('roster ordering is deterministic across server order and uses IDs to break
 test('child name is bidi isolated in mixed Hebrew copy and singular grant counts are grammatical', () => {
   const overview = { ...data, children: [{ id: 'a', name: 'Synthetic Jr.' }] };
   const child = familyProgress(overview).children[0];
-  const features = { safety: null, available: true, refresh() {}, setUnread() {} };
   const html = renderToStaticMarkup(React.createElement(ToastProvider, null, React.createElement(ChildChats, {
-    data: overview, child, busy: false, stale: false, features, onGrant: async () => ({ ok: true as const }),
+    data: overview, child, busy: false, stale: false, onGrant: async () => ({ ok: true as const }),
     onGrantMany: async () => ({ granted: 0 }), onRefresh() {}, onChanged() {} })));
   assert.match(html, /הטאבלט של <bdi>Synthetic Jr\.<\/bdi>/);
   assert.equal(chatCount(1), 'שיחה אחת');

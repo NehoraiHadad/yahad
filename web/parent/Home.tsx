@@ -7,19 +7,21 @@ import { Banner, Button, IconButton, Meter, cx } from '../ui';
 import { AlertRow, useAlerts } from './Alerts';
 import { ChildList, type UsageMap } from './ChildList';
 import { ConnectionCard, connectionLabel, connectionHealthy } from './ConnectionCard';
-import { missingRoute, readStorage, type StorageReport } from './familyApi';
+import { readStorage, type StorageReport } from './familyApi';
 import { bytes, greeting } from './format';
 import { LeafMark, type FamilyFeatures } from './Parent';
 import { formatRoute, type ParentRoute } from './route';
 
-export function useStorage() {
-  const [storage, setStorage] = useState<StorageReport | null | false>(null);
+/** Storage use: null while loading, 'failed' when the server did not answer. */
+export function useStorage(): [StorageReport | null | 'failed', () => void] {
+  const [storage, setStorage] = useState<StorageReport | null | 'failed'>(null), [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let current = true;
-    readStorage().then(value => { if (current) setStorage(value); }, e => { if (current) setStorage(missingRoute(e) ? false : null); });
+    setStorage(null);
+    readStorage().then(value => { if (current) setStorage(value); }, () => { if (current) setStorage('failed'); });
     return () => { current = false; };
-  }, []);
-  return storage;
+  }, [attempt]);
+  return [storage, () => setAttempt(n => n + 1)];
 }
 
 function statusLine(data: FamilyOverview | null, failed: boolean, online: boolean) {
@@ -38,8 +40,8 @@ export function HomeScreen({ me, data, qr, busy, stale, failed, browserOnline, s
 }) {
   const setup = familySetupAvailable(data);
   const progress = data ? familyProgress(data) : null;
-  const alerts = useAlerts('all', revision, setup && features.available === true);
-  const storage = useStorage();
+  const alerts = useAlerts('all', revision, setup);
+  const [storage] = useStorage();
   const healthy = connectionHealthy(data, failed, browserOnline);
   const go = (route: ParentRoute) => (event: React.MouseEvent) => { event.preventDefault(); navigate(route); };
   return <div className="parent-screen parent-home">
@@ -70,7 +72,7 @@ export function HomeScreen({ me, data, qr, busy, stale, failed, browserOnline, s
     </> : <>
       {showChildren && <ChildList children={progress?.children ?? []} usage={usage} selected="" loading={!data} stale={stale} busy={busy}
         navigate={navigate} onAdd={onAdd} onRetry={onRetry}/>}
-      {features.available === true && !alerts.missing && <section className="parent-section" aria-labelledby="home-alerts-title">
+      <section className="parent-section" aria-labelledby="home-alerts-title">
         <header className="parent-section__head">
           <h2 id="home-alerts-title" className="t-title">התראות</h2>
           {!!features.safety?.unread && <span className="t-small parent-count">{features.safety.unread === 1 ? 'חדשה אחת' : `${features.safety.unread} חדשות`}</span>}
@@ -80,7 +82,7 @@ export function HomeScreen({ me, data, qr, busy, stale, failed, browserOnline, s
           ? <ul className="parent-card alert-list">{alerts.items.slice(0, 3).map(alert =>
               <AlertRow key={alert.id} alert={alert} data={data} onOpen={() => navigate({ view: 'alerts' })}/>)}</ul>
           : <p className="parent-card parent-card--quiet t-small t-muted">{alerts.items ? 'אין התראות חדשות.' : alerts.error ? 'לא הצלחנו לטעון התראות.' : 'טוענים…'}</p>}
-      </section>}
+      </section>
       <section className="parent-section" aria-labelledby="home-system-title">
         <header className="parent-section__head"><h2 id="home-system-title" className="t-title">המערכת</h2></header>
         <ul className="parent-card status-lines">
@@ -89,7 +91,7 @@ export function HomeScreen({ me, data, qr, busy, stale, failed, browserOnline, s
             <span className="status-lines__text"><strong>{healthy ? 'WhatsApp מחובר' : connectionLabel(data, failed, browserOnline)}</strong>
               <small>החשבון של ההורה</small></span>
             <ChevronRight className="flip" aria-hidden/></a></li>
-          {storage && <li><a href={formatRoute({ view: 'settings', section: 'storage' })} onClick={go({ view: 'settings', section: 'storage' })}>
+          {storage && storage !== 'failed' && <li><a href={formatRoute({ view: 'settings', section: 'storage' })} onClick={go({ view: 'settings', section: 'storage' })}>
             <Database aria-hidden/>
             <span className="status-lines__text"><strong>אחסון: <bdi>{bytes(storage.used)}</bdi> מתוך <bdi>{bytes(storage.limit)}</bdi></strong>
               <Meter value={storage.used} max={storage.limit} label="שימוש באחסון" valueText={`${bytes(storage.used)} מתוך ${bytes(storage.limit)}`}/></span>

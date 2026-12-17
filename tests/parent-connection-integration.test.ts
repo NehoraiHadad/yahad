@@ -37,7 +37,7 @@ function home(sample: { failed?: boolean; stale?: boolean; online?: boolean; loa
   const module = { exports: {} };
   Object.assign(context, {
     module, exports: module.exports, require: createRequire(new URL('../web/parent/Home.tsx', import.meta.url)),
-    useAlerts: () => ({ items: [], missing: false }), useStorage: () => null,
+    useAlerts: () => ({ items: [] }), useStorage: () => [null, () => {}],
     familyProgress, familySetupAvailable, connectionHealthy, connectionLabel, greeting: () => 'שלום',
     formatRoute: () => '#/', cx: (...names: unknown[]) => names.filter(Boolean).join(' '), stateLabels: { connected: 'מחובר' },
   });
@@ -52,7 +52,7 @@ function home(sample: { failed?: boolean; stale?: boolean; online?: boolean; loa
   const connects: number[] = [];
   const stale = !!sample.failed || !!sample.stale;
   const tree = HomeScreen({ me: { user: { id: 'synthetic-parent' }, connector: 'mock' }, data, qr: sample.qr ?? null, busy: false, stale, failed: !!sample.failed,
-    browserOnline: sample.online !== false, showChildren: true, usage: {}, features: { safety: null, available: false, refresh() {}, setUnread() {} }, revision: 0,
+    browserOnline: sample.online !== false, showChildren: true, usage: {}, features: { safety: null, failed: false, refresh() {}, setUnread() {} }, revision: 0,
     navigate() {}, openChat() {}, onAdd() {}, onRetry() {}, onConnect: () => connects.push(1) });
   const nodes = (node: any): any[] => !node || typeof node !== 'object' ? [] : node.type === ConnectionCard ? nodes(ConnectionCard(node.props)) : [node, ...[node.props?.children, node.props?.action].flat(Infinity).flatMap(nodes)];
   const all = nodes(tree);
@@ -108,7 +108,7 @@ test('first setup passes actual QR visibility; child access management stays ava
   // A paused child's account tab keeps the access control whatever the connection state.
   const paused = { ...familyProgress({ state: 'qr', children: [{ id: 'a', name: 'Synthetic child', paused: true, accessRevision: 1 }], groups: [], grants: [] }).children[0] };
   const html = renderToStaticMarkup(React.createElement(ToastProvider, null, React.createElement(ChildAccount, { child: paused, busy: false, stale: false,
-    features: { safety: null, available: false, refresh() {}, setUnread() {} }, onSettings() {}, onAccess: async () => ({ ok: true as const }), onIdentity: async () => {}, onDeleted() {} })));
+    features: { safety: null, failed: false, refresh() {}, setUnread() {} }, onSettings() {}, onAccess: async () => ({ ok: true as const }), onIdentity: async () => {}, onDeleted() {} })));
   assert.match(html, /גישה לחשבון/);
   assert.match(html, /הפעלת הגישה מחדש/);
 });
