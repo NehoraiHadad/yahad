@@ -1,8 +1,94 @@
-.account-settings-actions { display:flex; gap:8px; }
-.account-settings-actions button { flex:1; border:1px solid var(--border, #dce4de); border-radius:10px; padding:10px; background:transparent; color:var(--text, #29423b); }
-.account-settings-actions button[aria-pressed="true"] { background:var(--primary, #2d6a54); border-color:var(--primary, #2d6a54); color:white; }
-.account-settings-form { display:flex; flex-direction:column; gap:16px; }
-.account-settings-form p { margin:0; line-height:1.7; font-size:13px; }
-.account-settings-form [role="status"] { color:var(--text, #29423b); padding:10px 12px; border-inline-start:3px solid var(--primary, #2d6a54); }
-.account-settings-form > span:empty { display:none; }
+/* Account settings (own password, and a child's name or password from the parent area).
+ * Tokens only. Selectors start with .modal.account-settings so they win over the older
+ * generic .modal rules without depending on the import order. */
+.modal-backdrop:has(> .account-settings) {
+  z-index: var(--z-dialog);
+  background: var(--scrim);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+.modal.account-settings {
+  inline-size: min(440px, 100%);
+  gap: var(--s4);
+  padding: var(--s5);
+  border-radius: var(--r-l);
+  background: var(--raised);
+  color: var(--ink);
+  box-shadow: var(--e3);
+  font-size: var(--fs-body);
+}
+.modal.account-settings .modal-top h2 { font-size: var(--fs-title); line-height: var(--lh-title); font-weight: 600; }
+.modal.account-settings .icon-button {
+  inline-size: var(--target);
+  block-size: var(--target);
+  min-inline-size: var(--target);
+  margin: 0;
+  border-radius: var(--r-full);
+  color: var(--ink-2);
+}
+.modal.account-settings .icon-button:hover { background: var(--sunken); color: var(--ink); }
+.modal.account-settings label {
+  display: grid;
+  gap: var(--s1);
+  margin: 0;
+  font-size: var(--fs-small);
+  line-height: var(--lh-small);
+  font-weight: 500;
+  color: var(--ink);
+}
+.modal.account-settings input:not([type='checkbox']),
+.modal.account-settings select {
+  inline-size: 100%;
+  block-size: 48px;
+  padding-inline: var(--s3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-m);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--fs-body);
+  font-weight: 400;
+}
+.modal.account-settings input:not([type='checkbox']):focus-visible,
+.modal.account-settings select:focus-visible {
+  outline: 0;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.modal.account-settings input[aria-invalid='true'] { border-color: var(--danger); box-shadow: 0 0 0 1px var(--danger); }
+.modal.account-settings input:disabled,
+.modal.account-settings select:disabled { opacity: 0.45; }
+.modal.account-settings .secret-toggle { min-block-size: var(--target); gap: var(--s2); font-weight: 400; font-size: var(--fs-body); }
+.modal.account-settings .secret-toggle input[type='checkbox'] { inline-size: 24px; block-size: 24px; accent-color: var(--accent); }
 
+.account-settings-actions { display: flex; gap: var(--s1); padding: var(--s1); border-radius: var(--r-full); background: var(--sunken); }
+.account-settings-actions button {
+  flex: 1;
+  min-block-size: 40px;
+  border: 0;
+  border-radius: var(--r-full);
+  background: transparent;
+  color: var(--ink-2);
+  font: inherit;
+  font-weight: 500;
+}
+.account-settings-actions button[aria-pressed='true'] { background: var(--surface); color: var(--ink); box-shadow: var(--e1); }
+
+.account-settings-form { display: flex; flex-direction: column; gap: var(--s4); }
+.account-settings-form p { margin: 0; font-size: var(--fs-small); line-height: var(--lh-small); }
+.modal.account-settings .muted { color: var(--ink-2); }
+.modal.account-settings .error { color: var(--danger); font-size: var(--fs-small); }
+.account-settings-form [role='status'] { color: var(--ink); padding: var(--s2) var(--s3); border-inline-start: 3px solid var(--accent); }
+.account-settings-form > span:empty { display: none; }
+.modal.account-settings .primary {
+  min-block-size: var(--target);
+  gap: var(--s2);
+  padding-inline: var(--s4);
+  border-radius: var(--r-m);
+  background: var(--accent);
+  color: var(--on-accent);
+  box-shadow: none;
+  font-weight: 600;
+}
+.modal.account-settings .primary:disabled { opacity: 0.45; }
+.modal.account-settings > p[role='alert'] { margin: 0; color: var(--danger); font-size: var(--fs-small); }

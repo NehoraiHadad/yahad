@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { AlertCircle, MessageCircleHeart } from 'lucide-react';
+import { Button, EmptyState, Spinner, ToastProvider } from '../ui';
 import { api, ApiError, setCsrf, setViewerAccount, setViewerRole, shownError, type ShownError } from '../api';
 import { Login } from '../auth/Login';
 import { readRoute, writeRoute, type AppRoute } from '../browserNavigation';
@@ -126,24 +127,24 @@ export function App() {
   }, []);
   if (!loaded)
     return (
-      <div className="splash">
-        <MessageCircleHeart />
-        <span>רגע, מתחברים…</span>
+      <div className="splash" aria-busy="true">
+        <MessageCircleHeart aria-hidden />
+        <Spinner delay={400} label="רגע, מתחברים…" />
       </div>
     );
   if (bootError)
     return (
-      <main className="splash" role="alert">
-        <AlertCircle />
-        <h1>השרת של יחד לא ענה כמו שצריך</h1>
-        <p>{bootError.text}</p>
-        <p>לא יצאתם מהחשבון. אפשר לנסות שוב בעוד רגע.</p>
-        <ErrorReference code={bootError.code} refId={bootError.ref} />
-        <button className="primary" onClick={() => { setLoaded(false); void refresh(); }}>ניסיון נוסף</button>
+      <main className="splash splash--error">
+        <EmptyState tone="error" icon={<AlertCircle />} title="השרת של יחד לא ענה כמו שצריך"
+          text={<>{bootError.text} לא יצאתם מהחשבון. אפשר לנסות שוב בעוד רגע.</>}
+          action={<Button variant="primary" onClick={() => { setLoaded(false); void refresh(); }}>ניסיון נוסף</Button>}>
+          <ErrorReference code={bootError.code} refId={bootError.ref} />
+        </EmptyState>
       </main>
     );
   if (!me) return <Login onLogin={refresh} />;
   return (
+    <ToastProvider>
     <div className="app-shell">
       {error && (
         <ErrorToast error={error} onDismiss={() => setError(null)} />
@@ -165,5 +166,6 @@ export function App() {
       )}
       </div>
     </div>
+    </ToastProvider>
   );
 }
