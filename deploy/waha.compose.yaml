@@ -17,6 +17,7 @@ services:
       WAHA_EVENTS_DOWNLOAD_MEDIA: "false"
       WAHA_API_DOWNLOAD_MEDIA: "false"
       WHATSAPP_FILES_LIFETIME: "180"
+      WAHA_PRESENCE_AUTO_ONLINE: "false"
     volumes:
       - sessions:/app/.sessions
     tmpfs:

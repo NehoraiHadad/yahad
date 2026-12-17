@@ -177,7 +177,9 @@ def waha_spec(image):
                    environment=dict(WHATSAPP_DEFAULT_ENGINE='GOWS', WAHA_API_KEY='${WAHA_API_KEY:?required}',
                                     WAHA_PRINT_QR='false', WAHA_LOG_LEVEL='error', WAHA_DASHBOARD_ENABLED='false',
                                     WHATSAPP_SWAGGER_ENABLED='false', WAHA_EVENTS_DOWNLOAD_MEDIA='false',
-                                    WAHA_API_DOWNLOAD_MEDIA='false', WHATSAPP_FILES_LIFETIME='180'),
+                                    WAHA_API_DOWNLOAD_MEDIA='false', WHATSAPP_FILES_LIFETIME='180',
+                                    # Otherwise every send shows the parent's account as online.
+                                    WAHA_PRESENCE_AUTO_ONLINE='false'),
                    volumes=['sessions:/app/.sessions'], tmpfs=['/tmp/whatsapp-files:size=128m,mode=1777'],
                    logging={'driver': 'none'})
     return dict(services={'waha': service}, volumes={'sessions': {}})
