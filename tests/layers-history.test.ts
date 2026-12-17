@@ -8,14 +8,15 @@ const history = {
   get state() { return entries[at]; },
   pushState(s: any) { entries.splice(++at); entries[at] = s; },
   replaceState(s: any) { entries[at] = s; },
-  back() { setTimeout(() => { at--; const e = { state: entries[at], stopped: false, stopImmediatePropagation() { this.stopped = true; } };
-    for (const l of listeners) { if (e.stopped) break; l(e); } }, 1); },
+  back() { setImmediate(() => { at--; const e = { state: entries[at], stopped: false, stopImmediatePropagation() { this.stopped = true; } };
+    for (const l of listeners) { if (e.stopped) break; l(e); } }); },
 };
 (globalThis as any).window = { history, addEventListener: (type: string, l: any) => { if (type === 'popstate') listeners.push(l); } };
 (globalThis as any).document = { addEventListener() {} };
 const { openLayer, closeLayer, appHistory } = await import('../web/ui/layers.ts');
 let seen = 0; listeners.push(() => seen++);
-const settle = () => new Promise(r => setTimeout(r, 25));
+// Each way back takes one turn of the event loop.
+const settle = async () => { for (let i = 0; i < 10; i++) await new Promise(r => setImmediate(r)); };
 
 test('two layers that close together leave no dead entry, in either order', async () => {
   for (const reverse of [false, true]) {
