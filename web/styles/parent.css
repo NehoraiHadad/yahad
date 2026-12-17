@@ -45,7 +45,7 @@
 .parent-tabbar a:focus-visible { outline-offset: -3px; }
 .parent-nav__icon { position: relative; display: inline-grid; place-items: center; }
 .parent-nav__icon > svg { inline-size: 24px; block-size: 24px; }
-.parent-tabbar .y-badge { position: absolute; inset-block-start: calc(var(--s2) * -1); inset-inline-start: var(--s3); }
+.parent-nav__icon .y-badge { position: absolute; inset-block-start: calc(var(--s2) * -1); inset-inline-start: var(--s3); }
 .parent-page.is-child:not(.is-wide) .parent-tabbar { display: none; }
 
 .parent-page.is-wide { flex-direction: row; }
@@ -60,7 +60,7 @@
   background: var(--surface);
   overflow: auto;
 }
-.parent-rail .parent-brand { padding-inline: var(--s3); margin-block-end: var(--s4); }
+.parent-rail .parent-brand { flex: none; min-block-size: 52px; padding-inline: var(--s3); margin-block-end: var(--s4); }
 .parent-rail a {
   display: flex;
   align-items: center;
@@ -74,9 +74,7 @@
 }
 .parent-rail a:hover { background: var(--sunken); }
 .parent-rail a[aria-current='page'] { background: var(--accent-soft); color: var(--accent-strong); font-weight: 600; }
-.parent-rail .y-badge { margin-inline-start: auto; }
 .parent-rail .parent-nav__label { flex: 1; }
-.parent-rail .parent-nav__icon .y-badge { display: none; }
 .parent-rail__spacer { flex: 1; }
 .parent-rail .y-btn { justify-content: flex-start; color: var(--ink-2); }
 .parent-list-pane {
@@ -93,8 +91,7 @@
 /* ---------- Screen building blocks ---------- */
 .parent-screen { display: flex; flex-direction: column; gap: var(--s5); }
 .parent-screen h1, .parent-screen h2, .parent-screen h3, .parent-screen p { margin: 0; }
-.parent-screen [data-screen-title]:focus { outline: none; }
-.parent-screen [data-screen-title]:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.parent-screen [data-screen-title]:focus { outline: none; } /* focused on screen change for screen readers; not a control */
 .parent-screen__head { display: flex; align-items: center; gap: var(--s2); min-block-size: 52px; }
 .parent-screen__head h1 { flex: 1; min-inline-size: 0; overflow-wrap: anywhere; }
 .parent-screen__lead { max-inline-size: 70ch; }
