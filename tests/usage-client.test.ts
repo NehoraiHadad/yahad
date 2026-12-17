@@ -16,7 +16,6 @@ function harness(automaticOpen = true) {
   const listeners = new Map<string, Set<() => void>>(), timers = new Map<number, () => void>();
   const requests: { body: any; resolve: (value: any) => void; reject: (e: Error) => void }[] = [], unload: any[] = [];
   const opens: { resolve: (value: any) => void; reject: (e: Error) => void }[] = [];
-  const signals: Record<string, boolean>[] = [];
   const events = {
     addEventListener: (name: string, fn: () => void) => { if (!listeners.has(name)) listeners.set(name, new Set()); listeners.get(name)!.add(fn); },
     removeEventListener: (name: string, fn: () => void) => listeners.get(name)?.delete(fn),
@@ -34,7 +33,6 @@ function harness(automaticOpen = true) {
       else requests.push({ body, resolve, reject });
     }),
     fetch: (_path: string, options: any) => { unload.push(JSON.parse(options.body)); return Promise.resolve(); },
-    publishUsageSignals: (next: Record<string, boolean>) => { signals.push(next); },
   });
   const render = () => { cursor = 0; return hook(true, 'synthetic-child'); };
   const flush = () => { let state = render(); while (effects.length) { for (const effect of effects.splice(0)) { const result = effect(); if (result) cleanup.push(result); } state = render(); } return state; };
@@ -45,7 +43,7 @@ function harness(automaticOpen = true) {
     await Promise.resolve(); await Promise.resolve(); return flush();
   };
   const settle = async () => { await Promise.resolve(); await Promise.resolve(); return flush(); };
-  return { flush, emit, requests, unload, respond, opens, settle, signals,
+  return { flush, emit, requests, unload, respond, opens, settle,
     start: async () => { flush(); return settle(); },
     visibility: (value: boolean) => { visible = value; return emit('visibilitychange'); },
     focus: (value: boolean) => { focused = value; return emit(value ? 'focus' : 'blur'); },
@@ -55,11 +53,11 @@ function harness(automaticOpen = true) {
   };
 }
 
-test('content is hidden until server reconciliation; a window away before any content stays covered and old responses cannot reveal chats', async () => {
+test('content is hidden until server reconciliation; a hidden page stays concealed and old responses cannot reveal chats', async () => {
   const h = harness(); assert.equal(h.flush().suspended, true); await h.start();
   assert.equal(h.requests[0].body.active, true);
   h.visibility(false); assert.equal(h.requests[1].body.active, false);
-  assert.equal(h.flush().reason, 'hidden', 'nothing confirmed yet: the paused curtain stays');
+  assert.equal(h.flush().reason, 'checking', 'concealed without a curtain');
   await h.respond(0); assert.equal(h.flush().suspended, true);
   await h.respond(1, { leaseUntil: 0 }); assert.equal(h.flush().suspended, true);
   h.visibility(true); assert.equal(h.flush().suspended, true);
@@ -67,61 +65,54 @@ test('content is hidden until server reconciliation; a window away before any co
   h.close();
 });
 
-test('losing focus or visibility after content is shown pauses time without covering it', async () => {
+test('a visible window without focus keeps billing and keeps its lease; blur shows no curtain', async () => {
   const h = harness(); await h.start(); await h.respond(0);
-  assert.equal(h.flush().suspended, false);
   const blurred = h.focus(false);
-  assert.equal(blurred.suspended, false, 'blur never covers content');
-  assert.equal(blurred.paused, true);
-  assert.equal(h.requests.at(-1)!.body.active, false, 'time stops at once');
-  assert.equal(JSON.stringify(h.signals.at(-1)), JSON.stringify({ paused: true }));
-  await h.respond(h.requests.length - 1, { leaseUntil: 0 });
-  assert.equal(h.flush().suspended, false);
-  h.tick(5000); assert.equal(h.requests.at(-1)!.body.active, false, 'heartbeats stay inactive while away');
-  h.tick(15001, 250); assert.equal(h.flush().suspended, false, 'an ended lease while away does not cover');
-  const hidden = h.visibility(false);
-  assert.equal(hidden.suspended, false); assert.equal(hidden.paused, true);
+  assert.equal(blurred.suspended, false); assert.equal(blurred.reason, '');
+  assert.equal(h.requests.length, 1, 'blur sends nothing: focus plays no part');
+  h.tick(5000); assert.equal(h.requests.at(-1)!.body.active, true, 'visible and unfocused still counts time');
+  await h.respond(h.requests.length - 1);
+  h.tick(5000); assert.equal(h.requests.at(-1)!.body.active, true);
+  await h.respond(h.requests.length - 1);
+  h.tick(5001, 250); assert.equal(h.flush().suspended, false, 'the lease stays alive, so access events keep arriving');
   h.close();
 });
 
-test('coming back checks silently; a limited child re-reads grants once the new lease arrives', async () => {
+test('idle still covers a visible window that has no focus', async () => {
   const h = harness(); await h.start(); await h.respond(0);
-  const activation = h.flush().activation.current;
-  h.focus(false); await h.respond(h.requests.length - 1, { leaseUntil: 0 });
-  const back = h.focus(true);
-  assert.equal(back.suspended, false, 'nothing covers while the check runs');
-  assert.equal(back.checking, true); assert.equal(back.paused, false);
-  assert.equal(h.requests.at(-1)!.body.active, true);
-  h.tick(250, 250); assert.equal(h.flush().suspended, false);
-  const settled = await h.respond(h.requests.length - 1);
-  assert.equal(settled.checking, false);
-  assert.equal(settled.suspended, false);
-  assert.equal(settled.activation.current, activation + 1, 'access events may have been dropped while away: re-verify grants');
-  h.close();
-});
-
-test('an unlimited child returns without re-verifying, and a refusal while away still hides content', async () => {
-  const h = harness(); await h.start(); await h.respond(0, { minutes: null, remainingMs: null });
-  const activation = h.flush().activation.current;
-  h.focus(false); await h.respond(h.requests.length - 1, { minutes: null, remainingMs: null });
-  h.focus(true); const back = await h.respond(h.requests.length - 1, { minutes: null, remainingMs: null });
-  assert.equal(back.suspended, false); assert.equal(back.activation.current, activation, 'the server never gates an unlimited child');
   h.focus(false);
-  const refused = h.emit('usage-required');
-  assert.equal(refused.suspended, true, 'the server refused content: hide it');
-  assert.equal(refused.reason, 'hidden');
-  h.focus(true); assert.equal(h.flush().suspended, true, 'focus alone cannot reveal');
-  await h.respond(h.requests.length - 1); assert.equal(h.flush().suspended, false);
+  h.tick(300001); assert.equal(h.flush().reason, 'idle');
+  assert.equal(h.requests.at(-1)!.body.active, false);
   h.close();
 });
 
-test('a failed check after coming back covers with the reason, never a stale reveal', async () => {
+test('a hidden page conceals and pauses; on return nothing shows until a fresh lease and a new activation', async () => {
   const h = harness(); await h.start(); await h.respond(0);
-  h.focus(false); await h.respond(h.requests.length - 1, { leaseUntil: 0 });
-  h.focus(true); h.requests.at(-1)!.reject(new ApiError('clock', 403, 'USAGE_CLOCK'));
-  const state = await h.settle();
-  assert.equal(state.reason, 'unavailable'); assert.equal(state.checking, false);
+  const activation = h.flush().activation.current;
+  const hidden = h.visibility(false);
+  assert.equal(hidden.suspended, true, 'concealed'); assert.equal(hidden.reason, 'checking', 'no curtain');
+  assert.equal(h.requests.at(-1)!.body.active, false, 'time pauses');
+  await h.respond(h.requests.length - 1, { leaseUntil: 0 });
+  assert.equal(h.flush().suspended, true);
+  const back = h.visibility(true);
+  assert.equal(back.suspended, true, 'nothing stale before verification');
+  assert.equal(h.requests.at(-1)!.body.active, true);
+  await h.respond(h.requests.length - 2, {}).catch(() => {});
+  assert.equal(h.flush().suspended, true, 'an older response cannot reveal');
+  const settled = await h.respond(h.requests.length - 1);
+  assert.equal(settled.suspended, false);
+  assert.equal(settled.activation.current, activation + 1, 'grants are re-read: a chat revoked while hidden never reappears');
   h.close();
+});
+
+test('pagehide conceals at once and a refusal hides content', async () => {
+  const h = harness(); await h.start(); await h.respond(0);
+  assert.equal(h.emit('pagehide').suspended, true);
+  const h2 = harness(); await h2.start(); await h2.respond(0);
+  const refused = h2.emit('usage-required');
+  assert.equal(refused.suspended, true, 'the server refused content: hide it');
+  await h2.respond(h2.requests.length - 1); assert.equal(h2.flush().suspended, false);
+  h.close(); h2.close();
 });
 
 test('a lease that runs out with the day used up covers as exhausted at once', async () => {

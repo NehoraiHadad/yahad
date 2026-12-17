@@ -3,17 +3,15 @@ import { Clock3, CloudOff, Hourglass, MapPin, Pause, PauseCircle, ShieldAlert, A
 import type { UsageStatus } from '../src/usage';
 import type { UsageReason } from './useUsageBudget';
 import { useDialogFocus } from './useDialogFocus';
-import { createUsageBadgeClock, formatUsagePill, useUsageSignals } from './usageBadgeClock';
+import { createUsageBadgeClock, formatUsagePill } from './usageBadgeClock';
 import { Banner, Button, Spinner } from './ui';
 
 export const usageMinutes = (ms: number) => Math.round(ms / 6000) / 10;
 
-/** The time pill (docs/DESIGN.md §4, §5.4). `paused` comes from the caller (content is being
- * checked) or from useUsageBudget (the window is away); either way the clock freezes.
- * Ticks are silent; one polite line changes only at two minutes and at one minute. */
+/** The time pill (docs/DESIGN.md §4, §5.4). `paused` (content is concealed or being checked)
+ * freezes the clock. Ticks are silent; one polite line changes only at two minutes and at one minute. */
 export function UsageIndicator({ status, paused = false }: { status: UsageStatus | null; paused?: boolean }) {
-  const signals = useUsageSignals();
-  const stopped = paused || signals.paused;
+  const stopped = paused;
   const clock = useRef<ReturnType<typeof createUsageBadgeClock> | null>(null);
   if (!clock.current) clock.current = createUsageBadgeClock();
   const [, tick] = useState(0);
@@ -31,7 +29,7 @@ export function UsageIndicator({ status, paused = false }: { status: UsageStatus
   const announcement = !stopped && warning ? remaining <= 60000 ? 'נותרה פחות מדקת שימוש.' : 'נותרו פחות משתי דקות שימוש.' : '';
   const pill = remaining === null ? null : formatUsagePill(remaining);
   const tone = stopped ? 'is-paused' : done || warning ? 'is-warning' : '';
-  const label = stopped ? 'הזמן מושהה בחלון הזה' : done ? 'הזמן להיום נגמר' : 'יתרת זמן השימוש להיום';
+  const label = stopped ? 'הזמן מושהה' : done ? 'הזמן להיום נגמר' : 'יתרת זמן השימוש להיום';
   return <>
     <p className={'usage-pill ' + tone} role="timer" aria-live="off" aria-label={label}>
       {stopped ? <Pause size={16} aria-hidden /> : <Clock3 size={16} aria-hidden />}
@@ -43,26 +41,25 @@ export function UsageIndicator({ status, paused = false }: { status: UsageStatus
   </>;
 }
 
-const curtainReasons: UsageReason[] = ['exhausted', 'setup', 'idle', 'offline', 'tabs', 'unavailable', 'hidden'];
+const curtainReasons: UsageReason[] = ['exhausted', 'setup', 'idle', 'offline', 'tabs', 'unavailable'];
 const themes = ['mint', 'lilac', 'peach'];
 const savedTheme = () => { try { const t = localStorage.getItem('yachad-theme'); return t && themes.includes(t) ? t : 'mint'; } catch { return 'mint'; } };
 const icons: Partial<Record<UsageReason, React.ReactNode>> = {
   exhausted: <Hourglass aria-hidden />, setup: <MapPin aria-hidden />, idle: <PauseCircle aria-hidden />,
-  offline: <CloudOff aria-hidden />, tabs: <AppWindow aria-hidden />, unavailable: <ShieldAlert aria-hidden />, hidden: <PauseCircle aria-hidden />,
+  offline: <CloudOff aria-hidden />, tabs: <AppWindow aria-hidden />, unavailable: <ShieldAlert aria-hidden />,
 };
 
 /** The curtain covers the screen only when time has really stopped or cannot be confirmed.
- * A check in flight (on load, or after the window comes back) never covers: after 400ms it
- * shows a small banner. Media stops whenever time is not running. */
+ * A check in flight (on load, or after the page is shown again) conceals content without a
+ * curtain: after 400ms it shows a small banner. Media stops whenever content is concealed. */
 export function UsageOverlay({ reason, status, resume, logout, theme }: {
   reason: UsageReason; status: UsageStatus | null; resume: () => void; logout: () => Promise<void>;
   /** The child's theme, so the curtain matches the room. Defaults to the saved one. */
   theme?: string;
 }) {
   const ref = useRef<HTMLElement>(null);
-  const signals = useUsageSignals();
   const curtain = curtainReasons.includes(reason);
-  const checking = !curtain && (reason === 'checking' || signals.checking);
+  const checking = reason === 'checking';
   const [slow, setSlow] = useState(false);
   useEffect(() => {
     setSlow(false);
@@ -71,10 +68,9 @@ export function UsageOverlay({ reason, status, resume, logout, theme }: {
     return () => clearTimeout(timer);
   }, [checking]);
   useDialogFocus(ref, curtain);
-  const stopMedia = !!reason || signals.paused;
   useEffect(() => {
-    if (stopMedia) for (const media of document.querySelectorAll<HTMLMediaElement>('video,audio')) media.pause();
-  }, [stopMedia, reason]);
+    if (reason) for (const media of document.querySelectorAll<HTMLMediaElement>('video,audio')) media.pause();
+  }, [reason]);
   const room = theme && themes.includes(theme) ? theme : savedTheme();
   if (!curtain) return checking && slow
     ? <div className="usage-check" data-theme={room}><Banner tone="info" live="polite" icon={<Spinner />} title="בודקים את הזמן…" /></div>

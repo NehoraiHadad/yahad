@@ -1,5 +1,3 @@
-import { useSyncExternalStore } from 'react';
-
 export function formatUsageTime(ms: number) {
   const seconds = Math.ceil(Math.max(0, ms) / 1000), pad = (n: number) => String(n).padStart(2, '0');
   const minutes = Math.floor(seconds / 60);
@@ -29,21 +27,4 @@ export function createUsageBadgeClock() {
     previous = snapshot; at = now; running = active;
     return value(now);
   } };
-}
-
-/** What the time pill and the check banner need from useUsageBudget, for components that
- * are not handed the hook's result. Display only: it never decides what content is shown. */
-export type UsageSignals = { paused: boolean; checking: boolean };
-let signals: UsageSignals = { paused: false, checking: false };
-const watchers = new Set<() => void>();
-export function publishUsageSignals(next: Partial<UsageSignals>) {
-  const merged = { ...signals, ...next };
-  if (merged.paused === signals.paused && merged.checking === signals.checking) return;
-  signals = merged;
-  for (const watcher of watchers) watcher();
-}
-const subscribe = (watcher: () => void) => { watchers.add(watcher); return () => { watchers.delete(watcher); }; };
-const read = () => signals;
-export function useUsageSignals() {
-  return useSyncExternalStore(subscribe, read, read);
 }
