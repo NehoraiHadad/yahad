@@ -156,7 +156,7 @@ export interface Connector {
   readonly capabilities: Capabilities;
   start(): Promise<void>;
   /** Wake a store-backed connector after an authenticated notification. */
-  wake?(): void;
+  wake?(event?: unknown): void;
   /** Explicit parent action after an unpaired QR expires. Never called on boot. */
   retryPairing?(): Promise<void>;
   stop(logout?: boolean): Promise<void | { remoteRevoked: boolean; unlinkRequested?: boolean }>;

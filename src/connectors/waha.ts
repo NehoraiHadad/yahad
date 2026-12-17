@@ -4,7 +4,8 @@ import { SendNotSubmittedError } from '../send-outcome.js';
 import { conversationKind } from '../conversation-id.js';
 import type { Connector, ConnectorHooks, ConnectionState, Outgoing, StoredMessage } from './types.js';
 import { WahaApi, type WahaConfig } from './waha-api.js';
-import { envelope, incoming, providerId, type Envelope } from './waha-message.js';
+import { changeEvents, envelope, incoming, messageChange, providerId, sameAuthor, type Envelope } from './waha-message.js';
+import { readOnlyKind } from '../rich-content.js';
 
 const session = z.object({
   status: z.string(),
@@ -24,6 +25,8 @@ const endpoints = {
   sticker: 'sendSticker',
 };
 const sessionPath = 'sessions/default';
+type Change = NonNullable<ReturnType<typeof messageChange>>;
+const eventNames = ['message.any', 'session.status', ...changeEvents];
 
 function startSession(api: WahaApi, config: WahaConfig, binding: string) {
   return api.json('sessions', 'POST', {
@@ -36,7 +39,7 @@ function startSession(api: WahaApi, config: WahaConfig, binding: string) {
           ? [
               {
                 url: config.callback,
-                events: ['message.any', 'session.status'],
+                events: eventNames,
                 customHeaders: [{ name: 'X-Yahad-Hook', value: config.hookKey }],
               },
             ]
@@ -94,21 +97,21 @@ export async function stageWaha(config: WahaConfig, binding: string, phone: stri
 export class WahaConnector implements Connector {
   readonly capabilities = {
     reply: true,
-    reactions: false,
+    reactions: true,
     image: true,
     video: true,
     document: true,
     sticker: true,
     audio: true,
-    edit: false,
-    delete: false,
+    edit: true,
+    delete: true,
     typing: false,
     read: false,
     receipts: false,
     historyRequest: true,
     storedHistory: true,
     providerPreviews: true,
-    editWindowMs: 0,
+    editWindowMs: 15 * 60_000,
     polls: { identify: true, display: true, create: false, vote: false, results: false },
   };
   private api: WahaApi;
@@ -116,6 +119,8 @@ export class WahaConnector implements Connector {
   private timer?: NodeJS.Timeout;
   private running?: Promise<void>;
   private again = false;
+  /** Held until an account check succeeds: REST cannot supply a missed deletion later. */
+  private changes: { change: Change; attempts: number }[] = [];
   private binding = '';
   private state: ConnectionState = 'idle';
   private nextCatalog = 0;
@@ -130,6 +135,7 @@ export class WahaConnector implements Connector {
   }
   private transition(state: ConnectionState, qr?: string) {
     if (this.stopped || (!qr && this.state === state)) return;
+    if (state === 'conflict' || state === 'qr') this.changes = [];
     this.state = state;
     this.hooks.state(state, qr);
   }
@@ -139,8 +145,14 @@ export class WahaConnector implements Connector {
     this.transition('connecting');
     await this.tick();
   }
-  wake() {
-    if (this.stopped || this.again) return;
+  wake(event?: unknown) {
+    if (this.stopped) return;
+    const change = messageChange(event);
+    if (change) {
+      this.changes.push({ change, attempts: 0 });
+      if (this.changes.length > 1000) this.changes.shift();
+    }
+    if (this.again) return;
     if (this.running) this.again = true;
     else {
       this.again = true;
@@ -169,22 +181,27 @@ export class WahaConnector implements Connector {
       })
       .finally(() => {
         this.running = undefined;
-        if (!this.stopped) this.schedule(this.again ? 100 : this.state === 'connected' ? 10000 : 2500);
+        if (!this.stopped) this.schedule(this.again ? 100 : this.state !== 'connected' ? 2500 : this.changes.length ? 1000 : 10000);
       });
     return this.running;
   }
-  // The local socket needs no inbound route through Docker. Event bodies
-  // are never trusted for ingestion. REST also covers missed notifications.
+  // The local socket needs no inbound route through Docker. New messages are
+  // read over REST, which also covers missed notifications. Only changes to
+  // existing messages come from the event itself, as REST does not list them.
   private subscribe() {
     if (this.config.callback || this.events || this.stopped) return;
     const url = new URL('/ws', this.config.url);
     url.protocol = 'ws:';
     url.searchParams.set('session', 'default');
-    url.searchParams.set('events', 'message.any,session.status');
+    url.searchParams.set('events', eventNames.join(','));
     url.searchParams.set('x-api-key', this.config.apiKey);
     const events = new WebSocket(url);
     this.events = events;
-    events.onmessage = () => this.wake();
+    events.onmessage = (message) => {
+      let event: unknown;
+      try { event = JSON.parse(String(message?.data)); } catch { /* A bare wake-up still triggers a pull. */ }
+      this.wake(event);
+    };
     events.onclose = () => {
       if (this.events === events) this.events = undefined;
     };
@@ -235,6 +252,7 @@ export class WahaConnector implements Connector {
     }
     this.transition('connected');
     await this.catchUp();
+    await this.applyChanges();
   }
   async groups() {
     if (this.stopped || this.state !== 'connected') throw new Error('WAHA not connected');
@@ -257,6 +275,30 @@ export class WahaConnector implements Connector {
     if (history) msg.history = {};
     if (msg.mime && !msg.restricted) msg.download = () => this.api.media(row, this.hooks.maxMedia);
     await this.hooks.incoming(msg);
+  }
+  /** Runs inside the tick, after the page pull, so an original precedes its change. */
+  private async applyChanges() {
+    for (const item of this.changes.splice(0)) {
+      if (this.stopped) return;
+      const done = await this.applyChange(item.change).catch(() => false);
+      // The provider may list an original a moment after announcing its edit.
+      if (!done && ++item.attempts < 5) this.changes.push(item);
+    }
+  }
+  private async applyChange({ message, author }: Change) {
+    const g = message.groupId;
+    if (!this.hooks.allowed(g)) return true;
+    if (message.edited) {
+      const existing = this.hooks.getMessage(g, message.id);
+      if (!existing) return false;
+      if (existing.deleted || existing.restricted || existing.kind === 'unsupported' || readOnlyKind(existing.kind)) return true;
+      // An edit may only change its author's own message.
+      if (!sameAuthor(author, (await this.api.message(g, message.id))._data.Info)) return true;
+      message.kind = existing.kind;
+    }
+    message.guard = () => !this.stopped;
+    await this.hooks.incoming(message);
+    return true;
   }
   private async catchUp() {
     const cursor = Number(this.hooks.authGet('waha:cursor'));
@@ -351,14 +393,31 @@ export class WahaConnector implements Connector {
     // A successful local DELETE does not establish removal on the phone.
     return { remoteRevoked: false, unlinkRequested: true };
   }
-  async react() {
-    throw new Error('Unsupported');
+  private requireConnected() {
+    if (this.stopped || this.state !== 'connected') throw new Error('WAHA not connected');
   }
-  async edit() {
-    throw new Error('Unsupported');
+  private ownPath(g: string, m: StoredMessage) {
+    this.requireConnected();
+    if (!m.fromMe || m.groupId !== g) throw new Error('Not our message');
+    return this.api.messages(g) + '/' + encodeURIComponent('true_' + providerId(g) + '_' + m.id);
   }
-  async delete() {
-    throw new Error('Unsupported');
+  async react(g: string, m: StoredMessage, emoji: string) {
+    this.requireConnected();
+    // In a group, the provider needs the original sender, which only its full message ID carries.
+    const { id } = await this.api.message(g, m.id);
+    this.requireConnected();
+    await this.api.json('reaction', 'PUT', { session: 'default', messageId: id, reaction: emoji });
+    const time = Date.now();
+    await this.hooks.incoming({ id: m.id, groupId: g, fromMe: true, sender: 'אני', time, kind: 'text', text: '',
+      reaction: { target: m.id, actor: 'self', emoji, time } });
+  }
+  async edit(g: string, m: StoredMessage, text: string) {
+    await this.api.json(this.ownPath(g, m), 'PUT', { text, linkPreview: false });
+    this.hooks.update(g, m.id, { text, edited: true, editTime: Math.floor(Date.now() / 1000) * 1000 });
+  }
+  async delete(g: string, m: StoredMessage) {
+    await this.api.json(this.ownPath(g, m), 'DELETE');
+    this.hooks.update(g, m.id, { text: '', deleted: true });
   }
   async presence() {
     throw new Error('Unsupported');

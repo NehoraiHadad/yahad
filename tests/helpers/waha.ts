@@ -23,7 +23,7 @@ export function message(
     fromMe: false,
     timestamp: time,
     body: text,
-    _data: { Info: { ID: id, Chat: chat, PushName: 'Synthetic' }, Message: content },
+    _data: { Info: { ID: id, Chat: chat, PushName: 'Synthetic', Sender: '123@lid', IsFromMe: false }, Message: content },
   };
 }
 export async function fixture(upgrade = false) {
@@ -45,6 +45,7 @@ export async function fixture(upgrade = false) {
     pulls: 0,
     sends: 0,
     photos: 0,
+    actions: [] as { method: string; target: string; body?: unknown }[],
     session: undefined as unknown,
     rows: [
       message('one', 'First'),
@@ -111,10 +112,22 @@ export async function fixture(upgrade = false) {
       return data.rows.slice(offset, offset + Number(req.query.limit));
     },
   );
-  provider.get('/api/default/chats/:chat/messages/:id', async () => ({
-    ...photo,
-    media: { url: 'http://localhost:3000/api/files/default/photo.jpg' },
-  }));
+  provider.get<{ Params: { id: string } }>('/api/default/chats/:chat/messages/:id', async (req, reply) => {
+    const row = data.rows.find((x) => x._data.Info.ID === req.params.id.split('_')[2]);
+    if (!row) return reply.code(404).send();
+    return row === photo ? { ...row, media: { url: 'http://localhost:3000/api/files/default/photo.jpg' } } : row;
+  });
+  for (const method of ['DELETE', 'PUT'] as const)
+    provider.route<{ Params: { id: string } }>({
+      method, url: '/api/default/chats/:chat/messages/:id', handler: async (req) => {
+        data.actions.push({ method, target: req.params.id, body: req.body ?? undefined });
+        return {};
+      },
+    });
+  provider.put('/api/reaction', async (req) => {
+    data.actions.push({ method: 'REACT', target: (req.body as { messageId: string }).messageId, body: req.body });
+    return {};
+  });
   provider.get('/api/files/default/photo.jpg', async (_, reply) =>
     reply.type('image/jpeg').send(readFileSync('fixtures/garden.jpg')),
   );
@@ -177,12 +190,12 @@ export async function fixture(upgrade = false) {
     get app() {
       return instance.app;
     },
-    hook: () =>
+    hook: (payload: object = { event: 'message.any' }) =>
       instance.app.inject({
         method: 'POST',
         url: '/hooks/waha',
         headers: { 'x-yahad-hook': hookKey },
-        payload: { event: 'message.any' },
+        payload,
       }),
     async restart() {
       await instance.app.close();

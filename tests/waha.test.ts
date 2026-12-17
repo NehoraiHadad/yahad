@@ -224,7 +224,8 @@ test('default local socket wakes an authenticated pull and closes with the app',
   assert.equal(socket.url.origin, f.config.waha!.url.replace('http:', 'ws:'));
   assert.equal(socket.url.pathname, '/ws');
   assert.equal(socket.url.searchParams.get('session'), 'default');
-  assert.equal(socket.url.searchParams.get('events'), 'message.any,session.status');
+  assert.equal(socket.url.searchParams.get('events'),
+    'message.any,session.status,message.revoked,message.edited,message.reaction');
   assert.equal(socket.url.searchParams.get('x-api-key'), f.config.waha!.apiKey);
   const pulls = f.data.pulls;
   f.data.rows.push(message('socket', 'Socket delivery'));
@@ -322,4 +323,118 @@ test('linked migration stages only the same phone and keeps the old family usabl
   await f.restart();
   assert.equal(f.config.connector, 'waha');
   assert.equal(f.data.created, 2);
+});
+
+test('a child deletes, edits and reacts through WAHA, limited to her own messages and granted chats', async (t) => {
+  const f = await fixture();
+  t.after(() => f.close());
+  const call = (who: typeof f.parent, method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string, payload?: object) =>
+    f.app.inject({ url: '/api/' + path, method, payload,
+      headers: { cookie: 'sid=' + who.sid, origin: f.config.origin, 'x-csrf-token': who.csrf } });
+  type Row = { id: string; text: string; deleted?: boolean; edited?: boolean; reactions: { emoji: string; count: number }[] };
+  const room = 'groups/' + allowed + '/messages';
+  const list = async () => (await call(f.child, 'GET', room)).json().messages as Row[];
+  const row = async (id: string) => (await list()).find((m) => m.id === id);
+  await call(f.parent, 'POST', 'parent/connect');
+  await until(() => f.data.pulls > 0);
+  await call(f.parent, 'PUT', 'parent/grant', { childId: f.family.childId, groupId: allowed, allowed: true });
+  await until(async () => (await list()).length === 4);
+
+  const send = async (who: typeof f.parent, text: string) => {
+    const before = new Set((await list()).map((m) => m.id));
+    assert.equal((await call(who, 'POST', room, { text, clientId: randomUUID() })).statusCode, 200);
+    return (await list()).find((m) => !before.has(m.id))!.id;
+  };
+  const mine = await send(f.child, 'Typo'), parents = await send(f.parent, 'From parent');
+  const own = 'true_' + allowed + '_' + mine;
+
+  assert.equal((await call(f.child, 'PATCH', room + '/' + mine, { text: 'Fixed' })).statusCode, 200);
+  assert.equal(f.data.actions.at(-1)?.target, own);
+  assert.match((f.data.actions.at(-1)?.body as { text: string }).text, /Fixed$/);
+  assert.equal((await row(mine))?.edited, true);
+
+  // Another sender's message needs the participant inside the provider ID.
+  assert.equal((await call(f.child, 'POST', room + '/one/reaction', { emoji: '👍' })).statusCode, 200);
+  assert.deepEqual(f.data.actions.at(-1)?.body,
+    { session: 'default', messageId: 'false_' + allowed + '_one_123@lid', reaction: '👍' });
+  assert.equal((await row('one'))?.reactions[0]?.emoji, '👍');
+
+  const before = f.data.actions.length;
+  for (const id of ['one', parents]) assert.equal((await call(f.child, 'DELETE', room + '/' + id)).statusCode, 403);
+  assert.equal((await call(f.child, 'PATCH', room + '/' + parents, { text: 'x' })).statusCode, 403);
+  for (const [method, path] of [['DELETE', '/private'], ['POST', '/private/reaction']] as const)
+    assert.equal((await call(f.child, method, 'groups/' + hidden + '/messages' + path, method === 'POST' ? { emoji: '👍' } : undefined)).statusCode, 404);
+  assert.equal(f.data.actions.length, before);
+
+  f.data.offline = true;
+  assert.ok((await call(f.child, 'DELETE', room + '/' + mine)).statusCode >= 500);
+  assert.notEqual((await row(mine))?.deleted, true);
+  f.data.offline = false;
+  await f.hook();
+  await until(async () => (await call(f.parent, 'GET', 'parent/overview')).json().state === 'connected');
+  assert.equal((await call(f.child, 'DELETE', room + '/' + mine)).statusCode, 200);
+  assert.deepEqual(f.data.actions.at(-1), { method: 'DELETE', target: own, body: undefined });
+  assert.equal((await row(mine))?.deleted, true);
+  assert.equal((await row(mine))?.text, '');
+});
+
+test('changes made by others arrive from events; forged edits and hidden chats do not', async (t) => {
+  const f = await fixture();
+  t.after(() => f.close());
+  const headers = { cookie: 'sid=' + f.parent.sid, origin: f.config.origin, 'x-csrf-token': f.parent.csrf };
+  await f.app.inject({ method: 'POST', url: '/api/parent/connect', headers });
+  await until(() => f.data.pulls > 0);
+  const id = f.family.familyId, get = (m: string, g = allowed) => f.store.getMessage(id, g, m);
+  f.data.rows.push(message('two', 'Second'), message('late', 'Before edit'));
+  const stamp = Math.floor(Date.now() / 1000) + 1;
+  const base = (Sender = '123:7@lid', Chat = allowed) =>
+    ({ Info: { ID: randomUUID(), Chat, PushName: 'Synthetic', Sender, IsFromMe: false }, Message: {} as Record<string, unknown> });
+  const edited = (target: string, body: string, data = base()) =>
+    f.hook({ event: 'message.edited', payload: { editedMessageId: target, body, timestamp: stamp, _data: data } });
+  const react = (target: string, text: string, data = base(), time = stamp) => {
+    data.Message = { reactionMessage: { key: { ID: target }, text } };
+    return f.hook({ event: 'message.reaction', payload: { timestamp: time, _data: data } });
+  };
+
+  // The edit overtakes the page holding its original, and the original never replaces it.
+  await edited('late', 'After edit');
+  await until(() => get('late')?.text === 'After edit');
+  await f.hook();
+  await until(() => !!get('two'));
+  assert.equal(get('late')?.text, 'After edit');
+
+  await edited('two', 'Forged', base('999@lid'));
+  await react('two', '❤️', base('55:2@lid'));
+  await until(() => !!get('two')?.reactions['55@lid']);
+  assert.equal(get('two')?.text, 'Second');
+  await react('two', '', base('55@lid'), stamp + 1);
+  await until(() => !get('two')?.reactions['55@lid']);
+
+  await f.hook({ event: 'message.revoked', payload: { revokedMessageId: 'two', _data: base() } });
+  await until(() => get('two')?.deleted === true);
+  await edited('two', 'Back again');
+  await f.hook({ event: 'message.revoked', payload: { revokedMessageId: 'private', _data: base('123@lid', 'status@broadcast') } });
+  await react('one', '👍');
+  await until(() => !!get('one')?.reactions['123@lid']);
+  // The same person, now announced by phone number first.
+  const phone = base('972500000000@s.whatsapp.net');
+  Object.assign(phone.Info, { SenderAlt: '123:4@lid' });
+  await react('one', '', phone, stamp + 1);
+  await until(() => !get('one')?.reactions['123@lid']);
+
+  // A deletion announced during an outage is applied once the provider answers again.
+  f.data.offline = true;
+  await f.hook({ event: 'message.revoked', payload: { revokedMessageId: 'one', _data: base() } });
+  await delay(400);
+  assert.notEqual(get('one')?.deleted, true);
+  f.data.offline = false;
+  await until(() => get('one')?.deleted === true);
+
+  // An edit can precede both the original and the page listing it.
+  await edited('slow', 'Edited slow');
+  await delay(400);
+  f.data.rows.push(message('slow', 'Original slow'));
+  await until(() => get('slow')?.text === 'Edited slow');
+  assert.equal(get('two')?.deleted, true);
+  assert.equal(get('two')?.text, '');
 });

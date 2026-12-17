@@ -31,6 +31,14 @@ export class WahaApi {
   messages(group: string) {
     return 'default/chats/' + encodeURIComponent(providerId(group)) + '/messages';
   }
+  /** The provider's own copy of one message: proves its author and supplies its full ID. */
+  async message(group: string, id: string) {
+    const path = this.messages(group) + '/' + encodeURIComponent('false_' + providerId(group) + '_' + id);
+    const row = envelope.parse(await this.json(path + '?downloadMedia=false'));
+    const found = incoming(row);
+    if (found?.id !== id || found.groupId !== group) throw new Error('Original message unavailable');
+    return row;
+  }
   async media(row: Envelope, max: number) {
     const path = this.messages(row.from) + '/' + encodeURIComponent(row.id) + '?downloadMedia=true';
     const full = envelope.parse(await this.json(path));

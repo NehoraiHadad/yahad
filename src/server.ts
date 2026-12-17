@@ -890,7 +890,7 @@ export async function createApp(
       const supplied = Buffer.from(String(req.headers['x-yahad-hook'] ?? ''));
       if (req.headers.origin || supplied.length !== key.length || !timingSafeEqual(supplied, key))
         throw deny();
-      for (const connector of service.connectors.values()) connector.wake?.();
+      for (const connector of service.connectors.values()) connector.wake?.(req.body);
       return { ok: true };
     });
   }
