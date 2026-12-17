@@ -2,9 +2,8 @@ import { createRoot } from 'react-dom/client';
 import { App } from './app/App';
 import { RenderBoundary } from './app/RenderBoundary';
 // The cascade depends on this order: equal-strength rules in a later file win.
-// Foundation first (tokens, temporary aliases, font, base, components), then the areas.
+// Foundation first (tokens, font, base, components), then the areas.
 import './ui/tokens.css';
-import './ui/aliases.css';
 import './ui/fonts/rubik.css';
 import './ui/base.css';
 import './ui/ui.css';

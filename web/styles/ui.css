@@ -1,5 +1,5 @@
-/* 0.7 shared controls still used by screens that are not yet on web/ui (sign-in, chat,
- * account and family dialogs, usage settings). Tokens only, so they follow light and dark. */
+/* Plain controls for markup that does not use the web/ui components: the account dialog,
+ * the updates panel and the error notification. Tokens only, so they follow light and dark. */
 .icon-button {
   inline-size: 44px;
   block-size: 44px;
@@ -21,9 +21,7 @@
   transform: scale(0.95);
 }
 .primary,
-.outline-button,
-.small-button,
-.danger-button {
+.outline-button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -45,11 +43,6 @@
   background: var(--surface);
   color: var(--accent-strong);
 }
-.small-button {
-  padding: var(--s1) var(--s3);
-  background: var(--sunken);
-  font-size: var(--fs-caption);
-}
 .text-button {
   display: inline-flex;
   align-items: center;
@@ -60,61 +53,10 @@
   font-weight: 600;
   color: var(--accent);
 }
-.danger-button {
-  background: var(--danger);
-  color: var(--on-accent);
-}
-.danger-text {
-  color: var(--danger) !important;
-}
 .muted {
   color: var(--ink-2);
   font-size: var(--fs-caption);
 }
-.eyebrow {
-  font-size: var(--fs-caption);
-  font-weight: 600;
-  color: var(--ink-2);
-}
-.brand {
-  display: flex;
-  align-items: center;
-  gap: var(--s2);
-  font-size: var(--fs-heading);
-  font-weight: 700;
-  text-decoration: none;
-  color: var(--accent);
-}
-.brand > svg {
-  inline-size: 32px;
-  block-size: 32px;
-  stroke-width: 1.7;
-}
-.brand > span {
-  font-size: var(--fs-caption);
-  font-weight: 400;
-  border-inline-start: 1px solid var(--line);
-  padding-inline-start: var(--s3);
-  margin-inline-start: var(--s1);
-  color: var(--ink-2);
-}
-.spin {
-  animation: spin 1s linear infinite;
-}
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-.small-note {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--s2);
-  color: var(--ink-2);
-  font-size: var(--fs-small);
-}
-.small-note svg { flex: none; margin-block-start: var(--s1); }
-.small-note p { margin: 0; }
 .toast {
   position: relative;
   flex: 0 0 auto;
@@ -132,13 +74,6 @@
   color: var(--danger);
   font-size: var(--fs-small);
 }
-/* The support reference under any error: small, copyable, direction-neutral. */
-.inline-error > .error { margin-block-end:var(--s1); }
-.error-reference { display:flex; flex-wrap:wrap; align-items:center; gap:var(--s1) var(--s2); margin-block:var(--s1) 0; font-size:var(--fs-caption); color:var(--ink-2); }
-.error-reference-code { font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; user-select:all; overflow-wrap:anywhere; }
-.error-reference-copy { display:inline-flex; align-items:center; gap:var(--s1); min-block-size:44px; padding-inline:var(--s2); font-size:var(--fs-caption); }
-.error-reference-copy-source { position:fixed; inset-block-start:0; inset-inline-start:0; opacity:0; pointer-events:none; }
-.login-card label,
 .modal label {
   display: flex;
   flex-direction: column;
@@ -146,7 +81,6 @@
   font-size: var(--fs-small);
   font-weight: 600;
 }
-.login-card input,
 .modal input,
 .modal select {
   block-size: 48px;
@@ -168,8 +102,6 @@
   min-inline-size: 48px;
 }
 .av-0 { background: var(--t1-bg); color: var(--t1-ink); }
-.av-1 { background: var(--t2-bg); color: var(--t2-ink); }
-.av-2 { background: var(--t3-bg); color: var(--t3-ink); }
 .modal-backdrop {
   position: fixed;
   inset: 0;
@@ -217,7 +149,6 @@
   font-size: var(--fs-small);
   color: var(--ink-2);
 }
-.theme-panel button,
 .modal button {
   min-block-size: 44px;
 }
@@ -235,11 +166,6 @@
   padding: 0;
   accent-color: var(--accent);
 }
-.group-search { display: flex; align-items: center; gap: var(--s2); color: var(--ink-2); }
-.group-search input { inline-size: 100%; min-inline-size: 0; min-block-size: 44px; border: 1px solid var(--line-strong); border-radius: var(--r-m); padding: var(--s2) var(--s3); background: var(--surface); color: var(--ink); }
-.group-search input::placeholder { color: var(--ink-2); }
-.group-search button { flex-shrink: 0; min-block-size: 44px; }
-@media (max-width: 600px) { .group-search { flex-wrap: wrap; } }
 .toast { display:flex; align-items:flex-start; gap:var(--s3); }
 .toast .icon-button { color:inherit; flex:0 0 44px; }
 

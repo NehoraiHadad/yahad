@@ -72,8 +72,6 @@ a {
 .splash h1 { font-size: var(--fs-heading); line-height: var(--lh-heading); font-weight: 600; }
 .splash p { max-inline-size: 60ch; color: var(--ink-2); }
 .splash > span { color: var(--ink-2); }
-/* The 0.7 .primary button inside the splash, on tokens (App.tsx is another area's file). */
-.splash .primary { min-block-size: var(--target); padding-inline: var(--s4); border-radius: var(--r-m); background: var(--accent); color: var(--on-accent); box-shadow: none; font-weight: 600; }
 .crash-screen .y-empty { max-inline-size: 420px; }
 
 /* ---------- Error reference, inline error and error notification ---------- */
@@ -87,6 +85,8 @@ a {
   line-height: var(--lh-caption);
   color: var(--ink-2);
 }
+.error-reference-code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; user-select: all; overflow-wrap: anywhere; }
+.error-reference-copy-source { position: fixed; inset-block-start: 0; inset-inline-start: 0; opacity: 0; pointer-events: none; }
 .y-errref .error-reference-copy {
   display: inline-flex;
   align-items: center;
@@ -133,15 +133,5 @@ a {
     border-radius: var(--r-l);
     border: 1px solid var(--line);
     box-shadow: var(--e2);
-  }
-}
-@media (max-width: 650px) {
-  body:has(.chat-app) {
-    padding: 0;
-  }
-  .chat-app {
-    height: 100dvh;
-    max-width: 100%;
-    border-radius: 0;
   }
 }
