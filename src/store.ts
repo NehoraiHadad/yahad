@@ -5,6 +5,9 @@ import { DatabaseSync, backup, type StatementSync } from 'node:sqlite';
 import { initializeChatReadState, recordUnread } from './chat-read-state.js';
 import { initializePendingReactions } from './message-reactions.js';
 import { initializeMediaAttempts } from './media-attempts.js';
+import { fitMentions } from './mentions.js';
+import { initializeSafety, SafetyFindings } from './safety/findings.js';
+import { SafetyQueue, observeMessage } from './safety/queue.js';
 import { restrictedStoredMessage, restrictedPlaceholder } from './connectors/message-retention.js';
 import { Diagnostics } from './diagnostics.js';
 import { DATABASE_SCHEMA, USERS_TABLE, migrateAccountNames } from './db.js';
@@ -52,6 +55,9 @@ export class Store {
   config: Config;
   readonly diagnostics: Diagnostics;
   readonly usage: UsageBudgets;
+  /** Word alerts and "show my parent" (src/safety). */
+  readonly safety!: SafetyFindings;
+  readonly safetyQueue!: SafetyQueue;
   constructor(config: Config, options: { usageClock?: () => number } = {}) {
     this.config = config;
     this.diagnostics = new Diagnostics(config);
@@ -107,6 +113,9 @@ export class Store {
       initializePendingReactions(this);
       initializePollVotes(this);
       initializePollContexts(this);
+      initializeSafety(this);
+      this.safety = new SafetyFindings(this);
+      this.safetyQueue = new SafetyQueue(this);
       this.cleanOrphans();
     } catch (error) { this.db.close(); throw error; }
   }
@@ -388,18 +397,23 @@ export class Store {
         m.groupId,
         m.id,
         m.time,
-        seal(this.groupKey(f, m.groupId), JSON.stringify({...m,pollState:undefined}), `${f}:${m.groupId}:${m.id}`),
+        seal(this.groupKey(f, m.groupId), JSON.stringify({...m,pollState:undefined,mentions:fitMentions(m.text,m.mentions)}), `${f}:${m.groupId}:${m.id}`),
       ));
       savePollState(this,f,m);
       for(const row of pollWork)this.run('INSERT OR IGNORE INTO pending_poll_votes VALUES(?,?,?,?,?,?)',
         row.family_id,row.group_id,row.target,row.slot,row.received,row.body);
       recordUnread(this, f, m, isNew, live);
+      observeMessage(this.safety, this.safetyQueue, f, m, isNew && live ? 'new' : 'other');
       this.db.exec('RELEASE message_with_unread');
     } catch (error) {
       this.db.exec('ROLLBACK TO message_with_unread; RELEASE message_with_unread');
       throw error;
     }
     return true;
+  }
+  /** A stored message's text changed (an edit): word alerts check it again. */
+  messageEdited(f: string, m: StoredMessage) {
+    observeMessage(this.safety, this.safetyQueue, f, m, 'edit');
   }
   messages(f: string, g: string, cursor?: { time: number; id: string }, limit = 40): StoredMessage[] {
     if (!this.retained(f, g)) return [];

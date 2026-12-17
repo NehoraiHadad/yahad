@@ -481,9 +481,11 @@ export class ChatService {
           text:mismatched?'עדכון לפורמט הודעה שונה אינו מוצג כאן. אפשר לפתוח ב־WhatsApp.':input.text.slice(0,65536),
           pollState:undefined,poll:!mismatched&&input.kind==='poll'?input.poll:undefined,raw:undefined,mediaId:undefined,
           replyId:undefined,mime:undefined,filename:undefined,unsupportedReason:mismatched?'content-variant':input.unsupportedReason,edited:true,editTime},false);
+        const edited=this.store.getMessage(f,g,input.id);
+        if(edited)this.store.messageEdited(f,edited);
         this.notify(f,g);return;
       }
-      this.update(f, g, input.id, { text: input.text.slice(0,65536), edited: true, editTime,
+      this.update(f, g, input.id, { text: input.text.slice(0,65536), edited: true, editTime, mentions: input.mentions,
         raw: rawAtOriginalTime(input.raw,existing.time,existing.originalTimeKnown===false?undefined:existing.raw) });
       return;
     }
@@ -566,6 +568,7 @@ export class ChatService {
         previous?.kind==='poll'&&previous.text===input.text&&JSON.stringify(previous.poll?.options)===JSON.stringify(input.poll?.options)?previous.pollState:
         !previous?newPollState(input.pollContext,input.text,input.poll?.options):undefined:undefined,
       unsupportedReason: input.unsupportedReason,
+      mentions: input.kind === 'unsupported' ? undefined : input.mentions,
       text:
         input.text.length > 65536
           ? input.text.slice(0, 65536) + '\n[ההודעה קוצרה בגלל מגבלת גודל]'
@@ -654,7 +657,7 @@ export class ChatService {
       m={id,groupId:g,sender:'',fromMe:false,time:Date.now(),kind:'text',text:'',status:'unknown',reactions:{}};
     }
     const allowed: Partial<StoredMessage> = {};
-    for (const k of ['text', 'edited', 'editTime', 'deleted', 'status', 'groupReceipts', 'reactions', 'raw'] as const)
+    for (const k of ['text', 'mentions', 'edited', 'editTime', 'deleted', 'status', 'groupReceipts', 'reactions', 'raw'] as const)
       if (patch[k] !== undefined && (!m.restricted || k === 'deleted' || k === 'status' || k === 'groupReceipts'))
         (allowed as any)[k] = patch[k];
     const ranks: Record<string, number> = {
@@ -675,6 +678,7 @@ export class ChatService {
     if (m.deleted) {
       if (m.mediaId) this.store.deleteMedia(f, g, m.mediaId);
       m.text = '';
+      m.mentions = undefined;
       m.poll = undefined;
       m.pollState=undefined;
       clearPollVotes(this.store,f,g,id);
@@ -695,6 +699,7 @@ export class ChatService {
       if (visible(m) === visible(JSON.parse(before))) { this.store.putMessage(f, m); return; }
     }
     this.store.putMessage(f, m);
+    if (!m.deleted && before !== undefined && JSON.parse(before).text !== m.text) this.store.messageEdited(f, m);
     this.notify(f, g);
   }
   public(f: string, m: StoredMessage): PublicMessage {

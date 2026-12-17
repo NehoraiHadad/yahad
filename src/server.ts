@@ -30,6 +30,11 @@ import { attachmentKind, needsPreview } from './media-kind.js';
 import { validJpegPreview } from './jpeg-preview.js';
 import { validReaction } from './message-actions.js';
 import { updateStatus, requestUpdate, updateTargetSchema } from './updates.js';
+import type { RouteContext } from './route-context.js';
+import { registerFamilyRoutes } from './family-api.js';
+import { registerSafetyRoutes } from './safety/routes.js';
+import { SafetyWorker } from './safety/worker.js';
+import { WordListDetector } from './safety/lexicon.js';
 import type { ConnectorHooks, Connector, StoredMessage, SendKind } from './connectors/types.js';
 const textSchema = z.string().trim().max(12000);
 /** Notification types that cannot change what an account may see, and the SSE reason
@@ -304,6 +309,8 @@ export async function createApp(
       // point, such as the loopback address Windows Setup opens.
       siteOrigin: s.user.role === 'parent' ? config.origin : undefined,
       homeNetwork: s.user.role === 'parent' ? config.homeNetwork : undefined,
+      // A child sees that word alerts are on, never the words or what they found.
+      safetyActive: s.user.role === 'child' ? store.safety.active(s.user.familyId, s.user.id) : undefined,
     };
   });
   app.post('/api/activity', async () => ({ ok: true }));
@@ -1046,6 +1053,23 @@ export async function createApp(
     service.notify(s.user.familyId, undefined, 'session');
     return { ok: true };
   });
+  const routeContext: RouteContext = {
+    app, config, store, service, parent, group,
+    async confirmPassword(req, password) {
+      const s = req.session;
+      const row = store.one('SELECT password FROM users WHERE family_id=? AND id=?', s.user.familyId, s.user.id);
+      if (!credentialThrottle.reserve(`account:${s.user.familyId}:${s.user.id}`, req.ip))
+        throw new AppError(429, 'LOGIN_WAIT');
+      if (!row || !(await limitedVerify(password, row.password))) throw new AppError(403, 'WRONG_PASSWORD');
+    },
+    forgetCredentials: (f, u) => credentialThrottle.clear(`account:${f}:${u}`),
+  };
+  registerFamilyRoutes(routeContext);
+  registerSafetyRoutes(routeContext);
+  // Word alerts run beside delivery, never in front of it (src/safety).
+  const safetyWorker = new SafetyWorker(store, store.safety, store.safetyQueue, [new WordListDetector()],
+    f => service.notify(f, undefined, 'alerts'));
+  safetyWorker.start();
   // SSE carries invalidations only, never chat text or IDs from other families/groups.
   const streams = new Set<(force?: boolean) => void>();
   let shuttingDown = false;
@@ -1098,6 +1122,8 @@ export async function createApp(
     const listener = (f: string, g: string | undefined, type: string) => {
       if (f !== s.user.familyId) return;
       if (type === 'usage') { emit('usage', {}); return; }
+      // Alerts are for parents only and carry no content: the inbox is fetched.
+      if (type === 'alerts') { if (s.user.role === 'parent') emit('alerts', {}); return; }
       if (type === 'typing' || type === 'paused') {
         if (g && store.allowed(s.user, g)) emit(type, { group: g });
         return;
@@ -1153,10 +1179,11 @@ export async function createApp(
     for (const end of streams) end(true);
   });
   app.addHook('onClose', async () => {
+    await safetyWorker.stop();
     await service.close();
     await store.diagnostics.stop();
     if (!options.store) store.close();
   });
   if (options.boot !== false) await service.boot();
-  return { app, store, service };
+  return { app, store, service, safetyWorker };
 }
