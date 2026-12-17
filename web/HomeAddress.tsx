@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Copy } from 'lucide-react';
 import { copyText } from './ErrorReference';
+import { Button } from './ui';
 import { isLoopbackOrigin, isNameAddress, sharedAddress, type HomeNetwork } from './siteAddress';
 
 /** A read-only value with a copy button. */
@@ -9,10 +10,10 @@ export function CopyField({ label, value }: { label: string; value: string }) {
   useEffect(() => setCopied('idle'), [value]);
   return <div className="tablet-login-field copy-field">
     <label>{label}<input readOnly dir="ltr" value={value} onFocus={event => event.currentTarget.select()}/></label>
-    <button type="button" className="text-button" onClick={() => {
+    <Button variant="quiet" icon={<Copy aria-hidden/>} onClick={() => {
       copyText(value).then(() => setCopied('done'), () => setCopied('failed'));
-    }}><Copy size={14} aria-hidden="true"/>{copied === 'done' ? 'הועתק' : 'העתקה'}</button>
-    {copied === 'failed' && <span role="status">ההעתקה לא זמינה בדפדפן הזה. אפשר לסמן את הטקסט ולהעתיק אותו.</span>}
+    }}>{copied === 'done' ? 'הועתק' : 'העתקה'}</Button>
+    {copied === 'failed' && <span role="status" className="t-small">ההעתקה לא זמינה בדפדפן הזה. אפשר לסמן את הטקסט ולהעתיק אותו.</span>}
   </div>;
 }
 
@@ -43,14 +44,17 @@ export function NameFallback({ home }: { home: HomeNetwork }) {
 
 /** The parent's lasting place, on the computer Yahad runs on, for the address other
  * devices open, so it does not depend on the Setup window that first showed it. */
+export const homeAddressVisible = (siteOrigin: string | undefined, currentOrigin: string) =>
+  !!sharedAddress(siteOrigin) && isLoopbackOrigin(currentOrigin);
+
 export function HomeAddress({ siteOrigin, homeNetwork, currentOrigin }: {
   siteOrigin?: string; homeNetwork?: HomeNetwork; currentOrigin: string;
 }) {
   const address = sharedAddress(siteOrigin);
   if (!address || !isLoopbackOrigin(currentOrigin)) return null;
   return <section className="parent-card home-address" aria-labelledby="home-address-title">
-    <h2 id="home-address-title">כתובת יחד למכשירים אחרים</h2>
-    <p>הכתובת שבדפדפן כאן פועלת רק במחשב הזה. בטלפון או בטאבלט פותחים את הכתובת הזו:</p>
+    <h2 id="home-address-title" className="t-title">כתובת יחד למכשירים אחרים</h2>
+    <p className="t-small">הכתובת שבדפדפן כאן פועלת רק במחשב הזה. בטלפון או בטאבלט פותחים את הכתובת הזו:</p>
     <CopyField label="כתובת יחד" value={address}/>
     {homeNetwork && (isNameAddress(address) ? <NameFallback home={homeNetwork}/> : <>
       <p className="tablet-step-note">המכשיר צריך להיות מחובר לאותה רשת ביתית.</p>

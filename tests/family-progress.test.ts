@@ -2,7 +2,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { FamilyProgress, ChildGroupSummary, familyProgress, type FamilyOverview } from '../web/FamilyProgress.js';
+import { FamilyProgress, familyProgress, type FamilyOverview } from '../web/FamilyProgress.js';
+import { ChildList } from '../web/parent/ChildList.js';
+
+const noop = () => {};
+const list = (data: FamilyOverview, props: Record<string, unknown> = {}) => renderToStaticMarkup(React.createElement(ChildList, {
+  children: familyProgress(data).children, usage: {}, selected: '', loading: false, stale: false, busy: false, navigate: noop, onAdd: noop, onRetry: noop, ...props }));
 
 const overview = (): FamilyOverview => ({ state: 'connected', children: [
   { id: 'a', name: 'ילד לדוגמה' },
@@ -46,9 +51,10 @@ test('reconnection is distinct from saved grants and readiness is never tablet c
   }
   data.state = 'connected'; data.disconnect = 'pending';
   assert.equal(familyProgress(data).next, 'connect');
-  const html = renderToStaticMarkup(React.createElement(FamilyProgress, { data: overview(), busy: false, stale: false, onAdd() {}, onSelect() {} }));
-  assert.ok(html.includes('מוכנות לכניסה אינה אישור שהטאבלט התחבר'));
-  assert.ok(html.includes('href="#family-tablet"'));
+  // Neither the checklist nor the child rows claim a tablet signed in.
+  const html = renderToStaticMarkup(React.createElement(FamilyProgress, { data: overview(), busy: false, stale: false, onAdd: noop, navigate: noop }));
+  const rows = list(overview());
+  for (const text of [html, rows]) assert.ok(!/מחובר בטאבלט|הטאבלט התחבר|מוכן לכניסה/.test(text));
 });
 
 test('summary lists authorized titles per child, preserves duplicate titles and escapes synthetic content', () => {
@@ -58,27 +64,28 @@ test('summary lists authorized titles per child, preserves duplicate titles and 
   const progress = familyProgress(data);
   assert.deepEqual(progress.children[0].groups.map(g => g.id).sort(), ['g1', 'g2']);
   assert.deepEqual(progress.children[1].groups.map(g => g.id), ['g3']);
-  const html = renderToStaticMarkup(React.createElement(ChildGroupSummary, { data, selected: 'b', busy: true, onSelect() {} }));
+  data.children[1].name = '<script>synthetic</script>';
+  const html = list(data, { selected: 'b', busy: true });
   assert.ok(html.includes('&lt;script&gt;synthetic&lt;/script&gt;'));
   assert.ok(!html.includes('<script>'));
-  assert.ok(html.includes('aria-pressed="true"'));
-  assert.equal((html.match(/disabled=""/g) || []).length, 2);
+  assert.equal((html.match(/aria-current="page"/g) || []).length, 1);
+  assert.ok(html.includes('2 שיחות') && html.includes('שיחה אחת'));
+  assert.ok(/<button[^>]*aria-disabled="true"[^>]*>[\s\S]*?הוספה/.test(html), 'add is disabled while busy');
   assert.ok(!html.includes('/messages'));
   assert.ok(!html.includes('/login'));
 });
 
 test('empty and stale setup surfaces next action without enabling duplicate account creation', () => {
   const data = overview(); data.children = []; data.grants = [];
-  const html = renderToStaticMarkup(React.createElement(FamilyProgress, { data, busy: false, stale: true, onAdd() {}, onSelect() {} }));
-  assert.ok(html.includes('הצעד הבא: הוספת ילד או ילדה'));
-  assert.ok(html.includes('disabled=""'));
+  const html = renderToStaticMarkup(React.createElement(FamilyProgress, { data, busy: false, stale: true, onAdd: noop, navigate: noop }));
+  assert.ok(html.includes('הוספת ילד או ילדה'));
+  assert.match(html, /1(<!-- -->)? מתוך 3 שלבים/);
+  assert.ok(html.includes('aria-disabled="true"'));
   assert.ok(html.includes('המידע ממתין לרענון'));
 });
 
 test('stale summaries do not claim current login readiness', () => {
-  const html = renderToStaticMarkup(React.createElement(ChildGroupSummary, {
-    data: overview(), selected: 'a', busy: false, stale: true, onSelect() {},
-  }));
+  const html = list(overview(), { selected: 'a', stale: true });
   assert.ok(!html.includes('מוכן לכניסה בטאבלט'));
   assert.ok(html.includes('ממתינים לאימות מול השרת'));
 });

@@ -5,6 +5,12 @@ export type ChildAccessChange = { childId: string; paused: boolean; revision: nu
 /** A parent action's result; a failure keeps the original error for the screen that shows it. */
 export type ActionOutcome = { ok: true } | { ok: false; error: unknown };
 
+/** Existing accounts or a saved catalog are setup evidence, not the current connection state:
+ * a temporary disconnect must never hide family management. */
+export function familySetupAvailable(data: FamilyOverview | null) {
+  return !!data && (data.state === 'connected' || data.children.length > 0 || data.groups.length > 0);
+}
+
 /** Selection is an account ID, never a name or an array position. */
 export function reconcileChildSelection(data: FamilyOverview, selected: string) {
   if (data.children.some(child => child.id === selected)) return selected;

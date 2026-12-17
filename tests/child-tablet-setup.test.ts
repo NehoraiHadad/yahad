@@ -5,20 +5,29 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { ChildTabletSetup } from '../web/ChildTabletSetup';
 
 const child = { id: 'synthetic-a', name: 'ילד לדוגמה', groups: [{ id: 'g', title: 'קבוצה לדוגמה' }], ready: true };
-const props = { child, loaded: true, stale: false, busy: false, origin: 'https://family.example.test', onPassword() {}, openChat() {} };
+const props = { child, loaded: true, stale: false, busy: false, origin: 'https://family.example.test', onPassword() {}, openChat() {}, navigate() {} };
+/** Finds an element in the component's own tree (child components are not rendered) by its text. */
+function findElement(node: React.ReactNode, match: (element: React.ReactElement<any>) => boolean): React.ReactElement<any> | undefined {
+  if (!React.isValidElement(node)) return Array.isArray(node) ? node.map(item => findElement(item, match)).find(Boolean) : undefined;
+  const element = node as React.ReactElement<any>;
+  if (match(element)) return element;
+  return React.Children.toArray(element.props.children).map(child => findElement(child, match)).find(Boolean);
+}
+const text = (node: React.ReactNode): string => typeof node === 'string' || typeof node === 'number' ? String(node)
+  : Array.isArray(node) ? node.map(text).join('') : React.isValidElement(node) ? text((node.props as any).children) : '';
 const render = (changes: Partial<React.ComponentProps<typeof ChildTabletSetup>> = {}) =>
   renderToStaticMarkup(React.createElement(ChildTabletSetup, { ...props, ...changes }));
 
 test('tablet handoff groups three instructions and labels site address separately from parent navigation', () => {
   const html = render();
   assert.match(html, /aria-labelledby="tablet-setup-title"/);
-  assert.match(html, /<ol class="tablet-setup-steps"/);
+  assert.match(html, /<ol class="tablet-setup-steps parent-card"/);
   assert.equal((html.match(/<li>/g) || []).length, 3);
   assert.match(html, /כתובת יחד<input readOnly="" dir="ltr" value="https:\/\/family.example.test"/);
   assert.match(html, /שם לכניסה<input readOnly="" dir="auto" value="ילד לדוגמה"/);
   assert.match(html, /לא בסיסמת ההורה/);
   assert.match(html, /אינו מאשר שהטאבלט התחבר/);
-  assert.match(html, /<footer class="tablet-parent-navigation">/);
+  assert.match(html, /<footer class="tablet-parent-navigation parent-card">/);
   assert.match(html, /ולא מחברת את הטאבלט/);
 });
 
@@ -53,16 +62,16 @@ test('stale, loading and missing child states never expose actionable old creden
     assert.doesNotMatch(html, /tablet-login-field|איפוס הסיסמה של|החשבון מוכן לכניסה/);
     assert.match(html, /לשיחות של ההורה/);
   }
-  assert.match(render({ child: undefined }), /ניהול הילדים והשיחות/);
+  assert.match(render({ child: undefined }), /לרשימת הילדים/);
   assert.match(render({ stale: true }), /ממתינים לאימות/);
 });
 
 test('missing grants and disconnected account expose correct next step without claiming readiness', () => {
   const noGroups = render({ child: { ...child, groups: [], ready: false } });
-  assert.match(noGroups, /בחרו לפחות שיחה/);
-  assert.match(noGroups, /href="#children-title"/);
+  assert.match(noGroups, /בוחרים לפחות שיחה אחת/);
+  assert.match(noGroups, /לבחירת שיחות/);
   const disconnected = render({ child: { ...child, ready: false } });
-  assert.match(disconnected, /href="#family-connection"/);
+  assert.match(disconnected, /לחיבור WhatsApp/);
   assert.doesNotMatch(disconnected, /החשבון מוכן לכניסה/);
 });
 
@@ -70,17 +79,14 @@ test('selected child replacement changes login identity and password action atom
   let target = '';
   const replacement = { ...child, id: 'synthetic-b', name: 'שם אחר <test>' };
   const tree = ChildTabletSetup({ ...props, child: replacement, onPassword: id => { target = id; } });
-  const children = React.Children.toArray(tree.props.children);
-  const steps = children[1] as React.ReactElement<any>;
-  const secondStep = React.Children.toArray(steps.props.children)[1] as React.ReactElement<any>;
-  const reset = React.Children.toArray(secondStep.props.children).find(node =>
-    React.isValidElement(node) && node.type === 'button') as React.ReactElement<any>;
+  const reset = findElement(tree, element => !!element.props.onClick && text(element.props.children).includes('איפוס הסיסמה של'))!;
+  assert.ok(text(reset.props.children).includes(replacement.name));
   reset.props.onClick();
   assert.equal(target, replacement.id);
   const html = render({ child: replacement, busy: true });
   assert.match(html, /value="שם אחר &lt;test&gt;"/);
   assert.doesNotMatch(html, /value="ילד לדוגמה"/);
-  assert.match(html, /class="text-button" disabled=""/);
+  assert.match(html, /<button[^>]*aria-disabled="true"[^>]*>[\s\S]*?איפוס הסיסמה של/);
 });
 
 test('a loopback origin is never offered to the tablet as its address', () => {
@@ -95,8 +101,14 @@ test('a loopback origin is never offered to the tablet as its address', () => {
 test('paused child directs the parent to access management instead of WhatsApp connection', () => {
   const html = render({ child: { ...child, paused: true, ready: false } });
   assert.match(html, /הגישה לחשבון מושהית/);
-  assert.match(html, /href="#family-groups"/);
-  assert.doesNotMatch(html, /href="#family-connection"/);
+  // The next step routes to the child's Account tab, where access is resumed, never to the connection.
+  const tree = ChildTabletSetup({ ...props, child: { ...child, paused: true, ready: false }, navigate: route => { routes.push(route); } });
+  const routes: unknown[] = [];
+  const banner = findElement(tree, element => !!element.props.action)!;
+  banner.props.action.props.onClick();
+  assert.deepEqual(routes, [{ view: 'child', childId: child.id, tab: 'account' }]);
+  assert.match(html, /לניהול הגישה/);
+  assert.doesNotMatch(html, /לחיבור WhatsApp/);
   assert.doesNotMatch(html, /החשבון מוכן לכניסה/);
 });
 

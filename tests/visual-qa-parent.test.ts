@@ -4,7 +4,10 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { readFileSync } from 'node:fs';
 import { familyProgress } from '../web/FamilyProgress';
-import { ChildManagement } from '../web/ChildManagement';
+import { ChildChats } from '../web/ChildManagement';
+import { ChildList } from '../web/parent/ChildList';
+import { chatCount } from '../web/parent/format';
+import { ToastProvider } from '../web/ui';
 import { readChildSelection, saveChildSelection, reconcileChildSelection } from '../web/childManagementState';
 
 const data = { state: 'connected', children: [{ id: 'z', name: 'תמר' }, { id: 'b', name: 'אור' }, { id: 'a', name: 'אור' }], groups: [{ id: 'g', title: 'סינתטי' }], grants: [{ user_id: 'a', group_id: 'g' }] };
@@ -16,20 +19,27 @@ test('roster ordering is deterministic across server order and uses IDs to break
 });
 
 test('child name is bidi isolated in mixed Hebrew copy and singular grant counts are grammatical', () => {
-  const html = renderToStaticMarkup(React.createElement(ChildManagement, {
-    data: { ...data, children: [{ id: 'a', name: 'Synthetic Jr.' }] }, selected: 'a', busy: false, stale: false, createdChild: 'a',
-    onSelect() {}, onAdd() {}, onSettings() {}, onRefresh() {}, onRetry() {}, onGrant: async () => ({ ok: true as const }),
-  }));
-  assert.match(html, /השיחות של <bdi>Synthetic Jr\.<\/bdi>/);
-  assert.match(html, /שיחה אחת מאושרת/);
-  assert.doesNotMatch(html, /1 שיחות מאושרות/);
-  assert.match(html, /id="children-title" tabindex="-1"/);
+  const overview = { ...data, children: [{ id: 'a', name: 'Synthetic Jr.' }] };
+  const child = familyProgress(overview).children[0];
+  const features = { safety: null, available: true, refresh() {}, setUnread() {} };
+  const html = renderToStaticMarkup(React.createElement(ToastProvider, null, React.createElement(ChildChats, {
+    data: overview, child, busy: false, stale: false, features, onGrant: async () => ({ ok: true as const }),
+    onGrantMany: async () => ({ granted: 0 }), onRefresh() {}, onChanged() {} })));
+  assert.match(html, /הטאבלט של <bdi>Synthetic Jr\.<\/bdi>/);
+  assert.equal(chatCount(1), 'שיחה אחת');
+  assert.equal(chatCount(2), '2 שיחות');
+  const rows = renderToStaticMarkup(React.createElement(ChildList, { children: [child], usage: {}, selected: '', loading: false, stale: false, busy: false,
+    navigate() {}, onAdd() {}, onRetry() {} }));
+  assert.match(rows, /<strong dir="auto">Synthetic Jr\.<\/strong>/);
+  assert.match(rows, /שיחה אחת/);
+  assert.doesNotMatch(rows, /1 שיחות/);
+  assert.match(rows, /id="children-title"/);
 });
 
-test('desktop add button overrides inherited full width while mobile retains full width', () => {
-  const css = readFileSync(new URL('../web/child-management.css', import.meta.url), 'utf8');
-  assert.match(css, /\.children-heading \.primary \{ flex:0 0 auto; width:auto;/);
-  assert.match(css, /@media\(max-width:760px\)[\s\S]*\.children-heading \.primary \{ width:100%;/);
+test('the main action of a child screen spans the sticky footer while list headers keep compact buttons', () => {
+  const css = readFileSync(new URL('../web/styles/parent.css', import.meta.url), 'utf8');
+  assert.match(css, /\.parent-sticky-foot > \.y-btn \{ flex: 1; \}/);
+  assert.match(css, /\.parent-section__head \{ display: flex;/);
 });
 
 test('remembered selection is account scoped, reconciled with server children, and storage failure is harmless', () => {

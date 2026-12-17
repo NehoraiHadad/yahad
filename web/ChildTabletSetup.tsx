@@ -1,13 +1,15 @@
 import React from 'react';
-import { ArrowLeft, KeyRound, Tablet } from 'lucide-react';
+import { KeyRound, MessageCircle } from 'lucide-react';
 import type { familyProgress } from './FamilyProgress';
 import { CopyField, JoinSteps, NameFallback } from './HomeAddress';
+import type { ParentRoute } from './parent/route';
 import { isLoopbackOrigin, isNameAddress, sharedAddress, tabletAddress, type HomeNetwork } from './siteAddress';
+import { Banner, Button } from './ui';
 
 type Child = ReturnType<typeof familyProgress>['children'][number];
-export function ChildTabletSetup({ child, loaded, stale, busy, origin, siteOrigin, homeNetwork, onPassword, openChat }: {
+export function ChildTabletSetup({ child, loaded, stale, busy, origin, siteOrigin, homeNetwork, onPassword, openChat, navigate }: {
   child?: Child; loaded: boolean; stale: boolean; busy: boolean; origin: string; siteOrigin?: string; homeNetwork?: HomeNetwork;
-  onPassword: (id: string) => void; openChat: () => void;
+  onPassword: (id: string) => void; openChat: () => void; navigate?: (route: ParentRoute) => void;
 }) {
   // This computer's loopback entry is not reachable from another device; the
   // server's own address is, unless the server is reachable from its computer only.
@@ -16,22 +18,24 @@ export function ChildTabletSetup({ child, loaded, stale, busy, origin, siteOrigi
   const home = address && address === sharedAddress(siteOrigin) ? homeNetwork : undefined;
   const ready = loaded && !stale && !!child?.ready;
   const status = !loaded ? 'טוענים את מצב ההכנה…' : stale ? 'ממתינים לאימות מצב ההכנה מול השרת.'
-    : !child ? 'בחרו חשבון ילד ברשימת הילדים. אם עדיין אין חשבון, הוסיפו אותו תחילה.'
-    : child.paused ? 'הגישה לחשבון מושהית. הפעילו אותה מחדש בניהול הילד לפני כניסה בטאבלט.'
-    : !child.groups.length ? 'לפני הכניסה, בחרו לפחות שיחה אחת עבור החשבון הזה.'
-    : !child.ready ? 'השיחות נשמרו. חברו את חשבון WhatsApp כדי להמשיך.'
-    : 'החשבון מוכן לכניסה. את השלבים הבאים מבצעים בטאבלט של הילד או הילדה.';
-  return <section className="parent-card tablet-setup" id="family-tablet" tabIndex={-1} aria-labelledby="tablet-setup-title">
+    : !child ? 'בוחרים חשבון ברשימת הילדים. אם עוד אין חשבון, מוסיפים אותו קודם.'
+    : child.paused ? 'הגישה לחשבון מושהית. מפעילים אותה מחדש בלשונית "חשבון" לפני הכניסה בטאבלט.'
+    : !child.groups.length ? 'לפני הכניסה, בוחרים לפחות שיחה אחת לחשבון הזה.'
+    : !child.ready ? 'השיחות נשמרו. מחברים את WhatsApp כדי להמשיך.'
+    : 'החשבון מוכן לכניסה. את השלבים הבאים עושים בטאבלט של הילד או הילדה.';
+  const next: { label: string; route: ParentRoute } | null = !loaded || stale || ready ? null
+    : !child ? { label: 'לרשימת הילדים', route: { view: 'home' } }
+    : child.paused ? { label: 'לניהול הגישה', route: { view: 'child', childId: child.id, tab: 'account' } }
+    : !child.groups.length ? { label: 'לבחירת שיחות', route: { view: 'child', childId: child.id, tab: 'chats' } }
+    : { label: 'לחיבור WhatsApp', route: { view: 'settings', section: 'connection' } };
+  return <section className="tablet-setup" id="family-tablet" aria-labelledby="tablet-setup-title">
     <header className="tablet-setup-heading">
-      <Tablet size={28} aria-hidden="true"/>
-      <div><span className="eyebrow">כניסה במכשיר של הילד או הילדה</span>
-        <h2 id="tablet-setup-title">{child ? <>מכניסים את <bdi>{child.name}</bdi> ליחד</> : 'מכינים את הטאבלט לכניסה'}</h2>
-        <p role="status" className={ready ? 'tablet-ready' : ''}>{status}</p>
-        {loaded && !stale && !ready && <a href={child?.paused ? '#family-groups' : child?.groups.length ? '#family-connection' : '#children-title'}>
-          {child?.paused ? 'לניהול הגישה של הילד' : child?.groups.length ? 'לחיבור החשבון' : 'לניהול הילדים והשיחות'}</a>}
-      </div>
+      <h2 id="tablet-setup-title" className="parent-subhead">{child ? <>מכניסים את <bdi>{child.name}</bdi> ליחד</> : 'מכינים את הטאבלט לכניסה'}</h2>
+      {ready ? <p role="status" className="t-small tablet-ready">{status}</p>
+        : <Banner tone={stale || !loaded ? 'info' : 'warning'} live="polite" title={status}
+            action={next && navigate ? <Button onClick={() => navigate(next.route)}>{next.label}</Button> : undefined}/>}
     </header>
-    {loaded && !stale && child && <ol className="tablet-setup-steps" aria-label="שלבי הכניסה בטאבלט">
+    {loaded && !stale && child && <ol className="tablet-setup-steps parent-card" aria-label="שלבי הכניסה בטאבלט">
       <li><h3><span aria-hidden="true">1</span> פותחים את יחד בטאבלט</h3>
         {address ? <>
           <p>{loopback ? 'הכתובת שבדפדפן כאן פועלת רק במחשב הזה. בטאבלט פותחים בדפדפן את הכתובת הזו:'
@@ -47,18 +51,19 @@ export function ChildTabletSetup({ child, loaded, stale, busy, origin, siteOrigi
           <input readOnly dir="auto" value={child.name} onFocus={event => event.currentTarget.select()}/>
         </label>
         <p>משתמשים בסיסמה שבחרתם לחשבון הזה, לא בסיסמת ההורה.</p>
-        <button type="button" className="text-button" disabled={busy} onClick={() => onPassword(child.id)}>
-          <KeyRound size={16} aria-hidden="true"/> איפוס הסיסמה של <bdi>{child.name}</bdi>
-        </button>
+        <Button variant="quiet" icon={<KeyRound aria-hidden/>} disabled={busy} onClick={() => onPassword(child.id)}>
+          איפוס הסיסמה של <bdi>{child.name}</bdi>
+        </Button>
       </li>
       <li><h3><span aria-hidden="true">3</span> בודקים שהכול מופיע</h3>
-        <p>לאחר הכניסה בטאבלט, ודאו שהשם הנכון מופיע ושמוצגות רק השיחות שאישרתם לחשבון.</p>
+        <p>אחרי הכניסה בטאבלט, בודקים שמופיע השם הנכון ושמוצגות רק השיחות שבחרתם.</p>
         <p className="tablet-step-note">המסך הזה מציג הכנה בלבד. הוא אינו מאשר שהטאבלט התחבר.</p>
+        <p className="tablet-step-note">כדי שיחד ייפתח כמו אפליקציה, מוסיפים אותו למסך הבית מתפריט הדפדפן בטאבלט.</p>
       </li>
     </ol>}
-    <footer className="tablet-parent-navigation">
-      <div><strong>רוצים לפתוח שיחות בחשבון ההורה?</strong><p>הפעולה הזו פותחת את השיחות שלכם כאן, ולא מחברת את הטאבלט.</p></div>
-      <button type="button" className="outline-button" onClick={openChat}>לשיחות של ההורה <ArrowLeft size={18} aria-hidden="true"/></button>
+    <footer className="tablet-parent-navigation parent-card">
+      <div><strong>רוצים לפתוח את השיחות של ההורה?</strong><p className="t-small t-muted">הפעולה הזו פותחת את השיחות שלכם כאן, ולא מחברת את הטאבלט.</p></div>
+      <Button icon={<MessageCircle aria-hidden/>} onClick={openChat}>לשיחות של ההורה</Button>
     </footer>
   </section>;
 }

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { api } from './api';
+import { Banner, Button, Dialog } from './ui';
 
 type Step = 'idle' | 'pairing' | 'mismatch' | 'failed' | 'cancelling';
 type Result = { ok?: boolean; cancelled?: boolean; mismatch?: boolean; qr?: string };
@@ -7,6 +8,7 @@ type Result = { ok?: boolean; cancelled?: boolean; mismatch?: boolean; qr?: stri
 export function WahaUpgrade({ linked, disabled }: { linked: boolean; disabled: boolean }) {
   const [step, setStep] = useState<Step>('idle');
   const [qr, setQr] = useState<string>();
+  const [confirming, setConfirming] = useState(false);
   useEffect(() => {
     if (step !== 'pairing' && step !== 'cancelling') return;
     let stopped = false;
@@ -32,19 +34,24 @@ export function WahaUpgrade({ linked, disabled }: { linked: boolean; disabled: b
     return () => { stopped = true; window.clearTimeout(timer); };
   }, [step]);
 
-  return <section className="parent-connection-details">
-    <h3>מעבר ל־WAHA</h3>
-    <p>WAHA שומר עותק מקומי נוסף של השיחות ונתוני הקישור. לאחר המעבר יש לאשר מחדש את השיחות לילדים.</p>
-    {linked && <p>סרקו עם אותו טלפון. החיבור הקיים יישאר פעיל עד לאימות החשבון. רק אחרי שהמעבר הצליח, הסירו בטלפון את המכשיר הישן.</p>}
-    {step === 'pairing' && (qr ? <div className="qr"><img src={qr} alt="קוד QR למעבר ל־WAHA — להורה בלבד" /></div>
-      : <p role="status">בודקים את החיבור ל־WAHA…</p>)}
-    {step === 'mismatch' && <p role="alert">קושר חשבון אחר. בטלו את הקישור החדש ובדקו בטלפון את המכשירים המקושרים.</p>}
-    {step === 'failed' && <p role="alert">לא ניתן לאמת את המעבר. רעננו את הדף ובדקו ש־Docker ו־WAHA פועלים. ב־Windows יש להפעיל את Docker Desktop במצב Linux ולהריץ שוב את המתקין.</p>}
-    {(step === 'idle' || step === 'failed') && <button className="outline-button" disabled={disabled}
-      onClick={() => {
-        if (window.confirm('לעבור ל־WAHA? במעבר הילדים ינותקו וכל הרשאות השיחות שלהם יאופסו.')) setStep('pairing');
-      }}>מעבר ל־WAHA ואיפוס הרשאות הילדים</button>}
-    {linked && step !== 'idle' && <button disabled={disabled || step === 'cancelling'}
-      onClick={() => { setQr(undefined); setStep('cancelling'); }}>ביטול הקישור החדש</button>}
+  return <section className="parent-card waha-upgrade" aria-labelledby="waha-upgrade-title">
+    <h2 id="waha-upgrade-title" className="t-title">מעבר ל־WAHA</h2>
+    <p className="t-small">WAHA שומר עותק מקומי נוסף של השיחות ונתוני הקישור. אחרי המעבר צריך לאשר מחדש את השיחות לילדים.</p>
+    {linked && <p className="t-small">סורקים עם אותו טלפון. החיבור הקיים נשאר פעיל עד שהחשבון מאומת. רק אחרי שהמעבר הצליח, מסירים בטלפון את המכשיר הישן.</p>}
+    {step === 'pairing' && (qr ? <div className="qr"><img src={qr} alt="קוד QR למעבר ל־WAHA. להורה בלבד" /></div>
+      : <p role="status" className="t-small">בודקים את החיבור ל־WAHA…</p>)}
+    {step === 'mismatch' && <Banner tone="error" live="assertive" title="קושר חשבון אחר">מבטלים את הקישור החדש ובודקים בטלפון את המכשירים המקושרים.</Banner>}
+    {step === 'failed' && <Banner tone="error" live="assertive" title="לא ניתן לאמת את המעבר">מרעננים את הדף ובודקים ש־Docker ו־WAHA פועלים. ב־Windows מפעילים את Docker Desktop במצב Linux ומריצים שוב את המתקין.</Banner>}
+    <div className="settings-actions">
+      {(step === 'idle' || step === 'failed') && <Button variant="danger" disabled={disabled} onClick={() => setConfirming(true)}>מעבר ל־WAHA ואיפוס הרשאות הילדים</Button>}
+      {linked && step !== 'idle' && <Button disabled={disabled || step === 'cancelling'}
+        onClick={() => { setQr(undefined); setStep('cancelling'); }}>ביטול הקישור החדש</Button>}
+    </div>
+    <Dialog open={confirming} destructive onClose={() => setConfirming(false)} title="לעבור ל־WAHA?"
+      actions={<><Button onClick={() => setConfirming(false)}>ביטול</Button>
+        <Button variant="danger-solid" onClick={() => { setConfirming(false); setStep('pairing'); }}>מעבר ואיפוס ההרשאות</Button></>}>
+      <ul><li>הילדים ינותקו מכל המכשירים.</li><li>כל הרשאות השיחות של הילדים יאופסו, וצריך לבחור אותן מחדש.</li>
+        <li>WAHA שומר עותק מקומי נוסף של השיחות.</li></ul>
+    </Dialog>
   </section>;
 }
