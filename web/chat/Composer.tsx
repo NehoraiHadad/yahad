@@ -13,7 +13,7 @@ import { attachmentPreviewKind, makePreview } from '../mediaPreview';
 import { loadStickerFile } from '../stickerFile';
 import { Banner, Button, Dialog, IconButton, Menu, Spinner } from '../ui';
 import { VOICE_CONSTRAINTS, VOICE_RECORDER_OPTIONS, VOICE_SUPPORT_MESSAGE, finishVoice, voiceSupport } from '../voiceRecording';
-import { beginSend, keepAttachments, markPending, noteSend, onSendSettled, readDraft, sendInFlight, settleSend, takeAttachments, writeDraft,
+import { beginSend, draftChangedElsewhere, keepAttachments, markDraftSeen, markPending, noteSend, onDraftChangedElsewhere, onSendSettled, readDraft, sendInFlight, settleSend, takeAttachments, writeDraft,
   type Draft, type DraftFile, type SendOutcome, type SendPart } from './drafts';
 
 /** A finished recording: the Ogg Opus message to send and the recorder's WebM to listen back to. */
@@ -120,6 +120,9 @@ export function Composer({
     waiting = useRef(!!flight),
     copiedEdit = useRef(false),
     beforeEdit = useRef(''),
+    // A text taken from another tab, which must not be written back as this tab's own.
+    adopted = useRef<string | null>(null),
+    adoptRef = useRef<() => void>(() => {}),
     replyRestore = useRef(saved.current?.replyId),
     latest = useRef<Kept>({ items, voice }),
     followRef = useRef<(part: SendPart, outcome: SendOutcome, note?: string) => void>(() => {}),
@@ -139,8 +142,10 @@ export function Composer({
     if (waiting.current) onBusyChange(true);
     // Every settled send of this chat, from this composer or one that has gone, changes the state the same way.
     const stop = onSendSettled(userId, group, (part, outcome, note) => followRef.current(part, outcome, note));
+    if (userId) markDraftSeen(userId, group);
+    const stopAdopting = userId ? onDraftChangedElsewhere(userId, group, () => adoptRef.current()) : () => {};
     return () => {
-      stop();
+      stop(); stopAdopting();
       mounted.current = false;
       onBusyChange(false);
       stickerRequest.current?.abort();
@@ -148,7 +153,8 @@ export function Composer({
       recorder.current?.state === 'recording' && recorder.current.stop();
       mediaStream.current?.getTracks().forEach((t) => t.stop());
       // Files cannot be stored; they stay with this chat while the page is open.
-      const keep = { ...latest.current, uncertain: unsure.current ?? undefined };
+      const keep = { ...latest.current, // One without a known part came from the stored draft, which keeps it.
+        uncertain: unsure.current?.part ? unsure.current : undefined };
       if (userId) keepAttachments(userId, group, keep.items.length || keep.voice || keep.uncertain ? keep : null);
     };
   }, []);
@@ -210,6 +216,9 @@ export function Composer({
   useEffect(() => {
     // The draft on this device: never while an edit has copied a sent message into the box.
     if (!userId || editing || copiedEdit.current) return;
+    const same = adopted.current === text;
+    adopted.current = null;
+    if (same) return;
     writeDraft(userId, group, {
       text,
       replyId: reply?.id ?? replyRestore.current,
@@ -333,13 +342,30 @@ export function Composer({
     } finally { if (mounted.current && stickerRequest.current === controller) { setBusy(false); onBusyChange(false); } }
     if (chosen && mounted.current && !controller.signal.aborted) addFiles([chosen], true);
   };
+  const storedText = () => (userId && readDraft(userId, group)?.text) || '';
+  /** The same chat is open in another tab, which changed the draft or began or settled a send:
+   * this composer follows it, so one draft is never sent from both. */
+  const adopt = () => {
+    if (!userId || submitting.current || waiting.current) return; // Its own send decides; see follow().
+    const draft = readDraft(userId, group), next = draft?.text ?? '';
+    markDraftSeen(userId, group);
+    if (editing || copiedEdit.current) beforeEdit.current = next;
+    else if (next !== text) { adopted.current = next; setText(next); }
+    if (draft?.pending && draft.pending !== unsure.current?.clientId) {
+      uncertain.current = true; unsure.current = { clientId: draft.pending, part: '', carriesText: true };
+      setSendUncertain(true); setEmojiOpen(false); setAttachOpen(false); onBusyChange(true);
+    } else if (!draft?.pending && uncertain.current) {
+      uncertain.current = false; unsure.current = null; setSendUncertain(false); onBusyChange(false);
+      id.current = newId(); lastAttempt.current = null;
+    }
+  };
+  adoptRef.current = adopt;
   /** After a send, files that could not be sent stay in the tray with their reason. */
   const clearDraft = (keepRejected = false) => {
-    setText(''); setItems(previous => keepRejected ? previous.filter(i => i.error) : []); setVoice(null); setMissing([]); setQueueNote('');
+    setText(storedText()); setItems(previous => keepRejected ? previous.filter(i => i.error) : []); setVoice(null); setMissing([]); setQueueNote('');
     replyRestore.current = undefined;
     uncertain.current = false; unsure.current = null;
     setSendUncertain(false); lastAttempt.current = null; id.current = newId();
-    pending(null);
   };
   /** The state follows a settled message (drafts.settleSend has already updated the stored draft). */
   const follow = (part: SendPart, outcome: SendOutcome, note?: string) => {
@@ -358,7 +384,7 @@ export function Composer({
       setItems(previous => previous.filter(i => i.key !== part.part));
       if (part.part === 'voice') setVoice(null);
       if (part.carriesText) {
-        setText(''); clearReply(); replyRestore.current = undefined; id.current = newId(); lastAttempt.current = null;
+        setText(storedText()); clearReply(); replyRestore.current = undefined; id.current = newId(); lastAttempt.current = null;
       }
       if (!part.part) setMissing([]);
     }
@@ -412,6 +438,8 @@ export function Composer({
       finally { submitting.current = false; if (mounted.current) { setBusy(false); onBusyChange(false); } }
       return;
     }
+    // The other tab's change may not have been announced here yet (a frozen tab).
+    if (userId && draftChangedElsewhere(userId, group)) { adopt(); return; }
     const first = voice ? null : ready[0]?.key ?? null;
     const previous = lastAttempt.current, draft = { text, replyId: reply?.id, first, voice };
     // Every payload change gets a new identity after proven non-submission,
@@ -430,7 +458,7 @@ export function Composer({
         const carriesText = sent === 0;
         const part: SendPart = {
           clientId: carriesText ? id.current : (next as TrayItem).clientId,
-          part: typeof next === 'string' ? next : next.key, carriesText,
+          part: typeof next === 'string' ? next : next.key, carriesText, ...(carriesText ? { text } : {}),
           ...(typeof next === 'string' ? {} : { file: { name: next.file.name, size: next.file.size } }),
         };
         if (queue.length > 1) setProgress({ sent, total: queue.length });

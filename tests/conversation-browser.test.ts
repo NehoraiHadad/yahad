@@ -267,11 +267,13 @@ test('drafts: shown in the list, gone with a revoked chat after an offer to copy
   await page.locator('.chat-row', { hasText: 'המשפחה שלנו' }).click();
   await page.waitForSelector('.cv-row');
   assert.equal(await page.getByLabel('כתיבת הודעה').inputValue(), 'טיוטה סינתטית');
+  // A draft of a chat that is not open goes as well.
+  await page.evaluate(`(() => { const k = 'yachad-drafts:child-1', d = JSON.parse(localStorage.getItem(k)); d['g-removed'] = { text: 'נשאר מאחור', updated: 1 }; localStorage.setItem(k, JSON.stringify(d)); })()`);
   const saved = () => page.evaluate(`localStorage.getItem('yachad-drafts:child-1') || ''`) as Promise<string>;
   page.f.groups = defaultGroups().filter((g) => g.id !== 'g-family');
   await emit(page, 'refresh', { reason: 'access' });
   await page.getByRole('button', { name: 'העתקת הטיוטה' }).waitFor();
-  assert.doesNotMatch(await saved(), /סינתטית/, 'the draft left the device');
+  assert.doesNotMatch(await saved(), /סינתטית|מאחור/, 'the drafts left the device');
   assert.equal(await page.getByText('טיוטה סינתטית').count(), 0);
   await page.done();
 });

@@ -6,6 +6,7 @@ import { compareChatActivity } from '../chatOrder';
 import { resilientEventStream } from '../eventStream';
 import type { FamilyOverview } from '../FamilyProgress';
 import { LatestRequest, refreshAction } from '../latestRequest';
+import { discardDraft, draftChats } from './drafts';
 import { unreadAnchor } from './conversationLayout';
 import { filterParentGroups, searchChatGroups, type ChatFilter } from '../ParentChatFilter';
 import { useUsageBudget } from '../useUsageBudget';
@@ -74,7 +75,8 @@ export function useConversation({
   const [groupsVerified, setGroupsVerified] = useState(false), [groupsChecking, setGroupsChecking] = useState(false);
   const groupsVerifiedRef = useRef(groupsVerified);
   groupsVerifiedRef.current = groupsVerified;
-  const filterRef = useRef(chatFilter), listGeneration = useRef(new LatestRequest()), groupDataGeneration = useRef(new LatestRequest());
+  const filterRef = useRef(chatFilter), listGeneration = useRef(new LatestRequest()), groupDataGeneration = useRef(new LatestRequest()),
+    searchRequest = useRef(new LatestRequest()), jumpRequest = useRef(new LatestRequest());
   filterRef.current = chatFilter;
   const visibleGroups = me.user.role === 'parent'
     ? filterParentGroups(groups, chatFilter, filterOverview, filterVerified) : groups;
@@ -146,6 +148,10 @@ export function useConversation({
         lastOpened.current = null;
         setRevoked(opened);
       }
+      // The same for drafts of chats that are not open. The open one is discarded by the
+      // conversation, which first offers to copy it.
+      for (const id of draftChats(me.user.id))
+        if (id !== opened?.id && !data.some(group => group.id === id && group.canRead)) discardDraft(me.user.id, id);
       // Content invalidation clears selectedRef before the request. Reconcile
       // the raw selection separately so removed/readded catalog rows cannot reopen.
       setSelected(previous => previous && data.some(group => group.id === previous) ? previous : null);
@@ -184,8 +190,9 @@ export function useConversation({
     } catch { /* Full permission refresh/reconnect owns recovery and its stale flag. */ }
   }, []);
   useVisibleChatRead(viewport, activeSelected, groupsVerified && !busy && results === null && !overlayOpen, !!c.read, messages, refreshGroupData);
-  const refreshMessages = useCallback(
-    async (g: string, initial = false) => {
+  const fetching = useRef<{ group: string; generation: number; done: Promise<void>; next: Promise<void> | null } | null>(null);
+  const loadMessages = useCallback(
+    async (g: string, initial: boolean) => {
       const generation = requestGeneration.current;
       try {
         const data = await api<{ messages: PublicMessage[]; cursor: string | null }>(
@@ -225,6 +232,18 @@ export function useConversation({
     },
     [c.read, onError],
   );
+  /** One request at a time per open chat, so an older answer can never replace a newer one.
+   * A refresh asked for meanwhile runs once after it, and every caller waits for that one. */
+  const refreshMessages = useCallback((g: string, initial = false): Promise<void> => {
+    const running = fetching.current, generation = requestGeneration.current;
+    if (running && running.group === g && running.generation === generation)
+      return running.next ??= running.done.then(() => {
+        if (selectedRef.current === g && generation === requestGeneration.current) return refreshMessages(g);
+      });
+    const run = { group: g, generation, done: Promise.resolve(), next: null as Promise<void> | null };
+    fetching.current = run;
+    return run.done = loadMessages(g, initial).finally(() => { if (fetching.current === run) fetching.current = null; });
+  }, [loadMessages]);
   // Catalog, connection and identity changes leave access as it was: refetch the list
   // (and the parent's filter snapshot) without invalidating, so the open chat keeps its
   // messages, scroll position and draft. Without a verified snapshot, verify instead.
@@ -248,6 +267,8 @@ export function useConversation({
     let active = true;
     const refreshMe = () => void api<Me>('/me').then(m => {
       if (!active) return;
+      // Another window signed in as someone else: the app switches accounts as a whole.
+      if (m.user.id !== me.user.id) { window.dispatchEvent(new Event('session-changed')); return; }
       setCsrf(m.csrf); onMe(m);
     }).catch(() => {});
     source.addEventListener('ready', () => {
@@ -309,6 +330,7 @@ export function useConversation({
   }, [me.user.id]);
   useEffect(() => {
     requestGeneration.current++;
+    searchRequest.current.invalidate(); jumpRequest.current.invalidate();
     seenIds.current.clear();
     setMessages([]);
     setResults(null);
@@ -378,6 +400,7 @@ export function useConversation({
   const jumpTo = async (id: string): Promise<boolean> => {
     const g = selectedRef.current;
     if (!g) return false;
+    const request = jumpRequest.current.begin();
     const gen = requestGeneration.current;
     let list = messagesRef.current, pages = 0;
     if (!list.some((m) => m.id === id) && cursorRef.current) setOldBusy(true);
@@ -393,26 +416,29 @@ export function useConversation({
     } finally {
       setOldBusy(false);
     }
-    if (!list.some((m) => m.id === id)) return false;
+    if (!list.some((m) => m.id === id) || !jumpRequest.current.isCurrent(request)) return false;
     nearBottom.current = false;
     setJump((j) => ({ id, n: (j?.n ?? 0) + 1 }));
     return true;
   };
+  /** Forgets the results, and any search or jump still on its way. */
+  const clearResults = () => {
+    searchRequest.current.invalidate(); jumpRequest.current.invalidate();
+    setResults(null);
+    setSearchIndex(-1);
+  };
   const find = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selected) return;
+    const request = searchRequest.current.begin();
     const g = selected,
       gen = requestGeneration.current;
     try {
-      if (!search.trim()) {
-        setResults(null);
-        setSearchIndex(-1);
-        return;
-      }
+      if (!search.trim()) { clearResults(); return; }
       const data = await api(
         '/groups/' + encodeURIComponent(g) + '/search?q=' + encodeURIComponent(search),
       );
-      if (g === selectedRef.current && gen === requestGeneration.current) {
+      if (g === selectedRef.current && gen === requestGeneration.current && searchRequest.current.isCurrent(request)) {
         const found = (data.messages as PublicMessage[]).slice().sort((a, b) => a.time - b.time || a.id.localeCompare(b.id));
         setResults(found);
         setSearchIndex(found.length - 1);
@@ -420,7 +446,7 @@ export function useConversation({
         if (data.limited) onError('החיפוש הוגבל ל־2,000 ההודעות האחרונות שנשמרו.');
       }
     } catch (e) {
-      onError(e);
+      if (searchRequest.current.isCurrent(request)) onError(e);
     }
   };
   /** Moves between search results: -1 is older, +1 is newer. */
@@ -437,7 +463,7 @@ export function useConversation({
     selected, selectGroup, activeSelected, verifyingSelection, current, composerGroup,
     online, typing, messages, refreshMessages, busy, cursor, oldBusy, loadOlder, newCount, setNewCount,
     viewport, bottom, nearBottom,
-    searchOpen, setSearchOpen, search, setSearch, results, setResults, find,
+    searchOpen, setSearchOpen, search, setSearch, results, clearResults, find,
     menu, setMenu, reply, setReply, editing, setEditing, composerPending, composerBusyChanged, action,
     unread, jump, setJump, jumpTo, searchIndex, stepSearch, historyTick, revoked,
   };

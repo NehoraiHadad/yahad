@@ -15,6 +15,16 @@ let waiting: (() => void)[] = [];
 const whenSettled = (write: () => void) => { if (ownPops) waiting.push(write); else write(); };
 const entryLayer = () => (window.history.state as Record<string, unknown> | null)?.[STATE_KEY];
 
+/** On an entry whose layer has already closed (two that closed together, or one left by a
+ * reload), goes one further back, so the back button never does nothing. */
+function skipDeadEntry() {
+  const id = entryLayer();
+  if (id === undefined || stack.some((l) => l.id === id)) return false;
+  ownPops++;
+  window.history.back();
+  return true;
+}
+
 /** The history the app's routes write to. Plain pushState would copy an open layer's mark
  * to the new page, and closing that layer would then go back from it. Here a new page takes
  * the place of the open layer's entry, so closing the layer leaves the page alone. */
@@ -46,7 +56,7 @@ function install() {
     if (ownPops > 0) {
       // Not navigation: the app's own popstate listeners (routes, error messages) must not see it.
       e.stopImmediatePropagation();
-      if (--ownPops === 0) for (const write of waiting.splice(0)) whenSettled(write);
+      if (--ownPops === 0 && !skipDeadEntry()) for (const write of waiting.splice(0)) whenSettled(write);
       return;
     }
     // Close every history-backed layer newer than the entry we are back on.
@@ -57,6 +67,7 @@ function install() {
       l.history = false; // Its entry is already gone.
       l.close();
     }
+    skipDeadEntry();
   });
 }
 if (typeof window !== 'undefined') install();

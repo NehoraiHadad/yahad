@@ -18,7 +18,7 @@ function harness(role: 'parent' | 'child' = 'parent') {
     visibleGroups, listedGroups, activeSelected, current, composerGroup, verifyingSelection, selectedRef, requestGeneration,
     chatFilter, query, changeFilter, refreshList, refreshGroupData, refreshMessages,
     setSelected, setQuery, setGroups, setFilterOverview, setFilterVerified, setMessages, messages,
-    setGroupsVerified, groupsVerified, groupsChecking, refreshCatalog, revoked, unread, jump, jumpTo, cursor, selectGroup,
+    setGroupsVerified, groupsVerified, groupsChecking, find, clearResults, results, setSearch, refreshCatalog, revoked, unread, jump, jumpTo, cursor, selectGroup,
     usageVerifying, usageSuspended, needsRefresh, listBusy, groups
   }; }; useConversation;`, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText;
   const slots: any[] = [], effects: (() => void)[] = [], requests: { path: string; resolve: (value: any) => void; reject: (error: Error) => void }[] = [];
@@ -40,7 +40,7 @@ function harness(role: 'parent' | 'child' = 'parent') {
       if (!previous || deps.some((dep, i) => !Object.is(dep, previous[i]))) effects.push(fn);
     },
     api: (path: string) => new Promise((resolve, reject) => requests.push({ path, resolve, reject })),
-    filterParentGroups, searchChatGroups, LatestRequest, compareChatActivity, unreadAnchor, useVisibleChatRead() {}, setTimeout() {}, clearTimeout() {},
+    filterParentGroups, searchChatGroups, LatestRequest, draftChats: () => [], discardDraft() {}, compareChatActivity, unreadAnchor, useVisibleChatRead() {}, setTimeout() {}, clearTimeout() {},
     useUsageBudget: () => budget,
     document: { visibilityState: 'hidden' },
   });
@@ -404,4 +404,41 @@ test('a child whose list fails to load sees the error and retry, and still no ch
   state = h.flush();
   assert.equal(state.groupsVerified, true);
   assert.equal(state.needsRefresh, false);
+});
+
+async function openedChat() {
+  const h = harness();
+  let state = h.flush();
+  state.setGroups(knownGroups); state.setGroupsVerified(true); state.setSelected('approved');
+  state = h.flush();
+  return { h, state };
+}
+
+test('an older message response never replaces a newer one: refreshes of one chat run one at a time', async () => {
+  const { h } = await openedChat();
+  const first = h.flush().refreshMessages('approved'), second = h.flush().refreshMessages('approved');
+  assert.equal(h.requests.length, 1, 'both wait for the opening request');
+  h.requests[0].resolve({ messages: [{ id: 'a', time: 1, text: 'before edit' }], cursor: null });
+  await tick(); await tick();
+  assert.equal(h.requests.length, 2, 'one refresh follows for both callers');
+  h.requests[1].resolve({ messages: [{ id: 'a', time: 1, text: 'after edit' }, { id: 'b', time: 2, text: 'new' }], cursor: null });
+  await Promise.all([first, second]);
+  assert.deepEqual(Array.from(h.flush().messages, (m: any) => m.text), ['after edit', 'new']);
+  // A failed request must not block the next one.
+  const failed = h.flush().refreshMessages('approved'); h.requests[2].reject(new Error('synthetic')); await failed;
+  void h.flush().refreshMessages('approved'); assert.equal(h.requests.length, 4);
+});
+
+test('a slow search never replaces a newer one, nor reopens a search that was closed', async () => {
+  const { h } = await openedChat();
+  h.requests[0].resolve({ messages: [{ id: 'a', time: 1 }, { id: 'b', time: 2 }], cursor: null }); await tick();
+  const submit = (text: string) => { h.flush().setSearch(text); void h.flush().find({ preventDefault() {} }); };
+  submit('first'); submit('second');
+  h.requests[2].resolve({ messages: [{ id: 'b', time: 2 }] }); await tick();
+  h.requests[1].resolve({ messages: [{ id: 'a', time: 1 }] }); await tick();
+  assert.deepEqual(Array.from(h.flush().results, (m: any) => m.id), ['b']);
+  assert.equal(h.flush().jump.id, 'b');
+  submit('third'); h.flush().clearResults();
+  h.requests[3].resolve({ messages: [{ id: 'a', time: 1 }] }); await tick();
+  assert.equal(h.flush().results, null); assert.equal(h.flush().jump.id, 'b');
 });

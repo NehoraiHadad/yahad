@@ -232,3 +232,40 @@ for (const kind of kinds) for (const outcome of outcomes) for (const back of ['b
     }
   });
 }
+
+/** Another tab: the same storage, its own memory, and a storage event for every change of the first. */
+async function otherTab() {
+  const listeners = new Set<(e: any) => void>(), module = await freshPage();
+  const here = { addEventListener: (_: string, l: any) => listeners.add(l), removeEventListener: (_: string, l: any) => listeners.delete(l) };
+  return { module, here, announce: () => { for (const l of [...listeners]) l({ key: 'yachad-drafts:u' }); } };
+}
+
+test('two tabs with one draft: the second follows the send of the first and never posts it again', async () => {
+  const who = { userId: 'u', group: 'g' };
+  writeDraft('u', 'g', { text: 'synthetic hello' });
+  const a = harness({}, who), tab = await otherTab();
+  (globalThis as any).window = tab.here;
+  try {
+    const b = harness(tab.module, who);
+    const state = a.flush(); b.flush();
+    const sending = state.send(); await tick();
+    // Not announced yet (a frozen tab): the stored draft itself stops the second send.
+    await b.flush().send(); assert.equal(b.requests.length, 0);
+    assert.equal(b.flush().sendUncertain, true, 'the other tab waits for the outcome');
+    a.requests[0].resolve({}); await sending; a.flush(); tab.announce();
+    assert.equal(b.flush().text, ''); assert.equal(b.flush().sendUncertain, false);
+    // It is an ordinary composer again, and its new text is safe from the first tab.
+    b.flush().setText('next message'); b.flush(); a.flush();
+    assert.equal(readDraft('u', 'g')!.text, 'next message');
+    const next = b.flush().send(); await tick(); assert.equal(b.requests.length, 1); b.requests[0].resolve({}); await next;
+  } finally { delete (globalThis as any).window; }
+});
+
+test('a late answer removes only the text that was sent', async () => {
+  const { beginSend, settleSend } = await import('../web/chat/drafts.ts');
+  const part = { clientId: '00000000-0000-4000-8000-000000000001', part: 'text', carriesText: true, text: 'first' };
+  writeDraft('u', 'g', { text: 'first' }); beginSend('u', 'g', part);
+  writeDraft('u', 'g', { text: 'a newer text' });
+  settleSend('u', 'g', part, 'sent');
+  assert.equal(readDraft('u', 'g')!.text, 'a newer text'); assert.equal(readDraft('u', 'g')!.pending, undefined);
+});

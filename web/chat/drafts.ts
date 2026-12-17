@@ -77,6 +77,31 @@ function writeAll(userId: string, drafts: Record<string, Draft>) {
   notify();
 }
 
+// What this page last saw stored for each chat. Anything else there was written by another tab.
+const seen = new Map<string, string>();
+const stored = (userId: string, groupId: string) => JSON.stringify(readAll(userId)[groupId] ?? null);
+/** Notes that this page's composer shows the chat's stored draft as it is now. */
+export function markDraftSeen(userId: string, groupId: string) { seen.set(chat(userId, groupId), stored(userId, groupId)); }
+/** Whether another tab has changed the chat's draft since this page last saw it. */
+export function draftChangedElsewhere(userId: string, groupId: string) {
+  const last = seen.get(chat(userId, groupId));
+  return last !== undefined && last !== stored(userId, groupId);
+}
+/** Calls listener when another tab changes this chat's draft. Returns the unsubscribe. */
+export function onDraftChangedElsewhere(userId: string, groupId: string, listener: () => void): () => void {
+  if (typeof window === 'undefined') return () => {};
+  const onStorage = (e: StorageEvent) => {
+    if ((e.key === null || e.key === key(userId)) && draftChangedElsewhere(userId, groupId)) listener();
+  };
+  window.addEventListener('storage', onStorage);
+  return () => window.removeEventListener('storage', onStorage);
+}
+/** Every chat this account has a draft or attachments for. */
+export function draftChats(userId: string): string[] {
+  const own = [...session.keys()].filter(k => k.startsWith(userId + '\n')).map(k => k.slice(userId.length + 1));
+  return [...new Set([...Object.keys(readAll(userId)), ...own])];
+}
+
 function notify() { for (const listener of [...listeners]) listener(); }
 
 /** One chat's draft, or null. */
@@ -91,14 +116,15 @@ export function writeDraft(userId: string, groupId: string, draft: Omit<Draft, '
   const merged = draft && 'pending' in draft ? draft : { text: '', ...draft, pending: previous?.pending };
   const next = clean({ ...merged, updated: Date.now() });
   if (!next) {
-    if (!previous) return;
+    if (!previous) { markDraftSeen(userId, groupId); return; }
     delete all[groupId];
   } else {
     if (previous && previous.text === next.text && previous.replyId === next.replyId && previous.pending === next.pending &&
-      JSON.stringify(previous.files ?? []) === JSON.stringify(next.files ?? [])) return;
+      JSON.stringify(previous.files ?? []) === JSON.stringify(next.files ?? [])) { markDraftSeen(userId, groupId); return; }
     all[groupId] = next;
   }
   writeAll(userId, all);
+  markDraftSeen(userId, groupId);
 }
 
 /** Records, before a send leaves the browser, the client id whose outcome would be unknown
@@ -140,7 +166,7 @@ export function subscribeDrafts(listener: () => void): () => void {
 export function clearDrafts(userId?: string) {
   const store = storage();
   // Sends still running are forgotten too: they settle without writing anything back (see settleSend).
-  for (const map of [session, flights]) for (const k of [...map.keys()]) if (!userId || k.startsWith(userId + '\n')) map.delete(k);
+  for (const map of [session, flights, seen]) for (const k of [...map.keys()]) if (!userId || k.startsWith(userId + '\n')) map.delete(k);
   if (store) {
     try {
       if (userId) store.removeItem(key(userId));
@@ -157,8 +183,9 @@ export function keepAttachments<T>(userId: string, groupId: string, value: T | n
 }
 
 /** One message of a send: its client id, what it carries ('text', 'voice', a tray key, or '' when
- * unknown after a reload), whether the text and reply go with it, and its file's name and size. */
-export type SendPart = { clientId: string; part: string; carriesText: boolean; file?: DraftFile };
+ * unknown after a reload), whether the text and reply go with it (and that text), and its file's
+ * name and size. */
+export type SendPart = { clientId: string; part: string; carriesText: boolean; text?: string; file?: DraftFile };
 export type SendOutcome = 'sent' | 'not_sent' | 'unknown';
 /** The shape the composer keeps in the session for a chat (see keepAttachments). */
 export type KeptSend = { items: { key: string }[]; voice: unknown; uncertain?: SendPart; note?: string };
@@ -194,10 +221,11 @@ export function settleSend(userId: string | undefined, groupId: string, part: Se
       if (at >= 0) files = files.filter((_, i) => i !== at);
       if (!part.part) files = []; // After a reload nobody knows which file it was: the names to attach again go too.
     }
-    const sentText = outcome === 'sent' && part.carriesText;
+    // Only what was sent leaves the draft: another tab may have written a newer text meanwhile.
+    const sentText = outcome === 'sent' && part.carriesText && (part.text === undefined || part.text === previous.text);
     writeDraft(userId, groupId, {
       text: sentText ? '' : previous?.text ?? '', replyId: sentText ? undefined : previous?.replyId, files,
-      pending: outcome === 'unknown' ? part.clientId : undefined,
+      pending: outcome === 'unknown' ? part.clientId : previous.pending === part.clientId ? undefined : previous.pending,
     });
     // An unknown outcome is kept with what it carried, so coming back offers the explicit resend for that part.
     const kept = session.get(k) as KeptSend | undefined ?? (outcome === 'unknown' ? { items: [], voice: null } : undefined);

@@ -24,7 +24,7 @@ export function ConversationView({
     selected, selectGroup, activeSelected, verifyingSelection, current, composerGroup,
     online, typing, messages, refreshMessages, busy, cursor, oldBusy, loadOlder, newCount, setNewCount,
     viewport, bottom, nearBottom,
-    searchOpen, setSearchOpen, search, setSearch, results, setResults, find,
+    searchOpen, setSearchOpen, search, setSearch, results, clearResults, find,
     menu, setMenu, reply, setReply, editing, setEditing, composerPending, composerBusyChanged, action,
     unread, jump, jumpTo, searchIndex, stepSearch, historyTick, revoked,
   },
@@ -40,7 +40,7 @@ export function ConversationView({
     | 'selected' | 'selectGroup' | 'activeSelected' | 'verifyingSelection' | 'current' | 'composerGroup'
     | 'online' | 'typing' | 'messages' | 'refreshMessages' | 'busy' | 'cursor' | 'oldBusy' | 'loadOlder'
     | 'newCount' | 'setNewCount' | 'viewport' | 'bottom' | 'nearBottom' | 'searchOpen' | 'setSearchOpen'
-    | 'search' | 'setSearch' | 'results' | 'setResults' | 'find' | 'menu' | 'setMenu' | 'reply' | 'setReply'
+    | 'search' | 'setSearch' | 'results' | 'clearResults' | 'find' | 'menu' | 'setMenu' | 'reply' | 'setReply'
     | 'editing' | 'setEditing' | 'composerPending' | 'composerBusyChanged' | 'action'
     | 'unread' | 'jump' | 'jumpTo' | 'searchIndex' | 'stepSearch' | 'historyTick' | 'revoked'>;
   wallpaper: string;
@@ -176,7 +176,7 @@ export function ConversationView({
   };
   const closeSearch = () => {
     setSearchOpen(false);
-    setResults(null);
+    clearResults();
     setSearch('');
   };
   const viewerIndex = viewer ? media.findIndex((m) => m.id === viewer) : -1;
@@ -196,7 +196,7 @@ export function ConversationView({
                   value={search}
                   autoFocus
                   enterKeyHint="search"
-                  onChange={(value) => { setSearch(value); if (!value) setResults(null); }}
+                  onChange={(value) => { setSearch(value); if (!value) clearResults(); }}
                 />
                 {results !== null && (
                   <span className="cv-search__count" role="status">
@@ -225,7 +225,7 @@ export function ConversationView({
                   </span>
                 </div>
                 <div className="cv-bar__actions">
-                  <IconButton label="חיפוש בשיחה" onClick={() => { setSearchOpen(true); setResults(null); }}>
+                  <IconButton label="חיפוש בשיחה" onClick={() => { setSearchOpen(true); clearResults(); }}>
                     <Search aria-hidden />
                   </IconButton>
                   <IconButton label="מדיה, קבצים וקישורים" onClick={() => setGalleryOpen(true)}>
