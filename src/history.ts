@@ -10,7 +10,32 @@ type State = { phase: HistoryPhase; received: number; processed: number; stored:
  */
 export class HistoryTracker {
   private entries = new Map<string, State>();
-  constructor(private store: Store, private now = () => Date.now()) {}
+  private timer?: ReturnType<typeof setTimeout>;
+  private timerAt = Infinity;
+  /** `expired` is told about every request that timed out, when it times out (one
+   * timer for all of them), so a client can learn it without polling. */
+  constructor(private store: Store, private now = () => Date.now(), private expired?: (f: string, g: string) => void) {}
+  /** Arms the single timer for the earliest deadline. Call after changing a deadline. */
+  schedule() {
+    let earliest = Infinity;
+    for (const value of this.entries.values())
+      if (value.deadline && !value.processing?.size && ['requesting','waiting','receiving'].includes(value.phase))
+        earliest = Math.min(earliest, value.deadline);
+    if (earliest === this.timerAt) return;
+    clearTimeout(this.timer); this.timer = undefined; this.timerAt = earliest;
+    if (earliest === Infinity) return;
+    this.timer = setTimeout(() => {
+      this.timer = undefined; this.timerAt = Infinity;
+      for (const [key, value] of this.entries) {
+        const phase = value.phase;
+        this.expire(value);
+        if (value.phase !== phase) { const [f, g] = JSON.parse(key); this.expired?.(f, g); }
+      }
+      this.schedule();
+    }, Math.max(0, earliest - this.now()) + 1);
+    this.timer.unref?.();
+  }
+  close() { clearTimeout(this.timer); this.timer = undefined; this.timerAt = Infinity; }
   private key(f: string, g: string) { return JSON.stringify([f,g]); }
   private expire(value:State) {
     if (!value.processing?.size && value.deadline && this.now()>value.deadline && ['requesting','waiting','receiving'].includes(value.phase)) {
@@ -37,6 +62,7 @@ export class HistoryTracker {
   }
   forget(f: string, g?: string) {
     for (const key of this.entries.keys()) { const [family,group] = JSON.parse(key); if (family===f && (!g || group===g)) this.entries.delete(key); }
+    this.schedule();
   }
   notice(f: string, notice: HistoryNotice) {
     const s = this.state(f,notice.groupId);
@@ -60,6 +86,7 @@ export class HistoryTracker {
     } else if (notice.history && !s.attempt && !['overloaded','failed','timeout'].includes(s.phase)) {
       s.phase=notice.final?'partial':'receiving'; s.deadline=notice.final?undefined:this.now()+45000;
     }
+    this.schedule();
   }
   stored(f: string,g: string, requestId?: string) {
     const s=this.state(f,g); s.stored++;
@@ -74,6 +101,7 @@ export class HistoryTracker {
       if(s.providerId===id){s.correlated=true;s.phase='partial';s.deadline=undefined;s.attempt=undefined;groups.push(g);}
       else if(s.phase==='requesting'){s.early||=[];if(!s.early.some(x=>x.id===id)&&s.early.length<8)s.early.push({id,stored:0,ended:true});}
     }
+    this.schedule();
     return groups;
   }
   anchor(f: string,g: string, valid: (m: StoredMessage)=>boolean) {
@@ -100,6 +128,7 @@ export class HistoryTracker {
     if (running>=2) throw new Error('History capacity');
     s.attempt=Symbol(); s.phase='requesting'; s.startedAt=this.now(); s.deadline=this.now()+10000;
     s.providerId=undefined; s.requestStored=0; s.correlated=false; s.early=[];
+    this.schedule();
     return {state:s,attempt:s.attempt};
   }
 }

@@ -11,7 +11,9 @@ import { temporaryMessageText, restrictedStoredMessage, restrictedPlaceholder } 
 import { pollDisplay, invalidPollText } from './poll-display.js';
 import { GroupPhotoCache } from './group-photos.js';
 import { randomUUID, randomBytes } from 'node:crypto';
-import { Store, type User } from './store.js';
+import { Store, MediaStorageLimit, type User } from './store.js';
+import { MediaUnavailable } from './connectors/media-failure.js';
+import { mediaAttemptDue, recordMediaFailure, clearMediaAttempt, type MediaOutcome } from './media-attempts.js';
 import { MockConnector } from './connectors/mock.js';
 import { WahaApi } from './connectors/waha-api.js';
 import { WahaConnector, stageWaha } from './connectors/waha.js';
@@ -61,7 +63,8 @@ export class ChatService {
     readonly store: Store,
     readonly factory?: (h: ConnectorHooks) => Connector,
   ) {
-    this.histories = new HistoryTracker(store);
+    // A timed-out history request is announced like any other history change.
+    this.histories = new HistoryTracker(store, undefined, (f, g) => { if (this.store.retained(f, g)) this.notify(f, g, 'history'); });
     for (const r of store.all('SELECT family_id,state FROM family_connections'))
       this.states.set(r.family_id, { state: r.state === 'connected' ? 'reconnecting' : r.state });
   }
@@ -99,7 +102,7 @@ export class ChatService {
     return c;
   }
   private knownGroups(f: string) {
-    return this.store.groups(f).filter(g => conversationKind(g.id) === 'group').map(g => g.id);
+    return this.store.groupIds(f).filter(id => conversationKind(id) === 'group');
   }
   private linkedPhone(f: string) {
     const creds = this.store.authGet(f, 'creds');
@@ -234,15 +237,15 @@ export class ChatService {
         if (!active()) return;
         const safe = chats.filter(c => conversationKind(c.id) === 'direct');
         if (!safe.length) return;
-        const existing = new Map(this.store.groups(f).map(c => [c.id, c.title]));
-        this.store.syncGroups(f, safe.map(c => ({...c, title: c.title === 'שיחה פרטית' ? existing.get(c.id) || c.title : c.title})));
-        this.notify(f, undefined, 'groups');
+        const existing = this.store.groupTitles(f);
+        if (this.store.syncGroups(f, safe.map(c => ({...c, title: c.title === 'שיחה פרטית' ? existing.get(c.id) || c.title : c.title}))))
+          this.notify(f, undefined, 'groups');
       },
-      historyEmpty:id=>{if(active())for(const g of this.histories.empty(f,id))if(this.store.retained(f,g))this.notify(f,g);},
+      historyEmpty:id=>{if(active())for(const g of this.histories.empty(f,id))if(this.store.retained(f,g))this.notify(f,g,'history');},
       retentionToken: g => active() && this.store.retained(f,g) ? this.store.groupKey(f,g).toString('hex') : undefined,
       history: notice => {
         if (!active() || !this.store.retained(f,notice.groupId)) return;
-        this.histories.notice(f,notice); this.notify(f,notice.groupId);
+        this.histories.notice(f,notice); this.notify(f,notice.groupId,'history');
       },
       maxMedia: this.store.config.maxMedia,
       allowed: (g) => active() && this.store.retained(f, g),
@@ -329,24 +332,27 @@ export class ChatService {
     if (this.connectors.get(f) !== connector || this.generations.get(f) !== generation) return;
     this.reconcileGroups(f, groups);
   }
+  /** Writes and notifies only on a real change: a provider reloading an unchanged
+   * catalogue must not make clients re-verify (and close) the open chat. */
   private reconcileGroups(f: string, groups: import('./connectors/types.js').ChatGroup[]) {
-    this.store.syncGroups(f, groups);
+    let changed = this.store.syncGroups(f, groups) > 0;
     const ids = new Set(groups.map((g) => g.id));
-    for (const g of this.store.groups(f))
-      if (conversationKind(g.id) === 'group' && !ids.has(g.id)) {
+    for (const id of this.store.groupIds(f))
+      if (conversationKind(id) === 'group' && !ids.has(id)) {
         for (const u of this.store.all(
           'SELECT user_id FROM grants WHERE family_id=? AND group_id=?',
           f,
-          g.id,
+          id,
         ))
-          this.store.grant(f, u.user_id, g.id, false);
+          this.store.grant(f, u.user_id, id, false);
         // Membership loss, not child-grant removal, ends family retention.
-        this.store.purgeGroup(f, g.id);
-        this.store.run('DELETE FROM groups WHERE family_id=? AND id=?', f, g.id);
-        this.histories.forget(f, g.id);
-        this.notify(f, g.id, 'revoked');
+        this.store.purgeGroup(f, id);
+        this.store.run('DELETE FROM groups WHERE family_id=? AND id=?', f, id);
+        this.histories.forget(f, id);
+        this.notify(f, id, 'revoked');
+        changed = true;
       }
-    this.notify(f, undefined, 'groups');
+    if (changed) this.notify(f, undefined, 'groups');
   }
   async grant(f: string, u: string, g: string, on: boolean) {
     this.store.grant(f, u, g, on);
@@ -404,8 +410,8 @@ export class ChatService {
     } catch (error) {
       if (state.attempt===attempt) {state.phase=(error as Error).message==='timeout'?'timeout':'failed';state.incomplete=true;state.deadline=undefined;state.attempt=undefined;}
       if (error instanceof AppError) throw error;
-    } finally {clearTimeout(timer);}
-    this.notify(f,g);
+    } finally {clearTimeout(timer);this.histories.schedule();}
+    this.notify(f,g,'history');
     return this.historyStatus(f,g);
   }
   async ingest(f: string, input: Incoming, active: () => boolean = () => true) {
@@ -492,36 +498,57 @@ export class ChatService {
       }
       return;
     }
-    const repairMissingMedia=existing&&!existing.mediaId&&['sticker','image','video','audio','document'].includes(input.kind)&&
-      (existing.kind===input.kind||(existing.kind==='text'&&!existing.text))&&!!(input.bytes||input.download);
+    const mediaKind=['sticker','image','video','audio','document'].includes(input.kind);
+    // A download is attempted only when its persisted outcome allows it: never after a
+    // permanent failure, after a bounded backoff for a transient one, and once space
+    // exists after the store was full. Bytes supplied directly need no download.
+    const mediaDue=!!input.bytes||!!input.download&&mediaAttemptDue(this.store,f,g,input.id,Date.now());
+    const repairMissingMedia=existing&&!existing.mediaId&&mediaKind&&
+      (existing.kind===input.kind||(existing.kind==='text'&&!existing.text))&&mediaDue;
     const explainLegacyBlank=existing?.kind==='text'&&!existing.text&&input.kind==='unsupported'&&!!input.text;
     const explainUnsupported=existing?.kind==='unsupported'&&input.kind==='unsupported'&&!!input.unsupportedReason&&existing.unsupportedReason!==input.unsupportedReason;
     const upgradeDisplay=existing?.kind==='unsupported'&&readOnlyKind(input.kind);
+    // A message stored as a generic "unsupported" placeholder becomes the real message
+    // once the provider supplies its text or (downloadable) media.
+    const upgradeUnsupported=existing?.kind==='unsupported'&&!existing.unsupportedReason&&!existing.restricted&&
+      (input.kind==='text'?!!input.text.trim():mediaKind&&mediaDue);
     if (existing && input.historicalReactions?.length) {
+      const before=JSON.stringify([existing.reactions,existing.reactionTimes]);
       applyReactions(existing,input.historicalReactions);
-      this.store.putMessage(f,existing,false);
-      this.notify(f,g);
+      if(JSON.stringify([existing.reactions,existing.reactionTimes])!==before){
+        this.store.putMessage(f,existing,false);
+        this.notify(f,g);
+      }
     }
-    if (
-      existing &&
-      !repairMissingMedia && !explainLegacyBlank && !explainUnsupported && !upgradeDisplay &&
+    const unchangedOtherwise =
+      !!existing &&
+      !explainLegacyBlank && !explainUnsupported && !upgradeDisplay &&
       existing.status !== 'pending' &&
       existing.status !== 'failed' &&
       !(existing.status === 'unknown' && confirmedSend(input.status)) &&
       (!input.fromMe || !!existing.raw || readOnlyKind(existing.kind) ||
-        (this.store.config.connector === 'waha' && existing.status === input.status))
-    )
+        (this.store.config.connector === 'waha' && existing.status === input.status));
+    if (unchangedOtherwise && !repairMissingMedia && !upgradeUnsupported)
       return;
+    // Only the media itself would change: a failed attempt writes its outcome, not the message.
+    const mediaOnly=unchangedOtherwise&&!(upgradeUnsupported&&!mediaKind);
     const key = this.store.groupKey(f, g).toString('hex');
     let bytes = input.bytes;
-    if (!existing?.mediaId && !bytes && input.download) {
+    let failure: { outcome: MediaOutcome; size?: number } | undefined;
+    if (!existing?.mediaId && !bytes && input.download && mediaDue) {
       try {
         bytes = await this.store.diagnostics.measureAsync(f, 'media_download', () => input.download!());
-      } catch {
+      } catch (error) {
         /* Metadata remains, unavailable media is honest. */
+        failure = { outcome: error instanceof MediaUnavailable ? 'permanent' : 'transient' };
       }
     }
+    if (bytes && bytes.length > this.store.config.maxMedia) { failure = { outcome: 'permanent', size: bytes.length }; bytes = undefined; }
     if (!active() || !this.store.retained(f, g) || this.store.groupKey(f, g).toString('hex') !== key) return;
+    if (mediaOnly && !bytes) {
+      if (failure) recordMediaFailure(this.store, f, g, input.id, failure.outcome, Date.now(), failure.size);
+      return;
+    }
     const current=this.store.getMessage(f,g,input.id);
     if(current?.deleted || current?.restricted || current?.edited && !input.edited)return;
     const previous=current||existing;
@@ -575,6 +602,7 @@ export class ChatService {
       clearPendingReactions(this.store,f,g,m.id);
     };
     if(m.kind==='poll')this.store.tx(persist);else persist();
+    if (failure) recordMediaFailure(this.store, f, g, m.id, failure.outcome, Date.now(), failure.size);
     if (!m.mediaId && bytes && bytes.length <= this.store.config.maxMedia) {
       const mediaId = randomUUID();
       try {
@@ -600,7 +628,7 @@ export class ChatService {
         m.mime=(type?.mime || 'application/octet-stream').split(';')[0];
         if(m.kind==='sticker'&&m.mime!=='image/webp'){
           m.kind='unsupported';m.text='המדבקה אינה בקובץ WebP נתמך — אפשר לפתוח אותה ב־WhatsApp.';m.raw=undefined;m.mime=undefined;
-          this.store.putMessage(f,m);this.notify(f,g);return;
+          this.store.putMessage(f,m);recordMediaFailure(this.store,f,g,m.id,'permanent',Date.now());this.notify(f,g);return;
         }
         if (m.kind !== 'document' && !safe.includes(m.mime)) {
           m.kind = 'document';
@@ -609,14 +637,18 @@ export class ChatService {
         this.store.putMedia(f, g, mediaId, m.id, bytes);
         m.mediaId = mediaId;
         this.store.putMessage(f, m);
-      } catch {
+        clearMediaAttempt(this.store, f, g, m.id);
+      } catch (error) {
         /* Full store or unavailable media must not fail text sync. */
+        recordMediaFailure(this.store, f, g, m.id, error instanceof MediaStorageLimit ?
+          error.reason === 'full' ? 'full' : 'permanent' : 'transient', Date.now(), bytes.length);
       }
     }
     this.notify(f, g);
   }
   update(f: string, g: string, id: string, patch: Partial<StoredMessage>) {
     let m = this.store.getMessage(f, g, id);
+    const before = m ? JSON.stringify(m) : undefined;
     if (!m) {
       if (!patch.deleted || !this.store.retained(f,g)) return;
       m={id,groupId:g,sender:'',fromMe:false,time:Date.now(),kind:'text',text:'',status:'unknown',reactions:{}};
@@ -653,6 +685,14 @@ export class ChatService {
       m.groupReceipts = undefined;
       m.replyId = undefined;
       clearPendingReactions(this.store,f,g,id);
+    }
+    // Providers repeat receipts and states; an unchanged message is neither rewritten
+    // nor announced. Per-recipient receipts are private (never in the public message):
+    // when only they changed, they are persisted without notifying anyone.
+    if (before !== undefined) {
+      if (JSON.stringify(m) === before) return;
+      const visible = (value: StoredMessage) => JSON.stringify({ ...value, groupReceipts: undefined });
+      if (visible(m) === visible(JSON.parse(before))) { this.store.putMessage(f, m); return; }
     }
     this.store.putMessage(f, m);
     this.notify(f, g);
@@ -734,6 +774,7 @@ export class ChatService {
     } finally { this.connectionOps.delete(f); }
   }
   async close() {
+    this.histories.close();
     for (const [family, connector] of this.connectors) {
       this.photos.clear(connector);
       const previous = this.states.get(family)?.state;
