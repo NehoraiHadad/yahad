@@ -218,13 +218,15 @@ results do not establish ARM/systemd/live-provider or power-cut acceptance.
 Those require separately authorized disposable-host acceptance before relying on
 fully automatic operation on the actual installation.
 
-## Five-minute release checks
+## Scheduled release checks
 
-New app configurations and new HTTPS enrollments use `checkHours: 0.08333333333333333`
-(five minutes). The existing `yachad-update.timer` already uses
-`OnUnitInactiveSec=5min`, with up to 20 seconds jitter and systemd's timer accuracy;
-expect approximately five to six minutes after the previous service finishes,
-not a strict wall-clock deadline. Existing explicit intervals are preserved.
+Starting with 0.7.2, new Linux installs and HTTPS enrollments check GitHub
+once per hour (`checkHours: 1`). The five-minute systemd timer still handles
+local work, including a pending WAHA setup. Parent requests can check immediately.
+Existing hosts keep both configured schedules and their immutable transport.
+Only new transports can distinguish DNS, TLS, timeout and rate-limit failures
+during root preflight. Application download failures now retry at the next
+scheduled check without marking a version as permanently failed.
 
 The root transport and direct application worker have separate caches. Configure
 both `/etc/yachad/updates.json` and (when enrolled)
@@ -255,7 +257,7 @@ sudoedit /etc/yachad/updates.json
 
 For that exact direct worker the SHA-256 is
 `22cd73dc810d08d90e1ec6af4e4b482bc60a0f42b44e1bf874c78682375264cd`.
-Change **only** `"checkHours": 6` to `"checkHours": 0.08333333333333333`;
+For hourly checks, set only `"checkHours": 1` and
 keep mode, enablement, operator, trust, paths and all other settings unchanged.
 No service restart, timer replacement or application restart is required: the
 next existing timer invocation reads the configuration. Check the timer with

@@ -95,6 +95,12 @@ const resultLost = (what: string): Partial<UpdateErrorText> => ({ title: 'ההת
 
 export const updateCodes: Record<string, CodeEntry> = {
   // Network: GitHub's answer, or the connection itself.
+  GITHUB_RATE_LIMIT: { word: 'network', text: rateLimited },
+  GITHUB_DENIED: { word: 'network', text: { title: 'GitHub סירב לבקשת העדכון', todo: 'בדקו אם יש הגבלת גישה ל־GitHub ברשת הביתית.' } },
+  GITHUB_DNS: { word: 'network', text: { title: 'שרת העדכון לא הצליח לפתור את שם האתר', todo: 'בדקו את הגדרות ה־DNS במחשב השרת ובנתב.' } },
+  GITHUB_TLS: { word: 'network', text: { title: 'אימות החיבור המאובטח נכשל', todo: 'בדקו את השעון ואת תעודות האמון במחשב השרת. השאירו את אימות האבטחה פעיל.' } },
+  GITHUB_TIMEOUT: { word: 'network', text: { title: 'תם הזמן להמתנה לשרת ההורדה' } },
+  GITHUB_CONNECTION: { word: 'network', text: { title: 'החיבור לשרת ההורדה נכשל' } },
   GITHUB_HTTP: { word: 'network' }, 'GITHUB_HTTP:403': { word: 'network', text: rateLimited }, 'GITHUB_HTTP:429': { word: 'network', text: rateLimited },
   GITHUB_URL: { word: 'network' }, GITHUB_REDIRECT_LIMIT: { word: 'network' }, GITHUB_CONTENT_ENCODING: { word: 'network' },
   GITHUB_LIST_INVALID: { word: 'network' }, GITHUB_RESPONSE_BOUND: { word: 'network' },

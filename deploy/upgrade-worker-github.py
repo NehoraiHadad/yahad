@@ -27,9 +27,11 @@ import uuid
 
 BASE_SHA256 = 'f269352cadc965237f5e48ab2c7c9e5fdddb2ae6482bedb273f8afb9f4df78e5'
 SUPERVISOR_SHA256 = 'a432cb808d9e56a58e87684e8899b00667949c3acef68ed3a2d4beb65065291e'
-TRANSPORT_SHA256 = 'c95f90509bcf4d38738e89b78b54a439f1e529b56fdec18f31677dd30fd83011'
+LEGACY_TRANSPORT = 'c95f90509bcf4d38738e89b78b54a439f1e529b56fdec18f31677dd30fd83011'
+TRANSPORT_SHA256 = '17e21ce4cf6a26e16fa9ab131a13f3d0f2f060e3552e6f7dc93a4bce7ceef93d'
 PREVIOUS_WORKER_SHA256 = '2c40275fc1ed518864cc8f6a53d2f2cff2b388a59ee204b7ff0d89eb0ba6ed78'
-INITIAL_WORKER_SHA256 = '9fea909dd15ff33e5a48a984ac3a4327ea8959a5c35d2018c22df3c581afd0da'
+WORKER_071_SHA256 = '9fea909dd15ff33e5a48a984ac3a4327ea8959a5c35d2018c22df3c581afd0da'
+INITIAL_WORKER_SHA256 = 'fd8d712cbd95f166f578cbc21cb231fb9a0815cde5a21ceaaf30c65dec137f77'
 INITIAL_RUNTIME_VERSION = '1.0.1'
 SUPERVISOR = '/usr/local/lib/yachad-updater/updater-supervisor.py'
 TRANSPORT = '/usr/local/lib/yachad-updater/updater-transport.py'
@@ -106,7 +108,7 @@ class Bootstrap(base.Bootstrap):
                 hashlib.sha256(worker).hexdigest() != INITIAL_WORKER_SHA256):
             raise UpgradeError('Initial runtime is not the exact locally reviewed version')
         policy = dict(format=2, trust='github-https', enabled=True,
-                      repository='NehoraiHadad/yahad', channel='stable', checkHours=1 / 12)
+                      repository='NehoraiHadad/yahad', channel='stable', checkHours=1)
         return dict(supervisor=source, module=supervisor, transport=transport, raw=raw,
                     archive=archive, manifest=manifest, worker=worker,
                     source_policy=json.dumps(policy, separators=(',', ':')).encode())
@@ -283,7 +285,10 @@ class Bootstrap(base.Bootstrap):
         for path, expected in [(self.path(SUPERVISOR), inputs['supervisor']),
                                (self.path(TRANSPORT), inputs['transport']),
                                *((path, BOUNDARY) for path in self.boundary_paths())]:
-            if self.read_file(path, limit=max(len(expected), 8192))[0] != expected:
+            installed = self.read_file(path, limit=max(len(expected), 8192))[0]
+            if path == self.path(TRANSPORT) and hashlib.sha256(installed).hexdigest() == LEGACY_TRANSPORT:
+                continue  # Verify a prior enrollment in place, never replace its transport.
+            if installed != expected:
                 raise UpgradeError('Installed immutable boundary differs; preserved')
         self.no_signed_trust()
         supervisor = inputs['module'].Supervisor(self.root)
@@ -307,7 +312,7 @@ class Bootstrap(base.Bootstrap):
             state, helpers = self.state(), self.helpers()
             old, previous = self.read_file(self.path(TARGET), limit=MAX_SOURCE)
             digest = hashlib.sha256(old).hexdigest()
-            if digest not in (OLD_SHA256, DIRECT_WORKER_SHA256, PREVIOUS_WORKER_SHA256, INITIAL_WORKER_SHA256, LAUNCHER_SHA256):
+            if digest not in (OLD_SHA256, DIRECT_WORKER_SHA256, PREVIOUS_WORKER_SHA256, WORKER_071_SHA256, INITIAL_WORKER_SHA256, LAUNCHER_SHA256):
                 raise UpgradeError('Worker is not an exact reviewed direct worker or this HTTPS launcher; preserved')
             schedulers = self.quiet(allow_schedulers=True)
             if digest == LAUNCHER_SHA256:

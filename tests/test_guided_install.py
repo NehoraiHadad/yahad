@@ -6,6 +6,7 @@ u=importlib.util.module_from_spec(spec);spec.loader.exec_module(u)
 FAMILY,PARENT='10203040-5060-4070-8090-001122334455','aabbccdd-eeff-4011-8233-445566778899'
 
 class System:
+    def check_fresh_host(self,url,whatsapp):pass
     def __init__(self):self.calls=[];self.fail=None
     def run(self,args,**kw):
         self.calls.append(args)
@@ -22,6 +23,57 @@ class Worker:
 
 class GuidedInstallLogicTests(unittest.TestCase):
     """Pure fixture checks also run as an ordinary Linux development user."""
+    def test_fresh_host_checks_only_required_ports_and_free_space(self):
+        system=u.Linux()
+        with patch.object(u.socket,'socket') as sock, patch.object(u.shutil,'disk_usage') as usage:
+            bind=sock.return_value.__enter__.return_value.bind
+            usage.return_value.free=2*1024**3
+            system.check_fresh_host('https://192.168.1.10',False)
+            self.assertEqual([c.args[0] for c in bind.call_args_list],[('192.168.1.10',443),('127.0.0.1',3000)])
+            with self.assertRaisesRegex(u.InstallError,'4096 MiB'):
+                system.check_fresh_host('https://192.168.1.10',True)
+            bind.assert_called_with(('127.0.0.1',3100))
+            bind.side_effect=OSError(98,'Address already in use')
+            with self.assertRaisesRegex(u.InstallError,'192.168.1.10:443'):
+                system.check_fresh_host('https://192.168.1.10',True)
+
+    def test_compose_packages_follow_apt_candidates(self):
+        for versions, expected in [
+            ({'docker-compose': '2.26.1-4', 'docker-cli': '26.1.5'}, ['docker.io','docker-compose','docker-cli']),
+            ({'docker-compose-v2': '2.27.0', 'docker-compose': '1.29.2'}, ['docker.io','docker-compose-v2']),
+            ({'docker-compose': '1:1.29.2'}, None),
+        ]:
+            with self.subTest(versions=versions), tempfile.TemporaryDirectory() as tmp:
+                system=System()
+                def run(args, **kwargs):
+                    system.calls.append(args)
+                    if args[0]=='/usr/bin/apt-cache':
+                        return ('  Candidate: '+versions.get(args[-1], '(none)')+'\n').encode()
+                    return b'2.26.1'
+                system.run=run
+                installer=u.Installer(system,pathlib.Path(tmp),ask=lambda _: 'y')
+                if expected:
+                    installer.ensure_docker()
+                    self.assertIn(['/usr/bin/apt-get','install','--no-remove','-y',*expected],system.calls)
+                    self.assertIn(['/usr/bin/systemctl','enable','--now','docker.service'],system.calls)
+                else:
+                    with self.assertRaisesRegex(u.InstallError,'No Compose v2'):installer.ensure_docker()
+                    self.assertTrue(all(call[0]=='/usr/bin/apt-cache' for call in system.calls))
+
+    def test_shared_engine_is_checked_without_package_or_service_changes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            system=System()
+            installer=u.Installer(system,pathlib.Path(tmp),ask=lambda _: self.fail('unexpected installation'))
+            docker=installer.p('/usr/bin/docker')
+            docker.parent.mkdir(parents=True)
+            docker.touch()
+            with patch.object(system,'run',return_value=b'v2.26.1') as run:
+                installer.ensure_docker()
+                self.assertEqual(run.call_count,2)
+                self.assertTrue(all(call.args[0][0]=='/usr/bin/docker' for call in run.call_args_list))
+                run.side_effect=u.InstallError('offline')
+                with self.assertRaisesRegex(u.InstallError,'managed separately'):installer.ensure_docker()
+
     def test_parent_operator_uses_stable_ids_on_schema2_without_legacy_name_columns(self):
         with tempfile.TemporaryDirectory() as tmp:
             installer=u.Installer(System(),pathlib.Path(tmp));installer.secure=lambda *a:None
@@ -275,7 +327,7 @@ class GuidedInstallRunTests(unittest.TestCase):
             self.assertIs(next(h for h in handlers if isinstance(h,u.urllib.request.HTTPSHandler))._context,context)
             return types.SimpleNamespace(open=self.https_open)
         self.stack.enter_context(patch.object(u.urllib.request,'build_opener',build_opener))
-        self.system=types.SimpleNamespace(account=lambda name:self.accounts[name],run=self.run_command)
+        self.system=types.SimpleNamespace(check_fresh_host=lambda *_:None,account=lambda name:self.accounts[name],run=self.run_command)
         self.installer=u.Installer(self.system,self.root,ask=lambda _:'y',sleep=self.sleep)
         self.build_archive()
         original_worker=u.worker.Worker;fixture=self
