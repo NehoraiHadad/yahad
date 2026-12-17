@@ -5,7 +5,7 @@ import type { Me } from '../app/types';
 import { CatalogConversation, ConversationVerification } from '../CatalogConversation';
 import { GroupAvatar } from '../GroupAvatar';
 import { HistoryPanel } from '../HistoryPanel';
-import { Banner, Button, Dialog, EmptyState, IconButton, Menu, SearchField, Sheet, cx } from '../ui';
+import { Banner, Button, Dialog, EmptyState, IconButton, Menu, SearchField, Sheet, avatarTint, cx } from '../ui';
 import { Composer } from './Composer';
 import { isVisualMedia, streamItems } from './conversationLayout';
 import { MediaGallery, MediaViewer } from './MediaViewer';
@@ -83,24 +83,24 @@ export function ConversationView({
 
   // A jump (quote, search result, gallery link) scrolls the message to 40% of the
   // viewport, rings it for 1.6s and moves focus to it (§5.2 Jump).
+  const [flash, setFlash] = useState<{ id: string; n: number } | null>(null);
   useEffect(() => {
     if (!jump) return;
-    let row: HTMLElement | null = null, t: ReturnType<typeof setTimeout> | undefined;
+    let t: ReturnType<typeof setTimeout> | undefined;
     const frame = requestAnimationFrame(() => {
       const v = viewport.current;
       const target = v?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(jump.id)}"]`);
-      row = target?.closest<HTMLElement>('.cv-row') ?? null;
+      const row = target?.closest<HTMLElement>('.cv-row') ?? null;
       if (!v || !row) return;
       const top = row.getBoundingClientRect().top - v.getBoundingClientRect().top + v.scrollTop;
       v.scrollTop = top - v.clientHeight * 0.4;
       if (!row.hasAttribute('tabindex')) row.tabIndex = -1;
       row.focus({ preventScroll: true });
-      row.classList.remove('is-flash');
-      void row.offsetWidth; // restart the ring for a repeated jump
-      row.classList.add('is-flash');
-      t = setTimeout(() => row?.classList.remove('is-flash'), FLASH_MS);
+      // A state, not a DOM class, so a re-render keeps the ring; the key restarts it.
+      setFlash({ id: jump.id, n: jump.n });
+      t = setTimeout(() => setFlash((f) => (f?.n === jump.n ? null : f)), FLASH_MS);
     });
-    return () => { cancelAnimationFrame(frame); clearTimeout(t); row?.classList.remove('is-flash'); };
+    return () => { cancelAnimationFrame(frame); clearTimeout(t); };
   }, [jump]);
 
   // Only the newest incoming message is announced, never a page of history.
@@ -214,7 +214,7 @@ export function ConversationView({
                 <IconButton className="cv-bar__back" label="חזרה לשיחות" onClick={() => selectGroup(null)}>
                   <ArrowLeft className="flip" aria-hidden />
                 </IconButton>
-                <GroupAvatar groupId={current.id} title={current.title} retryKey={me.connection} className={cx('avatar', 'cv-bar__avatar', direct ? 'is-person' : 'is-group')} />
+                <GroupAvatar groupId={current.id} title={current.title} retryKey={me.connection} className={cx('y-avatar', direct ? 'y-avatar--person' : 'y-avatar--group', `y-avatar--t${avatarTint(current.id)}`, 'cv-bar__avatar')} />
                 <div className="cv-bar__title">
                   <h2 ref={title} tabIndex={-1} dir="auto">{current.title}</h2>
                   <span>
@@ -282,6 +282,7 @@ export function ConversationView({
                         last={item.last}
                         query={results !== null ? search : ''}
                         menuOpen={menu === m.id}
+                        flash={flash?.id === m.id}
                         onOpenMenu={(anchor) => openMenu(m, anchor)}
                         onQuote={jumpTo}
                         onOpenMedia={setViewer}

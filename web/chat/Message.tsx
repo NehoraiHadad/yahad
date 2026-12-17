@@ -48,12 +48,6 @@ function useMenuGestures(open: (anchor: HTMLElement) => void, enabled: boolean) 
       cancel();
       open(e.currentTarget);
     },
-    onKeyDown: (e: React.KeyboardEvent<HTMLElement>) => {
-      if ((e.key === 'F10' && e.shiftKey) || e.key === 'ContextMenu') {
-        e.preventDefault();
-        open(e.currentTarget);
-      }
-    },
   };
 }
 
@@ -72,7 +66,7 @@ function Receipt({ status }: { status: PublicMessage['status'] }) {
 function MediaProblem({ kind, failed, onRetry }: { kind: string; failed?: boolean; onRetry?: () => void }) {
   const name = mediaName[kind] ?? 'המדיה';
   return (
-    <div className="cv-media-problem" role="status">
+    <div className="cv-media-problem" role="status" dir="auto">
       {kind === 'video' ? <VideoOff size={20} aria-hidden="true" /> : kind === 'audio' ? <VolumeX size={20} aria-hidden="true" /> : <AlertCircle size={20} aria-hidden="true" />}
       <span>
         {failed ? `לא הצלחנו לטעון את ${name}.` : mediaMissing[kind] ?? 'המדיה לא נשמרה כאן.'}
@@ -103,6 +97,8 @@ export type MessageProps = {
   query?: string;
   /** The message the menu is open for (accent ring). */
   menuOpen: boolean;
+  /** Rings the message after a jump (quote, search, gallery). */
+  flash?: boolean;
   onOpenMenu: (anchor: HTMLElement) => void;
   onQuote: (id: string) => Promise<boolean>;
   onOpenMedia: (id: string) => void;
@@ -111,13 +107,14 @@ export type MessageProps = {
 };
 
 export function Message({
-  userId, message: m, group, caps, showSender, first, last, query = '', menuOpen, onOpenMenu, onQuote, onOpenMedia, onReaction, onRetry,
+  userId, message: m, group, caps, showSender, first, last, query = '', menuOpen, flash = false, onOpenMenu, onQuote, onOpenMedia, onReaction, onRetry,
 }: MessageProps) {
   const url = mediaUrl(group, m);
   const [quoteLost, setQuoteLost] = useState(false);
   const menuButton = useRef<HTMLButtonElement>(null);
   const actionable = !m.deleted && !readOnlyKind(m.kind);
   const gestures = useMenuGestures(onOpenMenu, actionable);
+  const bubble = useRef<HTMLDivElement>(null);
   const mediaKind = m.kind === 'image' || m.kind === 'video' || m.kind === 'audio' || m.kind === 'document' || m.kind === 'sticker';
   const sticker = m.kind === 'sticker' && !!url && !m.deleted;
   return (
@@ -125,10 +122,17 @@ export function Message({
       data-local-unread-id={!m.fromMe && !m.deleted ? m.id : undefined}
       data-message-id={m.id}
       tabIndex={-1}
-      className={cx('cv-row', m.fromMe ? 'is-own' : 'is-other', first && 'is-first', last && 'is-last')}
+      className={cx('cv-row', m.fromMe ? 'is-own' : 'is-other', first && 'is-first', last && 'is-last', flash && 'is-flash')}
       aria-label={`${m.fromMe ? 'אני' : m.sender}, ${fullTime(m.time)}`}
+      // Shift+F10 or the menu key, from the focused message or anything inside it.
+      onKeyDown={actionable ? (e) => {
+        if (((e.key === 'F10' && e.shiftKey) || e.key === 'ContextMenu') && bubble.current) {
+          e.preventDefault();
+          onOpenMenu(bubble.current);
+        }
+      } : undefined}
     >
-      <div className={cx('cv-bubble', sticker && 'is-sticker', menuOpen && 'is-menu-target', m.status === 'failed' && 'is-failed', m.status === 'unknown' && 'is-uncertain')} {...gestures}>
+      <div ref={bubble} className={cx('cv-bubble', sticker && 'is-sticker', menuOpen && 'is-menu-target', m.status === 'failed' && 'is-failed', m.status === 'unknown' && 'is-uncertain')} {...gestures}>
         {showSender && !m.fromMe && <b className="cv-sender" dir="auto">{m.sender}</b>}
         {m.reply && !m.deleted && (
           m.reply.available === false || quoteLost
@@ -161,7 +165,7 @@ export function Message({
               </a>
             )}
             {!url && mediaKind && <MediaProblem kind={m.kind} />}
-            {!url && !m.text && (m.kind === 'text' || m.kind === 'unsupported') && <p className="cv-media-problem" role="status">תוכן ההודעה אינו זמין בתצוגה הזאת.</p>}
+            {!url && !m.text && (m.kind === 'text' || m.kind === 'unsupported') && <p className="cv-media-problem" role="status" dir="auto">תוכן ההודעה אינו זמין בתצוגה הזאת.</p>}
             {m.text && !readOnlyKind(m.kind) && (
               <p className="cv-text" dir="auto"><RichText text={m.text} mentions={m.mentions} query={query} /></p>
             )}
@@ -173,14 +177,14 @@ export function Message({
           {m.fromMe && <Receipt status={m.status} />}
         </div>
         {m.fromMe && m.status === 'failed' && (
-          <div className="cv-send-problem is-failed" role="status">
+          <div className="cv-send-problem is-failed" role="status" dir="auto">
             <span>{m.retrySafe === true && !!m.clientId && m.authorUserId === userId && m.kind === 'text' ? 'לא נשלחה, לנסות שוב?' : 'לא נשלחה.'}</span>
             {m.retrySafe === true && !!m.clientId && m.authorUserId === userId && m.kind === 'text' && (
               <button type="button" className="cv-text-button" onClick={onRetry}>ניסיון נוסף</button>
             )}
           </div>
         )}
-        {m.fromMe && m.status === 'unknown' && <div className="cv-send-problem is-uncertain" role="status">לא ברור אם נשלחה</div>}
+        {m.fromMe && m.status === 'unknown' && <div className="cv-send-problem is-uncertain" role="status" dir="auto">לא ברור אם נשלחה</div>}
         {m.reactions.length > 0 && (
           <div className="cv-reactions">
             {m.reactions.map((r) => (

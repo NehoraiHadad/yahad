@@ -7,7 +7,7 @@ export function MessageImage({ url, sticker, alt, onOpen }: { url: string; stick
   const [failed, setFailed] = useState(false), [attempt, setAttempt] = useState(0);
   if (failed)
     return (
-      <div className="cv-media-problem" role="status">
+      <div className="cv-media-problem" role="status" dir="auto">
         <ImageOff size={20} aria-hidden="true" />
         <span>{sticker ? 'לא הצלחנו להציג את המדבקה.' : 'לא הצלחנו לטעון את התמונה.'}</span>
         <button type="button" className="cv-text-button" onClick={() => { setFailed(false); setAttempt((a) => a + 1); }}>

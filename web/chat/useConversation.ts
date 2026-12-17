@@ -151,6 +151,14 @@ export function useConversation({
       setSelected(previous => previous && data.some(group => group.id === previous) ? previous : null);
     } catch (e) {
       if (!listGeneration.current.isCurrent(generation)) return;
+      // Usage was checked for this activation even though the list was not: lift the
+      // "checking" curtain so a child sees the list's error and retry. Access stays
+      // unverified (groupsVerified false), and a child keeps no list from before, so
+      // nothing of any chat shows until a load succeeds.
+      if (me.user.role === 'child' && !budget.suspendedRef.current && usageActivation === budget.activation.current) {
+        setGroups([]);
+        setConfirmedUsage(usageActivation);
+      }
       setGroupsChecking(false);
       setListBusy(false);
       setNeedsRefresh(true);

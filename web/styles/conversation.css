@@ -39,13 +39,8 @@
   inline-size: 40px;
   block-size: 40px;
   min-inline-size: 40px;
-  border-radius: var(--r-full);
+  font-size: var(--fs-body);
   margin-inline-start: var(--s2);
-}
-.cv-bar .cv-bar__avatar.is-group {
-  border-radius: var(--r-leaf);
-  border-start-end-radius: var(--r-tip);
-  border-end-start-radius: var(--r-tip);
 }
 .cv-bar__back + .cv-bar__avatar { margin-inline-start: 0; }
 .cv-bar__title { flex: 1; min-inline-size: 0; display: grid; }

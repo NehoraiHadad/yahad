@@ -18,7 +18,8 @@ function harness(role: 'parent' | 'child' = 'parent') {
     visibleGroups, listedGroups, activeSelected, current, composerGroup, verifyingSelection, selectedRef, requestGeneration,
     chatFilter, query, changeFilter, refreshList, refreshGroupData, refreshMessages,
     setSelected, setQuery, setGroups, setFilterOverview, setFilterVerified, setMessages, messages,
-    setGroupsVerified, groupsVerified, groupsChecking, refreshCatalog, revoked, unread, jump, jumpTo, cursor, selectGroup
+    setGroupsVerified, groupsVerified, groupsChecking, refreshCatalog, revoked, unread, jump, jumpTo, cursor, selectGroup,
+    usageVerifying, usageSuspended, needsRefresh, listBusy, groups
   }; }; useConversation;`, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText;
   const slots: any[] = [], effects: (() => void)[] = [], requests: { path: string; resolve: (value: any) => void; reject: (error: Error) => void }[] = [];
   let cursor = 0;
@@ -353,4 +354,54 @@ test('a chat opens at its first unread message, and a quote jump loads older pag
   assert.equal(state.messages[0].id, 'original');
   assert.equal(state.jump.id, 'original');
   assert.equal(await state.jumpTo('never-there'), false, 'no more pages: the original is not reachable');
+});
+
+test('a child whose list fails to load sees the error and retry, and still no chat content', async () => {
+  const h = harness('child');
+  let state = h.flush();
+  assert.equal(state.usageVerifying, true, 'the curtain covers the first load');
+  assert.deepEqual(h.requests.map(r => r.path), ['/groups']);
+  h.requests[0].resolve(knownGroups);
+  await tick();
+  state = h.flush();
+  assert.equal(state.usageVerifying, false);
+  state.setSelected('approved');
+  state = h.flush();
+  assert.equal(state.activeSelected, 'approved');
+  h.requests[1].resolve({ messages: [{ id: 'before-pause', time: 1 }], cursor: null });
+  await tick();
+  assert.equal(h.flush().messages.length, 1);
+
+  // Usage pauses and resumes (a new activation); the list then fails to load.
+  h.budget.suspended = true; h.budget.suspendedRef.current = true;
+  state = h.flush();
+  h.budget.suspended = false; h.budget.suspendedRef.current = false; h.budget.activation.current = 1;
+  state = h.flush();
+  assert.equal(state.usageVerifying, true);
+  const listRequest = h.requests.length - 1;
+  assert.equal(h.requests[listRequest].path, '/groups');
+  h.requests[listRequest].reject(new Error('offline'));
+  await tick();
+  state = h.flush();
+  assert.equal(state.usageVerifying, false, 'the checking curtain does not hide the failure');
+  assert.equal(state.usageSuspended, false);
+  assert.equal(state.needsRefresh, true, 'the list shows its error and retry');
+  assert.equal(state.listBusy, false);
+  assert.equal(state.groupsVerified, false);
+  assert.equal(state.groups.length, 0, 'no list from before the pause');
+  assert.equal(state.visibleGroups.length, 0);
+  assert.equal(state.activeSelected, null);
+  assert.equal(state.current, undefined);
+  assert.equal(state.verifyingSelection, true);
+  assert.equal(h.requests.filter(r => r.path.includes('/messages')).length, 1, 'no content was requested');
+
+  // Retry: content returns only through a verified list and a fresh read.
+  void state.refreshList();
+  const retry = h.requests[h.requests.length - 1];
+  assert.equal(retry.path, '/groups');
+  retry.resolve(knownGroups);
+  await tick();
+  state = h.flush();
+  assert.equal(state.groupsVerified, true);
+  assert.equal(state.needsRefresh, false);
 });
