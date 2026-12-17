@@ -1,6 +1,6 @@
 # Handoff: sign-in, setup and usage time (`feat/ui-auth-usage`)
 
-On `feat/ui-foundation`. Unmerged.
+On `feat/ui-foundation`.
 
 ## What changed
 
@@ -10,7 +10,7 @@ On `feat/ui-foundation`. Unmerged.
 - **Crash screen:** `EmptyState`, reference in a disclosure (`ErrorReference disclosure`). Splash, error references, inline errors and the error row use tokens.
 - **Pill:** "נשארו 42 דק׳", M:SS under 2 minutes (warning), "הזמן נגמר", "הזמן מושהה". Hidden when unlimited. Announcements only at 2 and 1 minutes.
 - **Curtain:** used up, timezone missing, idle, offline, tabs, server refusal. A check in flight conceals without the curtain; after 400ms a "בודקים את הזמן…" banner shows.
-- **Hook (after peer review):** focus is ignored. Visible, online and not idle = active, so an unfocused side-by-side window keeps billing and receives revocations. Hidden or `pagehide` pauses (inactive heartbeat) and conceals as `checking`. On return nothing shows until a fresh lease; then `activation` bumps and grants are re-read. A hidden return resets the idle timer. Server untouched; `usage-budgets.md` and DESIGN (§5.4, §7, summary row) updated.
+- **Hook (after peer review):** focus is ignored. Visible, online and not idle = active, so an unfocused side-by-side window keeps billing and receives revocations. Hidden or `pagehide` pauses (inactive heartbeat) and conceals as `checking`. On return nothing shows until a fresh lease; then `activation` bumps and grants are re-read. A hidden return resets the idle timer. Server untouched. `usage-budgets.md` and DESIGN (§5.4, §7, summary row) updated.
 - **Time tab:** today's use with a meter, "עוד 15 דק׳ להיום" (idempotent; **no Undo**, the server cannot reverse), 15-minute stepper or "ללא הגבלה", timezone. **No 7-day chart or active days**: the server keeps neither.
 
 ## Contracts
@@ -21,7 +21,7 @@ On `feat/ui-foundation`. Unmerged.
 ## Coordinator
 
 - `Chat.tsx`: pass `theme` to `UsageOverlay`; put the pill beside the list title.
-- Scroll position after a hidden return is unverified: `useConversation` may reload the open chat while suspended.
+- Scroll after a hidden return is unverified: `useConversation` may reload the chat while suspended.
 - Unused now: `styles/ui.css` `.error-reference*`, `.inline-error > .error`, `.toast` colours, `.login-card label`; the `Login.tsx` comment in `aliases.css`. My files use no alias (`.chat-app`: `--paper`/`--ink`).
 
 ## Tests
@@ -36,7 +36,7 @@ At 390, 820, 1180 and 1280, light and dark, RTL and LTR: sign-in, its error, set
 
 - No off-origin request.
 - Unfocused: active heartbeats, no curtain, a revocation removes the chat live.
-- Hidden: concealed, no curtain; a chat revoked meanwhile never showed on return, draft kept.
+- Hidden: concealed, no curtain; a chat revoked meanwhile never showed on return; draft kept.
 - Used up covers in about 35ms.
 - Drafts survive the curtain.
 - The reduced-motion fade is 1ms.
