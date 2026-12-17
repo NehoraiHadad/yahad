@@ -4,8 +4,8 @@ Based on `origin/feat/ui-foundation`. Unmerged.
 
 ## What changed
 
-- **Sign-in** (`auth/Login.tsx`, new `auth/AuthLayout.tsx`): leaf mark, `Field`s, 52px button, error under the password (linked, announced). No light pin; every auth screen follows the device scheme. A leaf panel appears from 1024px.
-- **Setup-link screens:** with no family, an expired or link-less setup gets its own screen instead of a useless login form.
+- **Sign-in** (`auth/Login.tsx`, new `auth/AuthLayout.tsx`): leaf mark, `Field`s, 52px button, error under the password (linked, announced). No light pin; every auth screen follows the device scheme. A leaf panel shows from 1024px.
+- **Setup-link screens:** with no family yet, an expired or missing link gets its own screen, not a login form.
 - **Setup / add child** (`FamilySetup.tsx`): an auth page and a `Sheet`. The uncertain-create lock is kept.
 - **Crash screen:** `EmptyState`, reference in a disclosure (`ErrorReference disclosure`). Splash, error references, inline errors and the error row use tokens.
 - **Pill:** "נשארו 42 דק׳", M:SS under 2 minutes (warning), "הזמן נגמר", "הזמן מושהה". None when unlimited. Announcements only at 2 and 1 minutes.
@@ -21,15 +21,15 @@ Based on `origin/feat/ui-foundation`. Unmerged.
 ## Coordinator
 
 - `Chat.tsx`: pass `theme` to `UsageOverlay`; put the pill beside the list title.
-- After a return the open chat blanks briefly, because `useConversation` hides on `usageVerifying`. Keeping content until the grants answer would fix it.
-- **Trade-off:** a chat revoked while the window is away stays visible until return (then it goes; checked in the browser). The server refuses its content meanwhile.
+- After a return the open chat blanks briefly, because `useConversation` hides on `usageVerifying`. Keeping content until grants answer fixes that.
+- **Trade-off:** a chat revoked while the window is away stays visible until return (then it goes, as checked in the browser); the server refuses its content meanwhile.
 - Unused now: `styles/ui.css` `.error-reference*`, `.inline-error > .error`, `.toast` colours, `.login-card label`; the `Login.tsx` comment in `aliases.css`. My files use no alias (`.chat-app`: `--paper`/`--ink`).
 
 ## Tests
 
-- Before 603 (594 pass, 9 skip). After 611 (602 pass, 9 skip, 0 fail). Typecheck and build clean.
+- Before 603 (594 pass, 9 skip). After 611 (602 pass, 9 skip, 0 fail). Typecheck, build clean.
 - Updated: `usage-client`, `usage-parent`, `family-ux`, `visual-qa-auth`. New cases: blur without curtain, silent return with re-verify, unlimited return, refusal while away, failed return check, instant used-up, stepper, no Undo.
-- `ui-components` "menu" timed out once under load; passes alone.
+- One `ui-components` test timed out once under load; it passes alone.
 
 ## Checked (Chromium, mock, synthetic)
 
@@ -43,4 +43,4 @@ At 390, 820, 1180 and 1280, light and dark, RTL and LTR: sign-in, its error, set
 
 ## Not verified
 
-Real devices, screen readers, real focus loss (simulated), PWA install and Lighthouse, English copy, and the Time tab inside the parent screen (still pinned light).
+Real devices, screen readers, real focus loss (simulated), PWA install, Lighthouse, English copy, the Time tab inside the parent screen.
