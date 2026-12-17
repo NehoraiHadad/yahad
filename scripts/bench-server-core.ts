@@ -36,7 +36,8 @@ store.tx(() => {
         kind: 'text', text: `Synthetic message ${i}`, status: 'sent', reactions: {} }, i >= perChat - 3);
   }
 });
-const { app } = await createApp(config, { store, boot: false });
+const created: any = await createApp(config, { store, boot: false });
+const { app, service } = created;
 await app.ready();
 const session = (id: string) => store.createSession(store.user(store.one('SELECT * FROM users WHERE id=?', id)));
 const parent = session(family.parentId), child = session(family.childId);
@@ -82,8 +83,41 @@ const reloadChanges = Number(store.one('SELECT total_changes() AS n').n), reload
 for (let i = 0; i < 10; i++) store.syncGroups(f, groups);
 const catalogReload = { rowsWrittenPerReload: (Number(store.one('SELECT total_changes() AS n').n) - reloadChanges) / 10,
   walBytesPerReload: Math.round((walBytes() - reloadWal) / 10) };
+// Ingest: one live incoming message through the service, as a connector delivers it.
+// Word alerts (when this build has them) are measured off, then on for one child with a
+// 200-word list; the background check is timed separately, since delivery never waits for it.
+async function ingest(label: string, n = 400) {
+  store.db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+  const before = statements, walBefore = walBytes(), times: number[] = [];
+  for (let i = 0; i < n; i++) {
+    const t = performance.now();
+    await service.ingest(f, { id: `I-${label.length}-${i}`, groupId: g, sender: 'Synthetic', fromMe: false,
+      time: Date.now(), kind: 'text', text: `Synthetic incoming message ${i} with a few ordinary words in it` });
+    times.push(performance.now() - t);
+  }
+  times.sort((a, b) => a - b);
+  return { label, statements: Math.round((statements - before) / n), walBytesPerGet: Math.round((walBytes() - walBefore) / n),
+    rowsChangedPerGet: NaN, p50ms: +times[Math.floor(n / 2)].toFixed(3) };
+}
+results.push(await ingest('ingest, alerts off'));
+const safety = (store as any).safety;
+let check: { messages: number; msPerMessage: number; statementsPerMessage: number } | undefined;
+if (safety && created.safetyWorker) {
+  // Stop the app's own worker; a fresh one, never started, is timed by hand below.
+  await created.safetyWorker.stop();
+  const { SafetyWorker } = await import('../src/safety/worker.js');
+  const { WordListDetector } = await import('../src/safety/lexicon.js');
+  const worker = new SafetyWorker(store, safety, (store as any).safetyQueue, [new WordListDetector()], () => {},
+    { batch: 32, pollMs: 60_000, clock: Date.now });
+  safety.save(f, family.childId, true, Array.from({ length: 200 }, (_, i) => `synthword${i}`));
+  results.push(await ingest('ingest, alerts on'));
+  const queued = Number(store.one('SELECT count(*) AS n FROM safety_queue').n), before = statements, t = performance.now();
+  while (await worker.pass() > 0);
+  check = { messages: queued, msPerMessage: +((performance.now() - t) / queued).toFixed(3),
+    statementsPerMessage: Math.round((statements - before) / queued) };
+}
 console.table(results);
-console.log(JSON.stringify({ chats, perChat, results, catalogReload }));
+console.log(JSON.stringify({ chats, perChat, results, catalogReload, check }));
 await app.close();
 store.close();
 rmSync(dir, { recursive: true, force: true });
