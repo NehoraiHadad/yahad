@@ -38,7 +38,8 @@ export type UsageStatus = {
 };
 
 /** Only server-clock intervals are billed. Every mutation first settles the union
- * of leases under BEGIN IMMEDIATE. Never accept client time or elapsed duration. */
+ * of leases under BEGIN IMMEDIATE; the content gate only projects that settlement.
+ * Never accept client time or elapsed duration. */
 export class UsageBudgets {
   constructor(readonly store: Store, readonly clock: () => number = Date.now) {}
   private child(f: string, c: string) {
@@ -64,20 +65,37 @@ export class UsageBudgets {
     this.store.run('INSERT OR IGNORE INTO usage_policy VALUES(?,?,NULL,?)', f, c, now);
     return this.store.one('SELECT * FROM usage_policy WHERE family_id=? AND child_id=?', f, c);
   }
-  private settle(f: string, c: string, now: number) {
-    const p = this.policy(f, c, now);
-    if (now < p.cursor) throw new UsageError('USAGE_CLOCK');
+  /** The charges a settlement through `now` would make, computed without writing.
+   * Settlement applies exactly this plan, so a read-only check and a later
+   * settlement can never disagree about a single millisecond. */
+  private plan(f: string, c: string, p: { minutes: number | null; cursor: number }, now: number) {
     // All leases start at/before the previous settlement cursor. Their union is
     // therefore a single interval ending at the latest expiry (never their sum).
     const until = this.store.one('SELECT MAX(until) AS n FROM usage_leases WHERE family_id=? AND child_id=? AND seq>=0', f, c)?.n || 0;
-    let start = p.cursor, end = Math.min(now, until);
+    const days = new Map<string, { used: number; bonus: number }>(), charges: [string, number][] = [];
+    let start = p.cursor;
+    const end = Math.min(now, until);
     while (start < end && this.calendar(f, start).timezoneConfirmed) {
       const calendar = this.calendar(f, start), day = calendar.dayKey, stop = Math.min(end, calendar.resetAt);
-      this.store.run('INSERT OR IGNORE INTO usage_days(family_id,child_id,day) VALUES(?,?,?)', f, c, day);
-      const d = this.store.one('SELECT * FROM usage_days WHERE family_id=? AND child_id=? AND day=?', f, c, day);
-      const charge = p.minutes === null ? stop - start : Math.min(stop - start, Math.max(0, p.minutes * 60000 + d.bonus_ms - d.used_ms));
-      this.store.run('UPDATE usage_days SET used_ms=used_ms+? WHERE family_id=? AND child_id=? AND day=?', charge, f, c, day);
+      let d = days.get(day);
+      if (!d) {
+        const row = this.store.one('SELECT used_ms,bonus_ms FROM usage_days WHERE family_id=? AND child_id=? AND day=?', f, c, day);
+        d = { used: Number(row?.used_ms || 0), bonus: Number(row?.bonus_ms || 0) };
+        days.set(day, d);
+      }
+      const charge = p.minutes === null ? stop - start : Math.min(stop - start, Math.max(0, p.minutes * 60000 + d.bonus - d.used));
+      d.used += charge;
+      charges.push([day, charge]);
       start = stop;
+    }
+    return { days, charges };
+  }
+  private settle(f: string, c: string, now: number) {
+    const p = this.policy(f, c, now);
+    if (now < p.cursor) throw new UsageError('USAGE_CLOCK');
+    for (const [day, charge] of this.plan(f, c, p, now).charges) {
+      this.store.run('INSERT OR IGNORE INTO usage_days(family_id,child_id,day) VALUES(?,?,?)', f, c, day);
+      this.store.run('UPDATE usage_days SET used_ms=used_ms+? WHERE family_id=? AND child_id=? AND day=?', charge, f, c, day);
     }
     this.store.run('UPDATE usage_policy SET cursor=? WHERE family_id=? AND child_id=?', now, f, c);
     return p;
@@ -132,12 +150,26 @@ export class UsageBudgets {
       return this.snapshot(f, c, now, s.sid);
     });
   }
+  /** The content gate. A read-only calculation: it projects the pending settlement
+   * instead of committing it, so content requests never write to the database.
+   * Billing happens at heartbeat, policy changes, sign-out, restart and cleanup. */
   require(s: Session) {
     if (s.user.role !== 'child') return;
-    const status = this.status(s.user.familyId, s.user.id, s.sid);
-    if (!status.timezoneConfirmed && status.minutes !== null) throw new UsageError('USAGE_TIMEZONE_REQUIRED');
-    if (status.exhausted) throw new UsageError('USAGE_EXHAUSTED');
-    if (status.minutes !== null && status.leaseUntil <= status.serverNow) throw new UsageError('USAGE_PAUSED');
+    const f = s.user.familyId, c = s.user.id, now = this.clock();
+    this.child(f, c);
+    const p = this.store.one('SELECT minutes,cursor FROM usage_policy WHERE family_id=? AND child_id=?', f, c);
+    if (p && now < p.cursor) throw new UsageError('USAGE_CLOCK');
+    if (!p || p.minutes === null) return;
+    const calendar = this.calendar(f, now);
+    if (!calendar.timezoneConfirmed) throw new UsageError('USAGE_TIMEZONE_REQUIRED');
+    const projected = this.plan(f, c, { minutes: Number(p.minutes), cursor: Number(p.cursor) }, now).days.get(calendar.dayKey);
+    const d = projected ?? (() => {
+      const row = this.store.one('SELECT used_ms,bonus_ms FROM usage_days WHERE family_id=? AND child_id=? AND day=?', f, c, calendar.dayKey);
+      return { used: Number(row?.used_ms || 0), bonus: Number(row?.bonus_ms || 0) };
+    })();
+    if (Math.max(0, Number(p.minutes) * 60000 + d.bonus - d.used) === 0) throw new UsageError('USAGE_EXHAUSTED');
+    const leaseUntil = this.store.one('SELECT MAX(until) AS n FROM usage_leases WHERE family_id=? AND child_id=? AND session_hash=? AND seq>=0', f, c, hash(s.sid))?.n || 0;
+    if (leaseUntil <= now) throw new UsageError('USAGE_PAUSED');
   }
   setPolicy(f: string, c: string, minutes: number | null) {
     if (minutes !== null && (!Number.isSafeInteger(minutes) || minutes < 0 || minutes > 1000000)) throw new UsageError('INVALID_INPUT');
