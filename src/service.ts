@@ -99,7 +99,7 @@ export class ChatService {
     return c;
   }
   private knownGroups(f: string) {
-    return this.store.groups(f).filter(g => conversationKind(g.id) === 'group').map(g => g.id);
+    return this.store.groupIds(f).filter(id => conversationKind(id) === 'group');
   }
   private linkedPhone(f: string) {
     const creds = this.store.authGet(f, 'creds');
@@ -234,9 +234,9 @@ export class ChatService {
         if (!active()) return;
         const safe = chats.filter(c => conversationKind(c.id) === 'direct');
         if (!safe.length) return;
-        const existing = new Map(this.store.groups(f).map(c => [c.id, c.title]));
-        this.store.syncGroups(f, safe.map(c => ({...c, title: c.title === 'שיחה פרטית' ? existing.get(c.id) || c.title : c.title})));
-        this.notify(f, undefined, 'groups');
+        const existing = this.store.groupTitles(f);
+        if (this.store.syncGroups(f, safe.map(c => ({...c, title: c.title === 'שיחה פרטית' ? existing.get(c.id) || c.title : c.title}))))
+          this.notify(f, undefined, 'groups');
       },
       historyEmpty:id=>{if(active())for(const g of this.histories.empty(f,id))if(this.store.retained(f,g))this.notify(f,g);},
       retentionToken: g => active() && this.store.retained(f,g) ? this.store.groupKey(f,g).toString('hex') : undefined,
@@ -329,24 +329,27 @@ export class ChatService {
     if (this.connectors.get(f) !== connector || this.generations.get(f) !== generation) return;
     this.reconcileGroups(f, groups);
   }
+  /** Writes and notifies only on a real change: a provider reloading an unchanged
+   * catalogue must not make clients re-verify (and close) the open chat. */
   private reconcileGroups(f: string, groups: import('./connectors/types.js').ChatGroup[]) {
-    this.store.syncGroups(f, groups);
+    let changed = this.store.syncGroups(f, groups) > 0;
     const ids = new Set(groups.map((g) => g.id));
-    for (const g of this.store.groups(f))
-      if (conversationKind(g.id) === 'group' && !ids.has(g.id)) {
+    for (const id of this.store.groupIds(f))
+      if (conversationKind(id) === 'group' && !ids.has(id)) {
         for (const u of this.store.all(
           'SELECT user_id FROM grants WHERE family_id=? AND group_id=?',
           f,
-          g.id,
+          id,
         ))
-          this.store.grant(f, u.user_id, g.id, false);
+          this.store.grant(f, u.user_id, id, false);
         // Membership loss, not child-grant removal, ends family retention.
-        this.store.purgeGroup(f, g.id);
-        this.store.run('DELETE FROM groups WHERE family_id=? AND id=?', f, g.id);
-        this.histories.forget(f, g.id);
-        this.notify(f, g.id, 'revoked');
+        this.store.purgeGroup(f, id);
+        this.store.run('DELETE FROM groups WHERE family_id=? AND id=?', f, id);
+        this.histories.forget(f, id);
+        this.notify(f, id, 'revoked');
+        changed = true;
       }
-    this.notify(f, undefined, 'groups');
+    if (changed) this.notify(f, undefined, 'groups');
   }
   async grant(f: string, u: string, g: string, on: boolean) {
     this.store.grant(f, u, g, on);

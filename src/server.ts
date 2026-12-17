@@ -32,6 +32,10 @@ import { validReaction } from './message-actions.js';
 import { updateStatus, requestUpdate, updateTargetSchema } from './updates.js';
 import type { ConnectorHooks, Connector, StoredMessage, SendKind } from './connectors/types.js';
 const textSchema = z.string().trim().max(12000);
+/** Notification types that cannot change what an account may see, and the SSE reason
+ * each is sent with. Any other type is an access change (see docs/handoff/server-core.md). */
+export const REFRESH_REASONS: Readonly<Record<string, 'content' | 'history' | 'catalog' | 'connection' | 'identity'>> =
+  Object.freeze({ refresh: 'content', history: 'history', groups: 'catalog', connection: 'connection', identity: 'identity' });
 const accountNameSchema = z.string().max(240).transform((value, ctx) => {
   try { return normalizeAccountName(value); }
   catch { ctx.addIssue({ code: 'custom', message: 'Invalid account name' }); return z.NEVER; }
@@ -1092,15 +1096,21 @@ export async function createApp(
       }
       reply.raw.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
     };
+    // Every refresh carries a reason. Only the reasons in REFRESH_REASONS say that
+    // access is unchanged; anything else (revoked, reset, session, or a type this
+    // code does not know) is sent as 'access', which a client must treat as "hide
+    // and re-verify". Old clients ignore the field and keep their previous rules.
     const listener = (f: string, g: string | undefined, type: string) => {
       if (f !== s.user.familyId) return;
       if (type === 'usage') { emit('usage', {}); return; }
-      if (type === 'revoked' || type === 'reset' || type === 'session') {
-        emit('refresh', {});
+      if (type === 'typing' || type === 'paused') {
+        if (g && store.allowed(s.user, g)) emit(type, { group: g });
         return;
       }
+      const reason = Object.hasOwn(REFRESH_REASONS, type) ? REFRESH_REASONS[type] : undefined;
+      if (!reason) { emit('refresh', { reason: 'access' }); return; }
       if (g && !store.allowed(s.user, g)) return;
-      emit(type === 'typing' || type === 'paused' ? type : 'refresh', g ? { group: g } : {});
+      emit('refresh', g ? { group: g, reason } : { reason });
     };
     service.listeners.add(listener);
     streams.add(end);

@@ -253,19 +253,40 @@ export class Store {
       title: open(this.config.masterKey, x.title, `${f}:title:${x.id}`).toString(),
     }));
   }
+  groupIds(f: string): string[] {
+    return this.all('SELECT id FROM groups WHERE family_id=? ORDER BY id', f).map(x => x.id);
+  }
+  /** Writes only new chats and real title changes; returns how many changed. A provider
+   * that reloads an unchanged catalogue every minute must not rewrite or notify. */
+  /** Decrypted titles of the chats that have a retention key (all, after startup). */
+  groupTitles(f: string) {
+    const known = new Map<string, string>();
+    for (const row of this.all(`SELECT g.id,g.title,k.group_id IS NOT NULL AS keyed FROM groups g
+      LEFT JOIN group_keys k ON k.family_id=g.family_id AND k.group_id=g.id WHERE g.family_id=?`, f))
+      if (row.keyed) known.set(row.id, open(this.config.masterKey, row.title, `${f}:title:${row.id}`).toString());
+    return known;
+  }
   syncGroups(f: string, groups: ChatGroup[]) {
+    const known = this.groupTitles(f);
+    const changed = new Map<string, string>();
+    for (const g of groups)
+      if (conversationKind(g.id)) {
+        const title = g.title.slice(0, 200);
+        if (known.get(g.id) !== title) changed.set(g.id, title);
+      }
+    if (!changed.size) return 0;
     this.tx(() => {
-      for (const g of groups)
-        if (conversationKind(g.id)) {
-          this.run(
-            'INSERT INTO groups VALUES(?,?,?) ON CONFLICT(family_id,id) DO UPDATE SET title=excluded.title',
-            f,
-            g.id,
-            seal(this.config.masterKey, g.title.slice(0, 200), `${f}:title:${g.id}`),
-          );
-          this.ensureGroupKey(f, g.id);
-        }
+      for (const [id, title] of changed) {
+        this.run(
+          'INSERT INTO groups VALUES(?,?,?) ON CONFLICT(family_id,id) DO UPDATE SET title=excluded.title',
+          f,
+          id,
+          seal(this.config.masterKey, title, `${f}:title:${id}`),
+        );
+        this.ensureGroupKey(f, id);
+      }
     });
+    return changed.size;
   }
   groupKey(f: string, g: string) {
     const row = this.one('SELECT key FROM group_keys WHERE family_id=? AND group_id=?', f, g);
