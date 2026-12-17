@@ -139,7 +139,8 @@ export function subscribeDrafts(listener: () => void): () => void {
 /** Sign-out: forgets every draft of the account (or of every account on this device). */
 export function clearDrafts(userId?: string) {
   const store = storage();
-  for (const k of [...session.keys()]) if (!userId || k.startsWith(userId + '\n')) session.delete(k);
+  // Sends still running are forgotten too: they settle without writing anything back (see settleSend).
+  for (const map of [session, flights]) for (const k of [...map.keys()]) if (!userId || k.startsWith(userId + '\n')) map.delete(k);
   if (store) {
     try {
       if (userId) store.removeItem(key(userId));
@@ -153,6 +154,78 @@ export function clearDrafts(userId?: string) {
 export function keepAttachments<T>(userId: string, groupId: string, value: T | null) {
   const k = userId + '\n' + groupId;
   if (value === null) session.delete(k); else session.set(k, value);
+}
+
+/** One message of a send: its client id, what it carries ('text', 'voice', a tray key, or '' when
+ * unknown after a reload), whether the text and reply go with it, and its file's name and size. */
+export type SendPart = { clientId: string; part: string; carriesText: boolean; file?: DraftFile };
+export type SendOutcome = 'sent' | 'not_sent' | 'unknown';
+/** The shape the composer keeps in the session for a chat (see keepAttachments). */
+export type KeptSend = { items: { key: string }[]; voice: unknown; uncertain?: SendPart; note?: string };
+type SettleListener = (part: SendPart, outcome: SendOutcome, note?: string) => void;
+
+const flights = new Map<string, SendPart>(), settleListeners = new Map<string, Set<SettleListener>>();
+const chat = (userId: string | undefined, groupId: string) => (userId ?? '') + '\n' + groupId;
+
+/** A request is about to leave the browser. Until settleSend(), the chat cannot send again
+ * (whichever composer is mounted for it), and a reload finds it as uncertain. */
+export function beginSend(userId: string | undefined, groupId: string, part: SendPart) {
+  flights.set(chat(userId, groupId), part);
+  if (userId) markPending(userId, groupId, part.clientId);
+}
+
+/** The send still waiting for its answer in this chat, if any. */
+export function sendInFlight(userId: string | undefined, groupId: string): SendPart | null {
+  return flights.get(chat(userId, groupId)) ?? null;
+}
+
+/** The outcome of one message is known (or known to be unknown). The stored draft and the
+ * attachments kept for the chat change here, whether or not a composer is still mounted;
+ * a mounted composer follows the same transition through onSendSettled(). */
+export function settleSend(userId: string | undefined, groupId: string, part: SendPart, outcome: SendOutcome, note?: string) {
+  const k = chat(userId, groupId);
+  if (flights.get(k)?.clientId === part.clientId) flights.delete(k);
+  const previous = userId ? readDraft(userId, groupId) : null;
+  // Every send in flight or unsure is marked in the stored draft; none means the account signed out.
+  if (userId && previous) {
+    let files = previous?.files ?? [];
+    if (outcome === 'sent') {
+      const at = part.file ? files.findIndex(f => f.name === part.file!.name && f.size === part.file!.size) : -1;
+      if (at >= 0) files = files.filter((_, i) => i !== at);
+      if (!part.part) files = []; // After a reload nobody knows which file it was: the names to attach again go too.
+    }
+    const sentText = outcome === 'sent' && part.carriesText;
+    writeDraft(userId, groupId, {
+      text: sentText ? '' : previous?.text ?? '', replyId: sentText ? undefined : previous?.replyId, files,
+      pending: outcome === 'unknown' ? part.clientId : undefined,
+    });
+    // An unknown outcome is kept with what it carried, so coming back offers the explicit resend for that part.
+    const kept = session.get(k) as KeptSend | undefined ?? (outcome === 'unknown' ? { items: [], voice: null } : undefined);
+    if (kept) {
+      const same = kept.uncertain?.clientId === part.clientId;
+      const next: KeptSend = {
+        items: outcome === 'sent' ? kept.items.filter(i => i.key !== part.part) : kept.items,
+        voice: outcome === 'sent' && part.part === 'voice' ? null : kept.voice,
+        uncertain: outcome === 'unknown' ? part : same ? undefined : kept.uncertain,
+        note: note ?? kept.note,
+      };
+      if (next.items.length || next.voice || next.uncertain || next.note) session.set(k, next); else session.delete(k);
+    }
+  }
+  for (const listener of [...settleListeners.get(k) ?? []]) listener(part, outcome, note);
+}
+
+/** A note for the chat's composer, e.g. that a queue stopped when the child left the chat. */
+export function noteSend(userId: string | undefined, groupId: string, note: string) {
+  const k = chat(userId, groupId), kept = session.get(k) as KeptSend | undefined;
+  if (kept) session.set(k, { ...kept, note });
+}
+
+/** Calls listener when a send in this chat settles. Returns the unsubscribe. */
+export function onSendSettled(userId: string | undefined, groupId: string, listener: SettleListener): () => void {
+  const k = chat(userId, groupId), set = settleListeners.get(k) ?? new Set();
+  set.add(listener); settleListeners.set(k, set);
+  return () => { set.delete(listener); if (!set.size) settleListeners.delete(k); };
 }
 export function takeAttachments<T>(userId: string, groupId: string): T | null {
   return (session.get(userId + '\n' + groupId) as T | undefined) ?? null;

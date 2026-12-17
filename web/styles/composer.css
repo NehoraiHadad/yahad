@@ -133,6 +133,8 @@
 .composer-tray__text small svg { inline-size: 14px; block-size: 14px; }
 .composer-tray__item.is-error { border-color: var(--danger); background: var(--danger-soft); }
 .composer-tray__item.is-error small { color: var(--danger); font-weight: 500; }
+.composer-tray__item.is-unsure { border-color: var(--warning); background: var(--warning-soft); }
+.composer-tray__item.is-unsure small { color: var(--warning); font-weight: 500; }
 .composer-tray__item.is-thumb { inline-size: 72px; padding: 0; overflow: hidden; }
 .composer-tray__item.is-thumb img,
 .composer-tray__ph { inline-size: 100%; block-size: 100%; object-fit: cover; }

@@ -13,14 +13,15 @@ import { attachmentPreviewKind, makePreview } from '../mediaPreview';
 import { loadStickerFile } from '../stickerFile';
 import { Banner, Button, Dialog, IconButton, Menu, Spinner } from '../ui';
 import { VOICE_CONSTRAINTS, VOICE_RECORDER_OPTIONS, VOICE_SUPPORT_MESSAGE, finishVoice, voiceSupport } from '../voiceRecording';
-import { keepAttachments, markPending, readDraft, takeAttachments, writeDraft, type Draft, type DraftFile } from './drafts';
+import { beginSend, keepAttachments, markPending, noteSend, onSendSettled, readDraft, sendInFlight, settleSend, takeAttachments, writeDraft,
+  type Draft, type DraftFile, type SendOutcome, type SendPart } from './drafts';
 
 /** A finished recording: the Ogg Opus message to send and the recorder's WebM to listen back to. */
 type Voice = { ogg: Blob; recording: Blob };
 /** One file in the tray. `error` marks a file that cannot be sent, with the reason. */
 export type TrayItem = { key: string; file: File; sticker: boolean; clientId: string; error?: string };
 /** What stays with a chat in memory when the composer unmounts (files cannot be stored). */
-type Kept = { items: TrayItem[]; voice: Voice | null };
+type Kept = { items: TrayItem[]; voice: Voice | null; uncertain?: SendPart; note?: string };
 /** At most this many files are sent from one tray. */
 export const TRAY_LIMIT = 10;
 
@@ -69,10 +70,14 @@ export function Composer({
   const saved = useRef<Draft | null | undefined>(undefined), kept = useRef<Kept | null | undefined>(undefined);
   if (saved.current === undefined) saved.current = userId ? readDraft(userId, group) : null;
   if (kept.current === undefined) kept.current = userId ? takeAttachments<Kept>(userId, group) : null;
-  const restoredPending = saved.current?.pending ?? '';
+  // A send of this chat still running (the child left and came back): nothing is sendable until it settles.
+  const flight = sendInFlight(userId, group);
+  // A send whose outcome is unknown: from this page (with what it carried) or, after a reload, only its id.
+  const restored: SendPart | null = flight ? null : kept.current?.uncertain
+    ?? (saved.current?.pending ? { clientId: saved.current.pending, part: '', carriesText: true } : null);
   const [text, setText] = useState(saved.current?.text ?? ''),
-    [busy, setBusy] = useState(false),
-    [sendUncertain, setSendUncertain] = useState(!!restoredPending),
+    [busy, setBusy] = useState(!!flight),
+    [sendUncertain, setSendUncertain] = useState(!!restored),
     [emojiOpen, setEmojiOpen] = useState(false),
     [recentEmojis, setRecentEmojis] = useState<string[]>([]),
     [favoriteStickerIds, setFavoriteStickerIds] = useState<string[]>([]),
@@ -84,7 +89,7 @@ export function Composer({
     [seconds, setSeconds] = useState(0),
     [preview, setPreview] = useState(''),
     [progress, setProgress] = useState<{ sent: number; total: number } | null>(null),
-    [queueNote, setQueueNote] = useState(''),
+    [queueNote, setQueueNote] = useState(kept.current?.note ?? ''),
     [missing, setMissing] = useState<DraftFile[]>(kept.current ? [] : saved.current?.files ?? []),
     [dropTarget, setDropTarget] = useState<HTMLElement | null>(null),
     [dragging, setDragging] = useState(false),
@@ -101,25 +106,27 @@ export function Composer({
     mediaStream = useRef<MediaStream | null>(null),
     chunks = useRef<Blob[]>([]),
     // The identity of the message that carries the text: the text itself, or the first file with its caption.
-    id = useRef(restoredPending || newId()),
+    id = useRef(restored?.carriesText ? restored.clientId : newId()),
     lastAttempt = useRef<{ id: string; text: string; replyId?: string; first: string | null; voice: Voice | null } | null>(null),
     typingAt = useRef(0),
     mounted = useRef(true),
     cancelRecord = useRef(false),
     stickerRequest = useRef<AbortController | null>(null),
     submitting = useRef(false),
-    uncertain = useRef(!!restoredPending),
-    // The client id whose outcome is unknown, and what it carried: 'text', 'voice', a tray key, or '' after a reload.
-    uncertainId = useRef(restoredPending),
-    uncertainPart = useRef(''),
+    uncertain = useRef(!!restored),
+    // The message whose outcome is unknown, and what it carried.
+    unsure = useRef<SendPart | null>(restored),
+    // A send started by an earlier composer of this chat, still waiting for its answer.
+    waiting = useRef(!!flight),
     copiedEdit = useRef(false),
     beforeEdit = useRef(''),
     replyRestore = useRef(saved.current?.replyId),
     latest = useRef<Kept>({ items, voice }),
+    followRef = useRef<(part: SendPart, outcome: SendOutcome, note?: string) => void>(() => {}),
     addFilesRef = useRef<(files: File[], sticker?: boolean) => void>(() => {}),
     available = useRef(enabled && !suspended);
   available.current = enabled && !suspended && !sendUncertain;
-  latest.current = { items, voice };
+  latest.current = { items, voice, note: items.length && queueNote ? queueNote : undefined };
   const { burst, celebrate } = useChatCelebration(effects, flair, group);
   const path = '/groups/' + encodeURIComponent(group);
   const limitMb = Math.round(maxMedia / 1024 ** 2);
@@ -129,7 +136,11 @@ export function Composer({
   const pending = (clientId: string | null) => { if (userId) markPending(userId, group, clientId); };
   useEffect(() => {
     mounted.current = true;
+    if (waiting.current) onBusyChange(true);
+    // Every settled send of this chat, from this composer or one that has gone, changes the state the same way.
+    const stop = onSendSettled(userId, group, (part, outcome, note) => followRef.current(part, outcome, note));
     return () => {
+      stop();
       mounted.current = false;
       onBusyChange(false);
       stickerRequest.current?.abort();
@@ -137,7 +148,8 @@ export function Composer({
       recorder.current?.state === 'recording' && recorder.current.stop();
       mediaStream.current?.getTracks().forEach((t) => t.stop());
       // Files cannot be stored; they stay with this chat while the page is open.
-      if (userId) keepAttachments(userId, group, latest.current.items.length || latest.current.voice ? latest.current : null);
+      const keep = { ...latest.current, uncertain: unsure.current ?? undefined };
+      if (userId) keepAttachments(userId, group, keep.items.length || keep.voice || keep.uncertain ? keep : null);
     };
   }, []);
   useEffect(() => {
@@ -278,7 +290,7 @@ export function Composer({
   /** Adds files to the tray. Files that cannot be sent stay in it with the reason, so nothing vanishes unexplained. */
   const addFiles = (files: File[], sticker = false) => {
     if (!files.length) return;
-    if (!available.current || submitting.current || editing) return;
+    if (!available.current || submitting.current || waiting.current || editing) return;
     if (voice || recording) { onError('אפשר לשלוח את ההקלטה או למחוק אותה, ואז לצרף קבצים.'); return; }
     const room = TRAY_LIMIT - items.length;
     if (room <= 0) { onError(`אפשר לצרף עד ${TRAY_LIMIT} קבצים בכל פעם.`); return; }
@@ -325,30 +337,51 @@ export function Composer({
   const clearDraft = (keepRejected = false) => {
     setText(''); setItems(previous => keepRejected ? previous.filter(i => i.error) : []); setVoice(null); setMissing([]); setQueueNote('');
     replyRestore.current = undefined;
-    uncertain.current = false; uncertainId.current = ''; uncertainPart.current = '';
+    uncertain.current = false; unsure.current = null;
     setSendUncertain(false); lastAttempt.current = null; id.current = newId();
     pending(null);
   };
-  /** The uncertain message is known to have arrived (or the child gave it up): take it out of the draft. */
+  /** The state follows a settled message (drafts.settleSend has already updated the stored draft). */
+  const follow = (part: SendPart, outcome: SendOutcome, note?: string) => {
+    if (!mounted.current) return;
+    // What an unmount right now would keep, before React renders the change.
+    const sentPart = outcome === 'sent' ? part.part : null, l = latest.current;
+    latest.current = { items: l.items.filter(i => i.key !== sentPart), voice: sentPart === 'voice' ? null : l.voice, note: note ?? l.note };
+    if (note !== undefined) setQueueNote(note);
+    if (outcome === 'unknown') {
+      uncertain.current = true; unsure.current = part;
+      setSendUncertain(true); setEmojiOpen(false); setAttachOpen(false);
+    } else if (unsure.current?.clientId === part.clientId) {
+      uncertain.current = false; unsure.current = null; setSendUncertain(false);
+    }
+    if (outcome === 'sent') {
+      setItems(previous => previous.filter(i => i.key !== part.part));
+      if (part.part === 'voice') setVoice(null);
+      if (part.carriesText) {
+        setText(''); clearReply(); replyRestore.current = undefined; id.current = newId(); lastAttempt.current = null;
+      }
+      if (!part.part) setMissing([]);
+    }
+    if (waiting.current) {
+      // The send belonged to a composer that has gone: this one only learns how it ended.
+      waiting.current = false; setBusy(false); onBusyChange(uncertain.current);
+      if (outcome === 'sent') onSent();
+    }
+  };
+  followRef.current = follow;
+  /** The uncertain message arrived, or the child gave it up: it leaves the draft. */
   const settleUncertain = () => {
-    const part = uncertainPart.current, carriedText = uncertainId.current === id.current;
-    const rest = items.filter(i => i.key !== part && !i.error);
-    uncertain.current = false; uncertainId.current = ''; uncertainPart.current = '';
-    setSendUncertain(false); pending(null);
-    if (!rest.length && (carriedText || part === 'voice' || !part)) { clearDraft(); clearReply(); return; }
-    setItems(previous => previous.filter(i => i.key !== part));
-    if (part === 'voice') setVoice(null);
-    if (carriedText) { setText(''); clearReply(); replyRestore.current = undefined; }
-    id.current = newId(); lastAttempt.current = null;
+    if (unsure.current) settleSend(userId, group, unsure.current, 'sent', '');
   };
   const checkSend = async () => {
     if (!uncertain.current || submitting.current || busy || !enabled || suspended) return;
     submitting.current = true; setBusy(true); onBusyChange(true);
     try {
-      const result = await api<{ state: string }>(`${path}/outgoing/${encodeURIComponent(uncertainId.current)}`);
-      if (!mounted.current) return;
-      if (result.state === 'confirmed') { settleUncertain(); celebrate(); onSent(); }
-      else if (result.state === 'failed') { uncertain.current = false; setSendUncertain(false); pending(null); }
+      const checking = unsure.current!;
+      const result = await api<{ state: string }>(`${path}/outgoing/${encodeURIComponent(checking.clientId)}`);
+      // Settled even if the child has left the chat, so the draft never offers it again.
+      if (result.state === 'confirmed') { settleSend(userId, group, checking, 'sent', ''); if (mounted.current) { celebrate(); onSent(); } }
+      else if (result.state === 'failed') settleSend(userId, group, checking, 'not_sent');
       // Missing records cannot prove non-submission (for example after forgetting
       // a conversation). Neither an absent record nor an unknown result retries.
     } catch (e) { if (mounted.current) onError(e); }
@@ -357,9 +390,9 @@ export function Composer({
   /** Only from the confirmation dialog: the child accepts that the message may arrive twice. */
   const resendAnyway = () => {
     if (!uncertain.current || submitting.current) return;
-    const part = uncertainPart.current;
+    const part = unsure.current?.part ?? '';
     setConfirmResend(false);
-    uncertain.current = false; uncertainId.current = ''; uncertainPart.current = '';
+    uncertain.current = false; unsure.current = null;
     setSendUncertain(false); pending(null);
     // A new identity: the server would refuse to submit the old one again while its outcome is unknown.
     id.current = newId(); lastAttempt.current = null;
@@ -369,7 +402,7 @@ export function Composer({
   const send = async (e?: React.FormEvent) => {
     e?.preventDefault();
     const ready = items.filter(i => !i.error);
-    if (submitting.current || uncertain.current || busy || !available.current || recording || (!text.trim() && !ready.length && !voice)) return;
+    if (submitting.current || waiting.current || uncertain.current || busy || !available.current || recording || (!text.trim() && !ready.length && !voice)) return;
     if (editing) {
       submitting.current = true; setBusy(true); onBusyChange(true);
       try {
@@ -389,20 +422,22 @@ export function Composer({
     // One message for text or a recording; otherwise one per file, the text going with the first.
     const queue: (TrayItem | 'text' | 'voice')[] = voice ? ['voice'] : ready.length ? ready : ['text'];
     submitting.current = true; setBusy(true); onBusyChange(true);
-    let sent = 0, clientId = '', part = '';
-    // Only a request that left the browser can have an unknown outcome.
-    let requested = false;
+    let sent = 0, current: SendPart | null = null;
+    // Leaving the chat stops the queue after the message in flight; the rest wait in the tray.
+    const left = () => `נשלחו ${sent} מתוך ${queue.length}. השאר מחכים כאן.`;
     try {
       for (const next of queue) {
         const carriesText = sent === 0;
-        clientId = carriesText ? id.current : (next as TrayItem).clientId;
-        part = typeof next === 'string' ? next : next.key;
+        const part: SendPart = {
+          clientId: carriesText ? id.current : (next as TrayItem).clientId,
+          part: typeof next === 'string' ? next : next.key, carriesText,
+          ...(typeof next === 'string' ? {} : { file: { name: next.file.name, size: next.file.size } }),
+        };
         if (queue.length > 1) setProgress({ sent, total: queue.length });
-        requested = false;
-        let route = '/messages', body: unknown = { clientId, text, replyId: reply?.id };
+        let route = '/messages', body: unknown = { clientId: part.clientId, text, replyId: reply?.id };
         if (next !== 'text') {
           const form = new FormData();
-          form.set('clientId', clientId);
+          form.set('clientId', part.clientId);
           form.set('text', carriesText ? text : '');
           if (carriesText && reply) form.set('replyId', reply.id);
           if (next === 'voice') {
@@ -416,32 +451,28 @@ export function Composer({
           }
           route = '/media'; body = form;
         }
-        if (!mounted.current) return;
-        pending(clientId);
-        requested = true;
+        if (!mounted.current) { if (sent) noteSend(userId, group, left()); return; }
+        // Only a request that left the browser can have an unknown outcome.
+        current = part;
+        beginSend(userId, group, part);
         await api(path + route, 'POST', body);
-        pending(null);
-        sent++;
+        current = null; sent++;
+        const more = sent < queue.length;
+        settleSend(userId, group, part, 'sent', !mounted.current && more ? left() : undefined);
         if (!mounted.current) return;
-        if (typeof next !== 'string') setItems(previous => previous.filter(i => i.key !== next.key));
-        if (carriesText && queue.length > 1) {
-          // The caption and quote went with the first file; the rest go on their own.
-          setText(''); clearReply(); replyRestore.current = undefined; id.current = newId(); lastAttempt.current = null;
-        }
       }
-      if (!mounted.current) return;
       clearDraft(true);
       celebrate();
       onSent();
     } catch (e) {
+      const unknown = !!current && (e as { sendOutcome?: string }).sendOutcome !== 'not_submitted';
+      const note = queue.length < 2 ? undefined : sent
+        ? `נשלחו ${sent} מתוך ${queue.length}. ${unknown ? 'לא ברור אם הבא בתור נשלח.' : 'השאר מחכים כאן.'}`
+        : unknown ? '' : 'שום קובץ עוד לא נשלח. הקבצים מחכים כאן.';
+      // Settled whether or not the child is still in this chat.
+      if (current) settleSend(userId, group, current, unknown ? 'unknown' : 'not_sent', note);
+      else if (note !== undefined && mounted.current) setQueueNote(note);
       if (mounted.current) {
-        if (requested && (e as { sendOutcome?: string }).sendOutcome !== 'not_submitted') {
-          uncertain.current = true; uncertainId.current = clientId; uncertainPart.current = part;
-          setSendUncertain(true); setEmojiOpen(false); setAttachOpen(false);
-        } else pending(null);
-        if (queue.length > 1) setQueueNote(sent
-          ? `נשלחו ${sent} מתוך ${queue.length}. ${uncertain.current ? 'לא ברור אם הבא בתור נשלח.' : 'השאר מחכים כאן.'}`
-          : uncertain.current ? '' : 'שום קובץ עוד לא נשלח. הקבצים מחכים כאן.');
         if (sent) onSent();
         onError(e);
       }
@@ -456,7 +487,7 @@ export function Composer({
     setRecording(false);
   };
   const record = async () => {
-    if (!available.current || submitting.current || uncertain.current || recordPending) return;
+    if (!available.current || submitting.current || waiting.current || uncertain.current || recordPending) return;
     const support = voiceSupport(window);
     if (support !== 'supported') {
       onError(VOICE_SUPPORT_MESSAGE[support]);
@@ -511,9 +542,10 @@ export function Composer({
   };
   const ready = items.filter(i => !i.error);
   const hasPayload = !!text.trim() || !!ready.length || !!voice;
-  const canResend = uncertainPart.current === 'text' ? !!text.trim()
-    : uncertainPart.current === 'voice' ? !!voice
-    : !!uncertainPart.current && items.some(i => i.key === uncertainPart.current);
+  const unsurePart = unsure.current?.part ?? '';
+  const canResend = unsurePart === 'text' ? !!text.trim()
+    : unsurePart === 'voice' ? !!voice
+    : !!unsurePart && items.some(i => i.key === unsurePart);
   const clock = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
   const draftShown = !!userId && !editing && (!!text.trim() || !!items.length);
   const pickFiles = (sticker: boolean) => {
@@ -557,7 +589,7 @@ export function Composer({
         )}
         {!editing && items.length > 0 && (
           <ul className="composer-tray" ref={tray} aria-label={`קבצים מצורפים: ${items.length}`}>
-            {items.map(item => <TrayEntry key={item.key} item={item} sizeLabel={sizeLabel} disabled={busy} onRemove={() => removeItem(item.key)} />)}
+            {items.map(item => <TrayEntry key={item.key} item={item} unsure={sendUncertain && unsurePart === item.key} sizeLabel={sizeLabel} disabled={busy} onRemove={() => removeItem(item.key)} />)}
           </ul>
         )}
         {!editing && voice && !recording && (
@@ -567,6 +599,7 @@ export function Composer({
             <IconButton label="מחיקת ההקלטה" disabled={busy} onClick={() => setVoice(null)}><Trash2 /></IconButton>
           </div>
         )}
+        {waiting.current && busy && <p className="composer-note" role="status">ההודעה הקודמת עוד בדרך. אפשר יהיה לשלוח כשנדע שהגיעה.</p>}
         {progress && <p className="composer-note" role="status">שולחים {progress.sent + 1} מתוך {progress.total}…</p>}
         {queueNote && !progress && <p className="composer-note" role="status">{queueNote}</p>}
         {emojiOpen && <EmojiStickerPicker recentEmojis={recentEmojis}
@@ -751,9 +784,10 @@ function coarsePointer() {
 }
 
 /** One tray file: a 72px thumbnail for images, a chip with name and size otherwise, or the reason it cannot be sent. */
-function TrayEntry({ item, sizeLabel, disabled, onRemove }: { item: TrayItem; sizeLabel: (bytes: number) => string; disabled: boolean; onRemove: () => void }) {
+function TrayEntry({ item, unsure, sizeLabel, disabled, onRemove }: { item: TrayItem; unsure: boolean; sizeLabel: (bytes: number) => string; disabled: boolean; onRemove: () => void }) {
   const [thumb, setThumb] = useState('');
-  const image = !item.error && /^image\/(png|jpeg|webp|gif)$/.test(item.file.type);
+  // A file that may already have arrived is never shown as an ordinary file waiting to go.
+  const image = !item.error && !unsure && /^image\/(png|jpeg|webp|gif)$/.test(item.file.type);
   useEffect(() => {
     if (!image) return;
     const url = URL.createObjectURL(item.file);
@@ -762,7 +796,7 @@ function TrayEntry({ item, sizeLabel, disabled, onRemove }: { item: TrayItem; si
   }, [item.file, image]);
   const name = item.sticker ? 'מדבקה' : item.file.name;
   return (
-    <li className={'composer-tray__item' + (image ? ' is-thumb' : '') + (item.error ? ' is-error' : '')}>
+    <li className={'composer-tray__item' + (image ? ' is-thumb' : '') + (item.error ? ' is-error' : '') + (unsure ? ' is-unsure' : '')}>
       {image ? (
         thumb ? <img src={thumb} alt={name} /> : <span className="composer-tray__ph" aria-hidden="true" />
       ) : (
@@ -770,7 +804,7 @@ function TrayEntry({ item, sizeLabel, disabled, onRemove }: { item: TrayItem; si
           <FileText aria-hidden="true" />
           <span className="composer-tray__text">
             <span className="composer-tray__name"><bdi>{name}</bdi></span>
-            <small>{item.error ? <><X aria-hidden="true" /> {item.error}</> : sizeLabel(item.file.size)}</small>
+            <small>{item.error ? <><X aria-hidden="true" /> {item.error}</> : unsure ? 'לא ברור אם נשלח' : sizeLabel(item.file.size)}</small>
           </span>
         </>
       )}
