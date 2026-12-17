@@ -85,7 +85,9 @@ test('revocation, membership loss and unknown notification types are access refr
       time: Date.now(), kind: 'text', text: 'Synthetic granted text' });
     const [child] = await f.streams([f.child], async () => {
       f.service.notify(f.family.familyId, granted);
+      f.service.notify(f.family.familyId, granted, 'history');
       f.service.notify(f.family.familyId, other);
+      f.service.notify(f.family.familyId, other, 'history');
       await f.service.grant(f.family.familyId, f.family.childId, granted, false);
       // Immediately after the event, the content is gone for the child.
       assert.deepEqual((await f.req(f.child, '/api/groups')).json(), []);
@@ -95,6 +97,7 @@ test('revocation, membership loss and unknown notification types are access refr
     });
     assert.deepEqual(child, [
       { event: 'refresh', data: { group: granted, reason: 'content' } },
+      { event: 'refresh', data: { group: granted, reason: 'history' } },
       { event: 'refresh', data: { reason: 'access' } },
       { event: 'refresh', data: { reason: 'access' } },
       { event: 'refresh', data: { reason: 'access' } },

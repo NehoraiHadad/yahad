@@ -63,7 +63,8 @@ export class ChatService {
     readonly store: Store,
     readonly factory?: (h: ConnectorHooks) => Connector,
   ) {
-    this.histories = new HistoryTracker(store);
+    // A timed-out history request is announced like any other history change.
+    this.histories = new HistoryTracker(store, undefined, (f, g) => { if (this.store.retained(f, g)) this.notify(f, g, 'history'); });
     for (const r of store.all('SELECT family_id,state FROM family_connections'))
       this.states.set(r.family_id, { state: r.state === 'connected' ? 'reconnecting' : r.state });
   }
@@ -240,11 +241,11 @@ export class ChatService {
         if (this.store.syncGroups(f, safe.map(c => ({...c, title: c.title === 'שיחה פרטית' ? existing.get(c.id) || c.title : c.title}))))
           this.notify(f, undefined, 'groups');
       },
-      historyEmpty:id=>{if(active())for(const g of this.histories.empty(f,id))if(this.store.retained(f,g))this.notify(f,g);},
+      historyEmpty:id=>{if(active())for(const g of this.histories.empty(f,id))if(this.store.retained(f,g))this.notify(f,g,'history');},
       retentionToken: g => active() && this.store.retained(f,g) ? this.store.groupKey(f,g).toString('hex') : undefined,
       history: notice => {
         if (!active() || !this.store.retained(f,notice.groupId)) return;
-        this.histories.notice(f,notice); this.notify(f,notice.groupId);
+        this.histories.notice(f,notice); this.notify(f,notice.groupId,'history');
       },
       maxMedia: this.store.config.maxMedia,
       allowed: (g) => active() && this.store.retained(f, g),
@@ -409,8 +410,8 @@ export class ChatService {
     } catch (error) {
       if (state.attempt===attempt) {state.phase=(error as Error).message==='timeout'?'timeout':'failed';state.incomplete=true;state.deadline=undefined;state.attempt=undefined;}
       if (error instanceof AppError) throw error;
-    } finally {clearTimeout(timer);}
-    this.notify(f,g);
+    } finally {clearTimeout(timer);this.histories.schedule();}
+    this.notify(f,g,'history');
     return this.historyStatus(f,g);
   }
   async ingest(f: string, input: Incoming, active: () => boolean = () => true) {
@@ -773,6 +774,7 @@ export class ChatService {
     } finally { this.connectionOps.delete(f); }
   }
   async close() {
+    this.histories.close();
     for (const [family, connector] of this.connectors) {
       this.photos.clear(connector);
       const previous = this.states.get(family)?.state;
