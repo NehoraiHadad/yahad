@@ -1,6 +1,10 @@
 import { compareChatActivity } from './chatOrder';
-import React, { useEffect, useId, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { RefreshCw } from 'lucide-react';
+import { shownError, type ShownError } from './api';
+import { InlineError } from './ErrorReference';
 import { GroupAvatar } from './GroupAvatar';
+import { avatarTint, Button, EmptyState, IconButton, SearchField, SegmentedControl, Sheet, cx, useToast } from './ui';
 
 export type PickerGroup = { id: string; title: string; lastMessageTime?: number; kind?: 'group' | 'direct' };
 export type PickerGrant = { user_id: string; group_id: string };
@@ -8,60 +12,82 @@ export function filterGroups(groups: PickerGroup[], query: string) {
   const search = query.normalize('NFKC').trim().toLocaleLowerCase();
   return search ? groups.filter(g => g.title.normalize('NFKC').toLocaleLowerCase().includes(search)) : groups;
 }
+export const chatKind = (group: PickerGroup) => group.kind === 'direct' ? 'direct' : 'group';
 
-export function GroupPicker({ groups, grants, childId, childName, showFilters, busy, loading, onToggle, photoRetryKey }: {
-  photoRetryKey?: string | number;
-  childName?: string; showFilters?: boolean;
-  groups: PickerGroup[]; grants: PickerGrant[]; childId: string; busy: boolean; loading: boolean;
-  onToggle: (groupId: string, allowed: boolean) => void;
+/** A group is a leaf and a person is a circle (docs/DESIGN.md Summary). */
+export function ChatAvatar({ group, retryKey, size = 'sm' }: { group: PickerGroup; retryKey?: string | number; size?: 'sm' | 'md' }) {
+  const kind = chatKind(group) === 'direct' ? 'person' : 'group';
+  return <GroupAvatar groupId={group.id} title={group.title} retryKey={retryKey}
+    className={`y-avatar y-avatar--${kind} ${size === 'sm' ? 'y-avatar--sm' : ''} y-avatar--t${avatarTint(group.id)}`}/>;
+}
+
+/** "כבר אצל תמר" for chats another child already has. */
+export function holders(groupId: string, grants: PickerGrant[], children: { id: string; name: string }[], except: string) {
+  const ids = new Set(grants.filter(grant => grant.group_id === groupId && grant.user_id !== except).map(grant => grant.user_id));
+  return children.filter(child => ids.has(child.id)).map(child => child.name);
+}
+
+/** The full-screen chat picker: search, Groups or Private, multi-select, and one confirm button. */
+export function ChatPicker({ open, onClose, groups, grants, children, childId, childName, busy, photoRetryKey, onConfirm, onRefresh, canRefresh }: {
+  open: boolean; onClose: () => void; groups: PickerGroup[]; grants: PickerGrant[]; children: { id: string; name: string }[];
+  childId: string; childName: string; busy: boolean; photoRetryKey?: string | number;
+  onConfirm: (groupIds: string[]) => Promise<{ granted: number; error?: unknown }>;
+  onRefresh?: () => void; canRefresh?: boolean;
 }) {
-  const [query, setQuery] = useState('');
-  const [filter, setFilter] = useState<'all' | 'approved' | 'available'>('all');
-  const lastToggle = useRef<HTMLInputElement | null>(null), summary = useRef<HTMLParagraphElement>(null);
-  useEffect(() => {
-    if (busy || !lastToggle.current) return;
-    const control = lastToggle.current; lastToggle.current = null;
-    // A saved approval can remove its row from the active filter. Never leave
-    // keyboard users at the document root, and never steal an intentional focus move.
-    if (document.activeElement !== document.body) return;
-    if (control.isConnected && !control.disabled) control.focus();
-    else summary.current?.focus();
-  }, [busy, grants]);
-  const labelId = useId(), helpId = useId();
-  const selected = new Set(grants.filter(g => g.user_id === childId).map(g => g.group_id));
-  const approvedCount = groups.filter(group => selected.has(group.id)).length;
-  const visible = filterGroups(groups, query).filter(group => !showFilters || filter === 'all' || selected.has(group.id) === (filter === 'approved'))
-    .slice().sort(compareChatActivity);
-  return <div className="parent-group-picker">
-    {showFilters && <div className="child-group-filters" role="group" aria-label="סינון שיחות">
-      <button type="button" aria-pressed={filter === 'all'} onClick={() => setFilter('all')}>הכול ({groups.length})</button>
-      <button type="button" aria-pressed={filter === 'approved'} onClick={() => setFilter('approved')}>מאושרות ({approvedCount})</button>
-      <button type="button" aria-pressed={filter === 'available'} onClick={() => setFilter('available')}>להוספה ({groups.length - approvedCount})</button>
-    </div>}
-    <label htmlFor={labelId}>חיפוש שיחה לפי שם</label>
-    <div className="group-search">
-      <input id={labelId} type="search" autoComplete="off" maxLength={200} value={query}
-        aria-describedby={helpId} placeholder="הקלידו שם שיחה…" onChange={e => setQuery(e.target.value)} />
-      {query && <button type="button" className="text-button" onClick={() => setQuery('')}>ניקוי חיפוש</button>}
+  const [query, setQuery] = useState(''), [kind, setKind] = useState<'group' | 'direct'>('group');
+  const [selected, setSelected] = useState<string[]>([]), [saving, setSaving] = useState(false), [error, setError] = useState<ShownError | null>(null);
+  const toast = useToast();
+  useEffect(() => { if (open) { setQuery(''); setSelected([]); setError(null); } }, [open, childId]);
+  const owned = useMemo(() => new Set(grants.filter(g => g.user_id === childId).map(g => g.group_id)), [grants, childId]);
+  const available = groups.filter(group => !owned.has(group.id));
+  const counts = { group: available.filter(g => chatKind(g) === 'group').length, direct: available.filter(g => chatKind(g) === 'direct').length };
+  const visible = filterGroups(available, query).filter(group => chatKind(group) === kind).slice().sort(compareChatActivity);
+  const toggle = (id: string) => setSelected(current => current.includes(id) ? current.filter(item => item !== id) : [...current, id]);
+  const confirm = async () => {
+    const ids = selected.filter(id => groups.some(group => group.id === id) && !owned.has(id));
+    if (!ids.length || saving) return;
+    setSaving(true); setError(null);
+    const result = await onConfirm(ids);
+    setSaving(false);
+    if (result.granted) toast.show({ message: result.granted === 1 ? `נוספה שיחה אחת ל־${childName}.` : `נוספו ${result.granted} שיחות ל־${childName}.` });
+    if (result.error === undefined) { onClose(); return; }
+    setSelected(ids.slice(result.granted));
+    setError(result.error ? shownError(result.error) : { text: 'פעולה אחרת עדיין רצה. נסו שוב בעוד רגע.' });
+  };
+  const count = selected.length;
+  return <Sheet open={open} onClose={() => { if (!saving) onClose(); }} title={<>שיחות ל־<bdi>{childName}</bdi></>} className="chat-picker"
+    footer={<>
+      <InlineError error={error}/>
+      <Button variant="primary" size="lg" block loading={saving} disabled={!count || busy}
+        onClick={() => void confirm()}>{count === 0 ? 'בוחרים שיחות להוספה' : count === 1 ? 'הוספת שיחה אחת' : `הוספת ${count} שיחות`}</Button>
+    </>}>
+    <div className="chat-picker__controls">
+      <div className="chat-picker__search">
+        <SearchField label="חיפוש שיחה לפי שם" placeholder="חיפוש שיחה" value={query} onChange={setQuery} autoComplete="off" maxLength={200}/>
+        {onRefresh && <IconButton label="רענון רשימת השיחות" disabled={!canRefresh || busy} onClick={onRefresh}><RefreshCw aria-hidden/></IconButton>}
+      </div>
+      <SegmentedControl label="סוג שיחה" value={kind} onChange={value => setKind(value as 'group' | 'direct')}
+        options={[{ id: 'group', label: `קבוצות (${counts.group})` }, { id: 'direct', label: `פרטיות (${counts.direct})` }]}/>
     </div>
-    <p ref={summary} tabIndex={-1} id={helpId} className="group-picker-summary" role="status" aria-live="polite">
-      {loading ? 'טוענים שיחות…' : `${visible.length} מתוך ${groups.length} שיחות · ${approvedCount} מאושרות ${childName ? 'עבור ' + childName : 'לילד שנבחר'}`}
-    </p>
-    {!childId && <p className="group-picker-summary">הוסיפו חשבון ילד ובחרו אותו לפני אישור שיחות.</p>}
-    <div className="approval-list scrollable-group-list" role="region" aria-label={'שיחות לאישור עבור ' + (childName || 'הילד שנבחר')} tabIndex={0} aria-busy={busy || loading}>
-      {visible.map(g => {
-        const checked = selected.has(g.id);
-        return <label key={g.id} className={'approval-row ' + (checked ? 'approved' : '')}>
-          <GroupAvatar groupId={g.id} title={g.title} retryKey={photoRetryKey} />
-          <span className="group-choice-title"><b>{g.title}</b>{g.kind && <small>{g.kind === 'direct' ? 'שיחה פרטית' : 'קבוצה'}</small>}<small>{checked ? 'מאושרת · זמינה בחשבון' : 'לא מאושרת · סמנו להוספה'}</small></span>
-          <input type="checkbox" aria-label={'אישור שיחה ' + g.title + (childName ? ' עבור ' + childName : '')} checked={checked} disabled={busy || loading || !childId}
-            onChange={e => { lastToggle.current = e.currentTarget; onToggle(g.id, e.target.checked); }} />
-          <span className="custom-check" aria-hidden="true">{checked ? '✓' : ''}</span>
-        </label>;
-      })}
-      {!loading && !groups.length && <div className="picker-empty"><p>אין שיחות ברשימה. לאחר החיבור אפשר לרענן את רשימת השיחות.</p></div>}
-      {!loading && !!groups.length && !visible.length && <div className="picker-empty"><p>{query ? 'לא נמצאו שיחות בשם הזה במסנן הנוכחי. נסו שם אחר או נקו את החיפוש.' : filter === 'approved' ? 'עדיין אין שיחות מאושרות לחשבון הזה.' : 'כל השיחות כבר מאושרות לחשבון הזה.'}</p>
-        {showFilters && filter !== 'all' && <button type="button" className="text-button" onClick={() => { setFilter('all'); setQuery(''); }}>הצגת כל השיחות</button>}</div>}
-    </div>
-  </div>;
+    <p className="sr-only" role="status" aria-live="polite">{`${visible.length} שיחות מוצגות, ${count} נבחרו`}</p>
+    {visible.length
+      ? <ul className="picker-rows" aria-label={kind === 'group' ? 'קבוצות' : 'שיחות פרטיות'}>{visible.map(group => {
+          const others = holders(group.id, grants, children, childId), checked = selected.includes(group.id);
+          return <li key={group.id}>
+            <label className={cx('picker-row', checked && 'is-checked')}>
+              <input type="checkbox" checked={checked} disabled={saving} onChange={() => toggle(group.id)}
+                aria-describedby={others.length ? `picker-others-${group.id}` : undefined}/>
+              <ChatAvatar group={group} retryKey={photoRetryKey}/>
+              <span className="picker-row__text">
+                <strong dir="auto">{group.title}</strong>
+                {others.length > 0 && <small id={`picker-others-${group.id}`}>כבר אצל {others.join(', ')}</small>}
+              </span>
+            </label>
+          </li>;
+        })}</ul>
+      : <EmptyState text={query ? 'אין שיחה בשם הזה. אפשר לנסות שם אחר.'
+          : !groups.length ? 'אין שיחות ברשימה. אחרי שהחשבון מחובר אפשר לרענן את רשימת השיחות.'
+          : kind === 'group' ? `כל הקבוצות כבר אצל ${childName}.` : `כל השיחות הפרטיות כבר אצל ${childName}.`}
+          action={query ? <Button variant="quiet" onClick={() => setQuery('')}>ניקוי החיפוש</Button> : undefined}/>}
+  </Sheet>;
 }

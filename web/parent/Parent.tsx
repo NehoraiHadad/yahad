@@ -1,23 +1,24 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
-import { Flower2, LogOut, MessageCircleHeart, Settings } from 'lucide-react';
+import { useState, useEffect, useRef, useCallback, useLayoutEffect, type ReactNode } from 'react';
+import { Bell, Home, LogOut, MessageCircle, Settings as SettingsIcon } from 'lucide-react';
 import { AccountSettings } from '../AccountSettings';
 import { api, ApiError, isTransientApiError } from '../api';
 import type { Me } from '../app/types';
-import { ChildManagement } from '../ChildManagement';
-import { reconcileChildSelection, readChildSelection, saveChildSelection, type ActionOutcome } from '../childManagementState';
-import { ChildTabletSetup } from '../ChildTabletSetup';
+import { familySetupAvailable, type ActionOutcome } from '../childManagementState';
 import { useBrowserOnline } from '../ConnectionGuidanceView';
-import { DiagnosticsPanel } from '../DiagnosticsPanel';
 import { resilientEventStream } from '../eventStream';
-import { FamilyProgress, familyProgress, type FamilyOverview } from '../FamilyProgress';
+import { familyProgress, type FamilyOverview } from '../FamilyProgress';
 import { FamilySetup } from '../FamilySetup';
-import { HomeAddress } from '../HomeAddress';
-import { LegacyIconButton as IconButton } from '../ui/legacy';
-import { UpdatesPanel } from '../UpdatesPanel';
-import { WahaUpgrade } from '../WahaUpgrade';
-import { ConnectionCard } from './ConnectionCard';
-import { DangerZone, DeleteFamilyDialog } from './DangerZone';
-import { IdentitySettings } from './IdentitySettings';
+import { Badge, Banner, Button, ToastProvider, cx, useMediaQuery } from '../ui';
+import { AlertsScreen } from './Alerts';
+import { ChildDetail } from './ChildDetail';
+import { ChildList, useChildUsage } from './ChildList';
+import { missingRoute, readSafety, type Safety } from './familyApi';
+import { HomeScreen } from './Home';
+import { formatRoute, useParentRoute, type ParentRoute } from './route';
+import { SettingsScreen } from './Settings';
+
+/** What the 0.8 family routes give this server: unknown while loading, false when absent. */
+export type FamilyFeatures = { safety: Safety | null; available: boolean | null; refresh: () => void; setUnread: (n: number) => void };
 
 export function Parent({
   me,
@@ -38,12 +39,13 @@ export function Parent({
   const [data, setData] = useState<FamilyOverview | null>(null),
     [qr, setQr] = useState<string | null>(null),
     [busy, setBusy] = useState(false),
-    [child, setChild] = useState(() => readChildSelection(me.user.id)),
     [settings, setSettings] = useState(false),
-    [addingChild, setAddingChild] = useState(false),
-    [deleteOpen, setDeleteOpen] = useState(false);
-  useEffect(() => { if (data) saveChildSelection(me.user.id, child); }, [me.user.id, child, !!data]);
+    [addingChild, setAddingChild] = useState(false);
+  const [safety, setSafety] = useState<Safety | null>(null), [familyApi, setFamilyApi] = useState<boolean | null>(null);
+  const [alertsRevision, setAlertsRevision] = useState(0);
+  const [route, navigate] = useParentRoute();
   const browserOnline = useBrowserOnline();
+  const wide = useMediaQuery('(min-width: 1024px)');
   const acting = useRef(false), overviewRequest = useRef(0);
   const load = useCallback(async (background = false) => {
     const request = ++overviewRequest.current;
@@ -52,7 +54,6 @@ export function Parent({
       if (d.connector === 'waha' && me.connector === 'baileys') return window.location.reload();
       if (request !== overviewRequest.current) return;
       setData(d);
-      setChild(prev => reconcileChildSelection(d, prev));
       if (d.state === 'qr') {
         // A QR read failure is not an overview failure: the overview succeeded. Drop any old code.
         try {
@@ -75,19 +76,6 @@ export function Parent({
       else onError(e);
     }
   }, [onError]);
-  useEffect(() => {
-    void load();
-    const source = resilientEventStream(() => new EventSource('/api/events'));
-    source.addEventListener('ready', () => void load(true));
-    source.addEventListener('refresh', () => void load(true));
-    source.addEventListener('expired', () => window.dispatchEvent(new Event('session-expired')));
-    const timer = setInterval(() => void load(true), 10000);
-    return () => {
-      overviewRequest.current++;
-      source.close();
-      clearInterval(timer);
-    };
-  }, []);
   /** Run one parent action. `inline` actions report their failure next to the control that
    * started them (the caller shows it); every other failure goes to the notification row. */
   const act = async (path: string, body?: unknown, method = 'POST', inline = false): Promise<ActionOutcome> => {
@@ -111,104 +99,110 @@ export function Parent({
       acting.current = false; setBusy(false);
     }
   };
-  const selectedChild = data ? familyProgress(data).children.find(item => item.id === child) : undefined;
-  // Existing accounts/catalog are persisted setup evidence, not the current
-  // connection state: a temporary disconnect must never hide family management.
-  const familySetupAvailable = !!data && (data.state === 'connected' || data.children.length > 0 || data.groups.length > 0);
+  const selectedChild = route.view === 'child' && data ? familyProgress(data).children.find(item => item.id === route.childId) : undefined;
+  const loadSafety = useCallback(async () => {
+    try { setSafety(await readSafety()); setFamilyApi(true); }
+    catch (e) { if (missingRoute(e)) { setFamilyApi(false); setSafety(null); } }
+  }, []);
+  useEffect(() => {
+    void load();
+    void loadSafety();
+    const source = resilientEventStream(() => new EventSource('/api/events'));
+    source.addEventListener('ready', () => void load(true));
+    source.addEventListener('refresh', () => void load(true));
+    source.addEventListener('alerts', () => { setAlertsRevision(value => value + 1); void loadSafety(); });
+    source.addEventListener('expired', () => window.dispatchEvent(new Event('session-expired')));
+    const timer = setInterval(() => void load(true), 10000);
+    return () => {
+      overviewRequest.current++;
+      source.close();
+      clearInterval(timer);
+    };
+  }, []);
+  /** Grants several chats in a row, then reads the overview once. Stops at the first refusal. */
+  const grantMany = async (childId: string, groupIds: string[]): Promise<{ granted: number; error?: unknown }> => {
+    if (acting.current) return { granted: 0, error: null };
+    acting.current = true; setBusy(true);
+    let granted = 0;
+    try {
+      for (const groupId of groupIds) { await api('/parent/grant', 'PUT', { childId, groupId, allowed: true }); granted++; }
+      return { granted };
+    } catch (e) {
+      return { granted, error: e };
+    } finally {
+      setOverviewStale(true);
+      await load(true);
+      acting.current = false; setBusy(false);
+    }
+  };
+  const features: FamilyFeatures = {
+    safety, available: familyApi, refresh: () => { void loadSafety(); setAlertsRevision(value => value + 1); },
+    setUnread: unread => setSafety(current => current && { ...current, unread }),
+  };
+  const children = data ? familyProgress(data).children : [];
+  const usage = useChildUsage(children.map(child => child.id));
+  const setupAvailable = familySetupAvailable(data);
+  const unread = safety?.unread ?? 0;
+  const openSettings = (id: string, mode: 'profile' | 'password') => { setSettingsChild(id); setSettingsMode(mode); setSettings(true); };
+  const listPane = wide && setupAvailable && (route.view === 'home' || route.view === 'child');
+  const detail = useRef<HTMLDivElement>(null), first = useRef(true);
+  // A route change moves focus to the new screen title and starts it at the top (§5.1).
+  useLayoutEffect(() => {
+    if (first.current) { first.current = false; return; }
+    detail.current?.scrollTo?.({ top: 0 });
+    detail.current?.querySelector<HTMLElement>('[data-screen-title]')?.focus({ preventScroll: true });
+  }, [formatRoute(route).replace(/\/(chats|time|account|tablet)$/, '')]);
+  let screen;
+  if (route.view === 'child')
+    screen = <ChildDetail key={route.childId} me={me} data={data} child={selectedChild} route={route} navigate={navigate} busy={busy} stale={overviewStale}
+      createdChild={createdChild} photoRetryKey={`${data?.state || 'idle'}:${groupPhotoRevision}`} usage={usage[route.childId]} features={features}
+      wide={wide} openChat={openChat} onSettings={openSettings} onRetry={() => void load()}
+      onRefreshCatalog={() => void act('/parent/sync-groups')}
+      onAccess={change => act('/parent/child-access', change, 'PUT', true)}
+      onGrant={change => { setCreatedChild(''); return act('/parent/grant', change, 'PUT', true); }}
+      onGrantMany={grantMany}
+      onIdentity={async (childId, label) => {
+        const saved = await act('/parent/identity', { childId, label }, 'PUT', true);
+        if (!saved.ok) throw saved.error instanceof ApiError ? saved.error
+          : new Error('לא התקבל אישור לשמירת החתימה. בדקו את המצב לאחר הרענון.');
+      }}
+      onChanged={() => { setOverviewStale(true); void load(); }}/>;
+  else if (route.view === 'alerts')
+    screen = <AlertsScreen data={data} features={features} revision={alertsRevision} openChat={openChat}/>;
+  else if (route.view === 'settings')
+    screen = <SettingsScreen me={me} route={route} navigate={navigate} data={data} qr={qr} busy={busy} stale={overviewStale} failed={overviewFailed}
+      browserOnline={browserOnline} wide={wide} logout={logout} openChat={openChat} onParentPassword={() => openSettings('', 'password')}
+      onConnect={() => void act('/parent/connect')}
+      onDisconnect={async () => {
+        setBusy(true);
+        try { await api('/parent/disconnect', 'POST', { erase: false }); setQr(null); await load(); }
+        finally { setBusy(false); }
+      }}
+      onErase={() => act('/parent/disconnect', { erase: true }, 'POST', true)}/>;
+  else
+    screen = <HomeScreen me={me} data={data} qr={qr} busy={busy} stale={overviewStale} failed={overviewFailed} browserOnline={browserOnline}
+      showChildren={!listPane} usage={usage} features={features} navigate={navigate} openChat={openChat} revision={alertsRevision}
+      onAdd={() => setAddingChild(true)} onRetry={() => void load()} onConnect={() => void act('/parent/connect')}/>;
   return (
-    // data-scheme="light": TEMPORARY until the parent area supports dark (listed in web/ui/aliases.css).
-    <main className="parent-page" data-theme="mint" data-scheme="light">
-      <header className="parent-nav">
-        <div className="brand">
-          <MessageCircleHeart /> יחד <span>המרחב להורה</span>
+    <ToastProvider>
+      <main className={cx('parent-page', wide && 'is-wide', route.view === 'child' && 'is-child')} data-theme="mint">
+        <ParentNav route={route} navigate={navigate} unread={unread} alerts={familyApi === true} rail={wide}
+          openChat={openChat} logout={logout}/>
+        {listPane && <aside className="parent-list-pane" aria-label="הילדים">
+          <ChildList children={children} usage={usage} selected={route.view === 'child' ? route.childId : ''} loading={!data} stale={overviewStale}
+            busy={busy} heading navigate={navigate} onAdd={() => setAddingChild(true)} onRetry={() => void load()}/>
+        </aside>}
+        <div className="parent-detail" ref={detail}>
+          {overviewStale && data && <div className="parent-stale"><Banner tone="info" live="polite" title="ממתינים לחיבור לשרת">
+            המידע המוצג עשוי להיות לא מעודכן. שינויים חסומים עד שהמצב יאומת, וננסה שוב לבד.</Banner></div>}
+          {screen}
         </div>
-        <div>
-          <button className="text-button" disabled={busy || overviewStale} onClick={() => { setSettingsChild(''); setSettingsMode('password'); setSettings(true); }}>
-            <Settings size={17} />
-            החשבון שלי
-          </button>
-          <IconButton label="יציאה" onClick={() => void logout()}>
-            <LogOut size={20} />
-          </IconButton>
-        </div>
-      </header>
-      <div className="parent-content">
-        <span className="eyebrow">יחד · ניהול המשפחה</span>
-        <h1>מרחב משלהם.<br /><span>בחירה שלכם.</span></h1>
-        <p className="parent-intro">כל הילדים, השיחות וההגדרות — במקום אחד.</p>
-        {overviewStale && <p className="diagnostics-caption" role="status">עדכון המסך ממתין לחיבור לשרת. ננסה שוב אוטומטית; המידע שכבר מוצג עשוי להיות לא מעודכן. שינויים חסומים עד לאימות המצב.</p>}
-        {me.connector === 'mock' && (
-          <div className="mock-notice">
-            <Flower2 size={21} />
-            <div>
-              <b>אתם בסביבת דוגמה בטוחה</b>
-              <p>אין חיבור ל־WhatsApp. כל השיחות והמדיה כאן הן דוגמאות מקומיות.</p>
-            </div>
-          </div>
-        )}
-        {data?.wahaPreparing && <p>WAHA עדיין אינו מוכן. ודאו ש־Docker ו־Compose v2 מותקנים ופועלים בשרת. שירות העדכון ינסה שוב אוטומטית. החיבור הקיים נשמר.</p>}
-        {data?.wahaUpgrade && <WahaUpgrade linked={!!data.linked} disabled={busy || overviewStale || !browserOnline} />}
-        {data && familyProgress(data).completed < 3 && <FamilyProgress data={data} busy={busy} stale={overviewStale} onAdd={() => setAddingChild(true)} onSelect={id => { setChild(id); setCreatedChild(''); }} />}
-        <ConnectionCard
-          connector={me.connector}
-          data={data}
-          qr={qr}
-          busy={busy}
-          overviewStale={overviewStale}
-          overviewFailed={overviewFailed}
-          browserOnline={browserOnline}
-          onConnect={() => void act('/parent/connect')}
-          onDisconnect={async () => {
-            setBusy(true);
-            try { await api('/parent/disconnect', 'POST', { erase: false }); setQr(null); await load(); }
-            finally { setBusy(false); }
-          }}
-        />
-        {familySetupAvailable ? <>
-          <ChildManagement data={data} selected={child} busy={busy} stale={overviewStale} createdChild={createdChild}
-            photoRetryKey={`${data?.state || 'idle'}:${groupPhotoRevision}`}
-            onAdd={() => setAddingChild(true)} onSelect={id => { setChild(id); setCreatedChild(''); }}
-            onSettings={(id, mode) => { setSettingsChild(id); setSettingsMode(mode); setSettings(true); }}
-            onRetry={() => void load()} onRefresh={() => void act('/parent/sync-groups')}
-            onAccess={change => act('/parent/child-access', change, 'PUT', true)}
-            onGrant={change => { setCreatedChild(''); return act('/parent/grant', change, 'PUT', true); }}>
-            <IdentitySettings key={child} childId={child} disabled={busy || overviewStale}
-              value={data?.children.find(account => account.id === child)?.senderLabel || ''}
-              onSave={async label => {
-                const saved = await act('/parent/identity', { childId: child, label }, 'PUT', true);
-                if (!saved.ok) throw saved.error instanceof ApiError ? saved.error
-                  : new Error('לא התקבל אישור לשמירת החתימה. בדקו את המצב לאחר הרענון.');
-              }}/>
-          </ChildManagement>
-          <ChildTabletSetup child={selectedChild} loaded={!!data} stale={overviewStale} busy={busy}
-            origin={location.origin} siteOrigin={me.siteOrigin} homeNetwork={me.homeNetwork} openChat={openChat}
-            onPassword={id => { setSettingsChild(id); setSettingsMode('password'); setSettings(true); }}/>
-        </> : <section className="parent-card" aria-label="השלבים הבאים" aria-live="polite">
-          <h2>אחרי חיבור החשבון</h2>
-          <p>2. מוסיפים ילד או ילדה. 3. בוחרים אילו שיחות להציג להם.</p>
-          <p>{!data ? 'טוענים את מצב החשבון…' : 'קודם מחברים את WhatsApp למעלה. לאחר החיבור אפשר להמשיך להגדרת הילדים והשיחות.'}</p>
-          {overviewFailed && <button type="button" className="outline-button" disabled={busy} onClick={() => void load()}>ניסיון נוסף</button>}
-        </section>}
-        <HomeAddress siteOrigin={me.siteOrigin} homeNetwork={me.homeNetwork} currentOrigin={location.origin} />
-        <DiagnosticsPanel />
-        <UpdatesPanel />
-        <details className="transparency">
-          <summary>מה חשוב לדעת על המרחב הזה?</summary>
-          <p>
-            זו עדיין זהות ההורה: ההודעות נשלחות מהמספר שלו, והוא יכול לראות אותן ב־WhatsApp. השרת
-            הוא מכשיר מקושר שעשוי לקבל ולפענח גם שיחות שאינן מוצגות לילדים. שיחות מוכרות במשפחה
-            נשמרות עבור ההורה גם בלי אישור לילד. רק שיחות שאושרו זמינות לילד; אין כאן פרטיות
-            מההורה או הצפנה מקצה לקצה עד הדפדפן. מידע ניהולי של שיחות זמין להורה בלבד.
-          </p>
-          <p>
-            ההיסטוריה עלולה להיות חלקית, במיוחד לאחר ניתוק. אין הבטחה לשחזור מלא. שיחות קול ווידאו,
-            הצבעה בסקרים ותוכן חד־פעמי אינם נתמכים. גיבויים מוצפנים עשויים להכיל מידע שנמחק עד לסיום השמירה
-            המוגדרת.
-          </p>
-        </details>
-        <DangerZone busy={busy} onErase={() => void act('/parent/disconnect', { erase: true })} onDeleteFamily={() => setDeleteOpen(true)} />
-      </div>
-      {addingChild && <FamilySetup onDone={id => { setAddingChild(false); setOverviewStale(true); if (id) { setChild(id); setCreatedChild(id); } void load(); }} onClose={() => { setAddingChild(false); setOverviewStale(true); void load(); }} />}
+      </main>
+      {addingChild && <FamilySetup onDone={id => {
+        setAddingChild(false); setOverviewStale(true);
+        if (id) { setCreatedChild(id); navigate({ view: 'child', childId: id, tab: 'chats' }); }
+        void load();
+      }} onClose={() => { setAddingChild(false); setOverviewStale(true); void load(); }} />}
       {settings && (
         <AccountSettings
           children={data?.children}
@@ -218,7 +212,37 @@ export function Parent({
           onClose={() => setSettings(false)}
         />
       )}
-      <DeleteFamilyDialog open={deleteOpen} onClose={() => setDeleteOpen(false)} />
-    </main>
+    </ToastProvider>
   );
+}
+
+/** Home, Alerts and Settings: a bottom tab bar on phones and tablets, a rail at ≥ 1024px. */
+function ParentNav({ route, navigate, unread, alerts, rail, openChat, logout }: {
+  route: ParentRoute; navigate: (route: ParentRoute) => void; unread: number; alerts: boolean; rail: boolean;
+  openChat: () => void; logout: () => Promise<void>;
+}) {
+  const current = route.view === 'child' ? 'home' : route.view;
+  const items: { id: 'home' | 'alerts' | 'settings'; label: string; icon: ReactNode; badge?: number }[] = [
+    { id: 'home', label: 'בית', icon: <Home aria-hidden/> },
+    ...(alerts ? [{ id: 'alerts' as const, label: 'התראות', icon: <Bell aria-hidden/>, badge: unread }] : []),
+    { id: 'settings', label: 'הגדרות', icon: <SettingsIcon aria-hidden/> },
+  ];
+  return <nav className={rail ? 'parent-rail' : 'parent-tabbar'} aria-label="ניווט ראשי">
+    {rail && <span className="parent-brand"><LeafMark/>יחד</span>}
+    {items.map(item => <a key={item.id} href={formatRoute({ view: item.id })} aria-current={current === item.id ? 'page' : undefined}
+      onClick={event => { event.preventDefault(); navigate({ view: item.id }); }}>
+      <span className="parent-nav__icon">{item.icon}{!!item.badge && <Badge tone="alert" label={`${item.badge} התראות שלא נקראו`}>{item.badge}</Badge>}</span>
+      <span className="parent-nav__label">{item.label}</span>
+    </a>)}
+    {rail && <>
+      <span className="parent-rail__spacer"/>
+      <Button variant="quiet" icon={<MessageCircle aria-hidden/>} onClick={openChat}>השיחות של ההורה</Button>
+      <Button variant="quiet" icon={<LogOut aria-hidden/>} onClick={() => void logout()}>יציאה</Button>
+    </>}
+  </nav>;
+}
+
+/** The leaf: two opposite pointed corners (docs/DESIGN.md Summary). */
+export function LeafMark() {
+  return <span className="parent-leaf" aria-hidden="true"/>;
 }

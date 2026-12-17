@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
-import { Activity, Download, RefreshCw, Trash2 } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Download, RefreshCw, Trash2 } from 'lucide-react';
 import { api, shownError, type ShownError } from './api';
 import { InlineError } from './ErrorReference';
+import { Banner, Button, Dialog } from './ui';
 import type { DiagnosticsReport, Operation } from '../src/diagnostics';
 
 const labels: Record<Operation, string> = { db_read: 'קריאה מהמסד', db_write: 'שמירה במסד',
@@ -15,7 +16,7 @@ const bytes = (n: number | null) => n === null ? 'לא זמין' : n >= 1024 ** 
 const ms = (n: number) => n < 1 ? '<1 ms' : Math.round(n).toLocaleString('he-IL') + ' ms';
 
 export function DiagnosticsPanel() {
-  const [open, setOpen] = useState(false), [data, setData] = useState<DiagnosticsReport | null>(null),
+  const [data, setData] = useState<DiagnosticsReport | null>(null),
     [busy, setBusy] = useState(false), [error, setError] = useState<ShownError | null>(null), [confirmClear, setConfirmClear] = useState(false);
   async function refresh() {
     setBusy(true); setError(null);
@@ -23,24 +24,22 @@ export function DiagnosticsPanel() {
     catch (e) { setError(shownError(e)); }
     finally { setBusy(false); }
   }
+  useEffect(() => { void refresh(); }, []);
   const storageSlow = data?.metrics.some(x => ['db_write', 'db_commit', 'media_write'].includes(x.operation) && x.count >= 20 && (x.p95UpperMs === null || x.p95UpperMs >= 250));
   const diskLow = data?.storage.freeBytes !== null && data?.storage.freeBytes !== undefined && data.storage.freeBytes < 512 * 1024 ** 2;
-  return <section className="parent-card diagnostics-card">
-    <button className="diagnostics-toggle" aria-expanded={open} onClick={() => {
-      setOpen(!open); if (!open) void refresh();
-    }}><Activity size={20} /><span><b>מצב המערכת</b><small>אחסון, ביצועים ועדות לתקלות</small></span><span>{open ? 'סגירה' : 'פתיחה'}</span></button>
-    {open && <div className="diagnostics-body">
-      <p>מדדים תפעוליים מצטברים בלבד. אין כאן תוכן שיחות, שמות קבוצות או יומן פעילות של הילדה.</p>
+  return <section className="parent-card diagnostics-card" aria-label="מצב המערכת">
+    <div className="diagnostics-body">
+      <p className="t-small">מדדים תפעוליים מצטברים בלבד. אין כאן תוכן שיחות, שמות קבוצות או יומן פעילות של הילדה.</p>
       <InlineError error={error} />
       {busy && !data && <p role="status">טוענים את מצב המערכת…</p>}
       {data && <>
         {!data.enabled && <p className="diagnostics-notice">איסוף מדדי פעולות כבוי בהגדרות השרת. נתוני המשאבים הנוכחיים עדיין זמינים.</p>}
-        {(diskLow || storageSlow || data.persistenceError) && <p className="diagnostics-notice" role="status">
+        {(diskLow || storageSlow || data.persistenceError) && <Banner tone="warning" live="polite" title="כדאי לבדוק את השרת">
           {diskLow && 'המקום הפנוי נמוך מ־512 MiB. '}
           {storageSlow && 'נמדדו פעולות אחסון ממושכות; כדאי לבדוק את האחסון לצד עומס השרת. '}
           {data.persistenceError && `שמירת האבחון אינה תקינה: ${errors[data.persistenceError]}. המדדים בזיכרון זמינים, אך ייתכן שלא ישרדו אתחול. `}
-          המדדים אינם מאבחנים לבדם כרטיס תקול.
-        </p>}
+          המדדים לבדם לא מאבחנים כרטיס תקול.
+        </Banner>}
         <div className="diagnostics-stats">
           <div><small>מקום פנוי באחסון</small><b dir="ltr">{bytes(data.storage.freeBytes)}</b></div>
           <div><small>זיכרון תהליך השרת</small><b dir="ltr">{bytes(data.process.rssBytes)}</b></div>
@@ -70,14 +69,19 @@ export function DiagnosticsPanel() {
         <p className="diagnostics-caption">שמירה מוצפנת של סיכומים לפי שעה, עד {data.retentionDays} ימים, אחת ל־{Math.round(data.flushSeconds / 60)} דקות. כיבוי פתאומי עלול לאבד את הדגימות שטרם נשמרו. {data.lastSavedAt ? `שמירה אחרונה: ${new Date(data.lastSavedAt).toLocaleString('he-IL')}.` : 'טרם נשמר סיכום לדיסק.'}</p>
       </>}
       <div className="diagnostics-actions">
-        <button className="outline-button" disabled={busy} onClick={() => void refresh()}><RefreshCw size={16} />רענון</button>
-        <a className="outline-button" href="/api/parent/diagnostics?download=1" download><Download size={16} />הורדת דוח</a>
-        <button className="text-button" onClick={() => setConfirmClear(!confirmClear)}><Trash2 size={16} />מחיקת מדדי המשפחה</button>
+        <Button icon={<RefreshCw aria-hidden/>} loading={busy && !confirmClear} onClick={() => void refresh()}>רענון</Button>
+        <a className="y-btn y-btn--secondary" href="/api/parent/diagnostics?download=1" download><span className="y-btn__icon" aria-hidden="true"><Download/></span><span className="y-btn__label">הורדת דוח</span></a>
+        <Button variant="danger" icon={<Trash2 aria-hidden/>} onClick={() => setConfirmClear(true)}>מחיקת מדדי המשפחה</Button>
       </div>
-      {confirmClear && <div className="diagnostics-notice"><p>למחוק את הסיכומים שנאספו למשפחה הזו? מדדים חדשים ימשיכו להיאסף אם האיסוף פעיל.</p><button className="outline-button" disabled={busy} onClick={async () => {
-        setBusy(true); try { await api('/parent/diagnostics', 'DELETE'); setConfirmClear(false); await refresh(); }
-        catch (e) { setError(shownError(e)); } finally { setBusy(false); }
-      }}>מחיקה</button></div>}
-    </div>}
+      <Dialog open={confirmClear} destructive onClose={() => { if (!busy) setConfirmClear(false); }} title="למחוק את מדדי המשפחה?"
+        actions={<><Button disabled={busy} onClick={() => setConfirmClear(false)}>ביטול</Button>
+          <Button variant="danger-solid" loading={busy} onClick={async () => {
+            setBusy(true); try { await api('/parent/diagnostics', 'DELETE'); setConfirmClear(false); await refresh(); }
+            catch (e) { setError(shownError(e)); } finally { setBusy(false); }
+          }}>מחיקת המדדים</Button></>}>
+        <ul><li>הסיכומים שנאספו למשפחה הזו יימחקו.</li><li>מדדים חדשים ימשיכו להיאסף אם האיסוף פעיל.</li></ul>
+        <InlineError error={error} />
+      </Dialog>
+    </div>
   </section>;
 }

@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
-import { Check } from 'lucide-react';
 import { shownError, type ShownError } from '../api';
 import { InlineError } from '../ErrorReference';
+import { Button, Field } from '../ui';
 
 export function IdentitySettings({
   childId,
@@ -22,7 +22,7 @@ export function IdentitySettings({
   useEffect(() => { setLabel(value); setSaved(false); }, [value]);
   return (
     <form
-      className="parent-card identity-settings"
+      className="identity-settings"
       onSubmit={async (e) => {
         e.preventDefault();
         if (submitting.current || disabled || !childId) return;
@@ -37,41 +37,32 @@ export function IdentitySettings({
         }
       }}
     >
-      <div>
-        <span className="eyebrow">מי כותב או כותבת?</span>
-        <h2>חתימה אוטומטית להודעות</h2>
-        <p>השולח ב־WhatsApp נשאר ההורה. חתימה עוזרת למשתתפים לדעת מי כתב או כתבה.</p>
+      <p className="t-small">השולח ב־WhatsApp נשאר ההורה. חתימה עוזרת למשתתפים לדעת מי כתב או כתבה.</p>
+      <Field
+        label="חתימה אוטומטית"
+        maxLength={40}
+        disabled={disabled || busy}
+        value={label}
+        placeholder="בלי חתימה"
+        onChange={(e) => {
+          setLabel(e.target.value);
+          setSaved(false);
+          setError(null);
+        }}
+      />
+      <div className="signature-preview" dir="auto">
+        {label.trim() ? `${label.trim()}: היי, מתי נפגשים?` : 'בלי חתימה. ההודעות נשלחות מהמספר של ההורה.'}
       </div>
-      <label>
-        כיתוב שההורה בוחר
-        <input
-          aria-label="חתימה אוטומטית"
-          maxLength={40}
-          disabled={disabled || busy}
-          value={label}
-          placeholder="ללא חתימה"
-          onChange={(e) => {
-            setLabel(e.target.value);
-            setSaved(false);
-            setError(null);
-          }}
-        />
-      </label>
-      <div className="signature-preview">
-        {label.trim()
-          ? `${label.trim()}: היי, מתי נפגשים?`
-          : 'ללא חתימה · ההודעות נשלחות מהמספר של ההורה'}
-      </div>
-      <p>
+      <p className="t-small t-muted">
         בטקסט ובכיתובי תמונות, סרטונים ומסמכים החתימה מצורפת ישירות. לפני הודעה קולית או מדבקה נשלחת
         הודעת זיהוי נפרדת. אם היא נשלחה והמדיה נכשלה, היא עשויה להישאר לבדה. תגובות אימוג׳י תמיד
         מופיעות בשם ההורה. החתימה אינה הוכחת זהות.
       </p>
       <InlineError error={error} />
-      <button className="outline-button" disabled={!childId || busy || disabled || label.trim() === value}>
-        {busy ? 'שומרים…' : saved && !disabled ? 'החתימה נשמרה' : 'שמירת החתימה'}
-        <Check size={17} />
-      </button>
+      <div className="form-actions">
+        <Button type="submit" variant="primary" loading={busy} disabled={!childId || disabled || label.trim() === value}>שמירת החתימה</Button>
+        {saved && !disabled && <span className="t-small form-saved" role="status">נשמר.</span>}
+      </div>
     </form>
   );
 }

@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { GroupPicker } from '../web/GroupPicker.js';
+import { ChatPicker } from '../web/GroupPicker.js';
+import { ToastProvider } from '../web/ui/index.js';
 import { appStyles } from './helpers/web-styles.js';
 
 // Structural guards, not browser geometry/visual acceptance. In a long list,
@@ -21,38 +22,36 @@ function property(selector: string, name: string): string | undefined {
   return values.at(-1)?.[1];
 }
 
-test('admin checkbox containing block stays within each scrollable approval row', () => {
-  assert.equal(property('.approval-row input', 'position'), 'absolute');
-  assert.equal(property('.approval-row', 'position'), 'relative',
-    'Without a positioned row the invisible checkbox can escape list clipping and extend page scrolling');
-  assert.equal(property('.approval-row input', 'width'), '1px');
-  assert.equal(property('.approval-row input', 'height'), '1px');
-  assert.notEqual(property('.approval-row', 'overflow'), 'hidden', 'Do not clip the visible keyboard focus ring');
-  assert.match(rules('.approval-row input:focus-visible + .custom-check').join(''), /outline:\s*3px/);
+test('picker checkboxes are real, visible controls inside each row', () => {
+  // Native checkboxes, never visually hidden 1px inputs that could escape list clipping.
+  for (const rule of rules('.picker-row input')) {
+    assert.doesNotMatch(rule, /position:\s*absolute|display:\s*none|opacity:\s*0/);
+    assert.match(rule, /inline-size:\s*24px/);
+  }
+  assert.match(rules('.picker-row').join(''), /min-block-size:\s*64px/, 'rows stay comfortable touch targets');
+  assert.notEqual(property('.picker-row', 'overflow'), 'hidden', 'Do not clip the visible keyboard focus ring');
 });
 
-test('admin group list keeps bounded internal scrolling on desktop and narrow screens', () => {
-  const listRules = rules('.scrollable-group-list');
-  assert.ok(listRules.length >= 2, 'Keep desktop and narrow-screen limits');
-  for (const rule of listRules.filter(rule => /max-height:/.test(rule)))
-    assert.match(rule, /max-height:\s*min\(\d+px,\s*\d+dvh\)/);
-  assert.equal(property('.scrollable-group-list', 'overflow-y'), 'auto');
+test('the chat picker is full screen on phones with its controls kept in view', () => {
+  assert.match(rules('.chat-picker .y-modal__panel').join(''), /block-size:\s*100dvh/);
+  assert.equal(property('.chat-picker__controls', 'position'), 'sticky');
   assert.notEqual(property('.parent-page', 'overflow'), 'hidden', 'Real admin content must stay reachable');
+  assert.equal(property('.parent-detail', 'overflow'), 'auto');
 });
 
-test('long, filtered, and cleared group lists retain native labelled keyboard controls', () => {
+test('long, filtered, and cleared chat lists retain native labelled keyboard controls', () => {
   const groups = Array.from({ length: 180 }, (_, i) => ({ id: `synthetic-${i}@g.us`, title: `שיחה ${i}` }));
-  const render = (visible: typeof groups) => renderToStaticMarkup(React.createElement(GroupPicker, {
-    groups: visible, grants: [{ user_id: 'synthetic-child', group_id: groups[179].id }],
-    childId: 'synthetic-child', busy: false, loading: false, onToggle() {},
-  }));
-  for (const visible of [groups, [groups[179]], [], groups]) {
+  const render = (visible: typeof groups) => renderToStaticMarkup(React.createElement(ToastProvider, null, React.createElement(ChatPicker, {
+    open: true, onClose() {}, groups: visible, grants: [{ user_id: 'synthetic-child', group_id: groups[179].id }], children: [],
+    childId: 'synthetic-child', childName: 'ילד סינתטי', busy: false, onConfirm: async () => ({ granted: 0 }),
+  })));
+  for (const visible of [groups, [groups[179]], [groups[0]], [], groups]) {
     const html = render(visible);
-    assert.equal((html.match(/<label class="approval-row /g) || []).length, visible.length);
-    assert.equal((html.match(/<input type="checkbox" aria-label="אישור שיחה /g) || []).length, visible.length);
-    assert.match(html, /class="approval-list scrollable-group-list"[^>]*tabindex="0"/);
+    const offered = visible.filter(group => group.id !== groups[179].id).length;
+    assert.equal((html.match(/<label class="picker-row/g) || []).length, offered);
+    assert.equal((html.match(/<input type="checkbox"/g) || []).length, offered);
     assert.doesNotMatch(html, /<input[^>]*(?:hidden=|tabindex="-1"|disabled="")/);
-    assert.equal((html.match(/checked=""/g) || []).length, visible.length ? 1 : 0);
+    assert.equal((html.match(/checked=""/g) || []).length, 0, 'nothing is pre-selected');
   }
 });
 
@@ -60,8 +59,8 @@ test('long, filtered, and cleared group lists retain native labelled keyboard co
 test('child login details are not hidden by responsive styles', () => {
   for (const rule of rules('.tablet-login-field'))
     assert.doesNotMatch(rule, /display:\s*none|visibility:\s*hidden/);
-  assert.match(rules('.tablet-login-field input').join(''), /min-width:\s*0/);
-  assert.match(rules('.tablet-login-field input').join(''), /width:\s*100%/);
+  assert.match(rules('.tablet-login-field input').join(''), /min-inline-size:\s*0/);
+  assert.match(rules('.tablet-login-field input').join(''), /(^|;|\s)inline-size:\s*100%/);
   assert.match(rules('.tablet-setup bdi').join(''), /overflow-wrap:\s*anywhere/);
   assert.match(rules('.tablet-setup-steps').join(''), /grid-template-columns:\s*1fr/);
 });
