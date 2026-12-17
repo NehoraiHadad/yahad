@@ -2,6 +2,8 @@ import { z } from 'zod';
 import { conversationKind } from '../conversation-id.js';
 import { restrictedContent } from './message-retention.js';
 import { reactionTime } from './message-updates.js';
+import { normalizeInteractive } from './interactive-content.js';
+import { normalizeSharedContent } from './shared-content.js';
 import type { Incoming } from './types.js';
 
 export const providerId = (id: string) => id.replace(/@s\.whatsapp\.net$/, '@c.us');
@@ -32,7 +34,20 @@ export type Envelope = z.infer<typeof envelope>;
 const temporary = (d: Envelope['_data']) =>
   !!(d.IsEphemeral || d.IsViewOnce || d.IsViewOnceV2 || d.IsViewOnceV2Extension) ||
   restrictedContent(d.Message) || restrictedContent(d.RawMessage);
-const mediaTypes = ['image', 'video', 'document', 'audio', 'sticker'] as const;
+/** Album photos and captioned files arrive inside a container. Every field here is
+ * also inspected by restrictedContent, so unwrapping cannot hide a temporary message. */
+const containers = ['associatedChildMessage', 'documentWithCaptionMessage', 'editedMessage', 'groupStatusMessage', 'groupStatusMessageV2'];
+const container = z.object({ message: content });
+function unwrap(body: Envelope['_data']['Message']) {
+  for (let depth = 0; depth < 8; depth++) {
+    const inner = containers.map((field) => container.safeParse(body[field])).find((x) => x.success);
+    if (!inner?.success) break;
+    body = inner.data.message;
+  }
+  return body;
+}
+const mediaTypes = [['image', 'image'], ['video', 'video'], ['ptv', 'video'], ['document', 'document'],
+  ['audio', 'audio'], ['sticker', 'sticker']] as const;
 export function incoming(row: Envelope): Incoming | undefined {
   const d = row._data,
     groupId = localId(d.Info.Chat),
@@ -52,22 +67,25 @@ export function incoming(row: Envelope): Incoming | undefined {
     fromMe: row.fromMe,
     time: row.timestamp * 1000,
     sender: row.fromMe ? 'אני' : d.Info.PushName || row.participant || row.from,
-    status: row.fromMe ? (row.ack === 3 ? 'read' : row.ack === 2 ? 'delivered' : 'sent') : 'sent',
+    // A group's single status does not say that every member received the message.
+    status: row.fromMe && conversationKind(groupId) === 'direct' ? receiptLevel(row.ack) ?? 'sent' : 'sent',
     kind: 'unsupported',
     text: 'סוג ההודעה אינו נתמך',
   };
   if (temporary(d)) return { ...msg, restricted: true };
-  const body = d.Message;
+  const body = unwrap(d.Message);
+  // Only announces how many photos follow; each arrives as its own message.
+  if (body.albumMessage) return;
   const replyId = row.replyTo?.id ?? undefined;
-  for (const kind of mediaTypes) {
+  for (const [field, kind] of mediaTypes) {
     const file = z
-      .object({ mimetype: z.string(), fileName: z.string().nullish() })
-      .safeParse(body[kind + 'Message']);
+      .object({ mimetype: z.string(), fileName: z.string().nullish(), caption: z.string().nullish() })
+      .safeParse(body[field + 'Message']);
     if (file.success)
       return {
         ...msg,
         kind,
-        text: row.body ?? '',
+        text: row.body || file.data.caption || (field === 'ptv' ? 'הודעת וידאו עגולה' : ''),
         mime: file.data.mimetype,
         filename: file.data.fileName ?? undefined,
         replyId,
@@ -84,8 +102,29 @@ export function incoming(row: Envelope): Incoming | undefined {
       poll: { options: poll.data.options.map((o) => o.optionName) },
     };
   if (body.protocolMessage || body.reactionMessage || body.pollUpdateMessage) return;
+  const shared = normalizeSharedContent(body);
+  if (shared) return { ...msg, ...shared };
   if (row.body) return { ...msg, kind: 'text', text: row.body, replyId };
-  return msg;
+  return { ...msg, ...normalizeInteractive(body) };
+}
+
+const receiptLevel = (ack?: number | null) => (ack ?? 0) >= 3 ? 'read' as const : ack === 2 ? 'delivered' as const : undefined;
+
+/** Someone else's delivery or read receipt for a message we sent. */
+export const receiptEvents = ['message.ack', 'message.ack.group'] as const;
+const receiptEvent = z.object({ event: z.enum(receiptEvents), payload: z.object({
+  id: z.string(), fromMe: z.literal(true), ack: z.number(),
+  _data: z.object({ Chat: z.string(), Sender: z.string(), SenderAlt: z.string().nullish() }),
+}) });
+export function messageReceipt(value: unknown) {
+  const parsed = receiptEvent.safeParse(value);
+  if (!parsed.success) return;
+  const { id, ack, _data: d } = parsed.data.payload, level = receiptLevel(ack), target = id.split('_')[2];
+  const chat = bareId(d.Chat), users = [bareId(d.Sender), bareId(d.SenderAlt)].filter((x) => x !== undefined);
+  if (!level || !target || !chat) return;
+  // A private chat may be stored under either identity of the same person.
+  const chats = [...new Set([chat, ...(conversationKind(chat) === 'direct' ? users : [])])].filter((x) => conversationKind(x));
+  return { id: target, level, chats, users };
 }
 
 /** Changes to an existing message. WAHA leaves them out of its message pages,

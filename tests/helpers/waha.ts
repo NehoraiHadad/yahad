@@ -45,6 +45,7 @@ export async function fixture(upgrade = false) {
     pulls: 0,
     sends: 0,
     photos: 0,
+    picture: null as string | null,
     actions: [] as { method: string; target: string; body?: unknown }[],
     session: undefined as unknown,
     rows: [
@@ -73,7 +74,7 @@ export async function fixture(upgrade = false) {
     data.session = {
       config: (req.body as { config: unknown }).config,
       status: data.initialStatus,
-      me: { id: '11@c.us' },
+      me: { id: '11@c.us', lid: '900@lid' },
     };
     return data.session;
   });
@@ -112,6 +113,15 @@ export async function fixture(upgrade = false) {
       return data.rows.slice(offset, offset + Number(req.query.limit));
     },
   );
+  provider.get('/api/default/groups/:id/participants/v2', async () => [
+    { id: '900@lid', pn: '11@c.us', role: 'admin' },
+    { id: '123@lid', pn: '972500000000@c.us', role: 'participant' },
+    { id: '55@lid', pn: '', role: 'participant' },
+  ]);
+  provider.get<{ Params: { chat: string } }>('/api/default/chats/:chat/picture', async (req) => {
+    data.actions.push({ method: 'PICTURE', target: req.params.chat });
+    return { url: data.picture };
+  });
   provider.get<{ Params: { id: string } }>('/api/default/chats/:chat/messages/:id', async (req, reply) => {
     const row = data.rows.find((x) => x._data.Info.ID === req.params.id.split('_')[2]);
     if (!row) return reply.code(404).send();

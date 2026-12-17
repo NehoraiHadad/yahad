@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fixture, message, allowed, hidden } from './helpers/waha.js';
-import { incoming } from '../src/connectors/waha-message.js';
+import { envelope, incoming } from '../src/connectors/waha-message.js';
 
 async function until(predicate: () => boolean | Promise<boolean>) {
   for (let i = 0; i < 100; i++) {
@@ -225,7 +225,7 @@ test('default local socket wakes an authenticated pull and closes with the app',
   assert.equal(socket.url.pathname, '/ws');
   assert.equal(socket.url.searchParams.get('session'), 'default');
   assert.equal(socket.url.searchParams.get('events'),
-    'message.any,session.status,message.revoked,message.edited,message.reaction');
+    'message.any,session.status,message.revoked,message.edited,message.reaction,message.ack,message.ack.group');
   assert.equal(socket.url.searchParams.get('x-api-key'), f.config.waha!.apiKey);
   const pulls = f.data.pulls;
   f.data.rows.push(message('socket', 'Socket delivery'));
@@ -437,4 +437,70 @@ test('changes made by others arrive from events; forged edits and hidden chats d
   await until(() => get('slow')?.text === 'Edited slow');
   assert.equal(get('two')?.deleted, true);
   assert.equal(get('two')?.text, '');
+});
+
+test('albums, shared contacts and locations are readable; containers never hide temporary content', () => {
+  const read = (body: string | null, content: Record<string, unknown>) =>
+    incoming(envelope.parse({ ...message('x', '', allowed, 1000, content), body }));
+  const image = { mimetype: 'image/jpeg', caption: 'Beach' };
+  const album = read(null, { associatedChildMessage: { message: { imageMessage: image } }, messageContextInfo: {} });
+  assert.deepEqual([album?.kind, album?.text, album?.mime], ['image', 'Beach', 'image/jpeg']);
+  assert.equal(read(null, { albumMessage: { expectedImageCount: 2 } }), undefined);
+  assert.equal(read(null, { associatedChildMessage: { message: { viewOnceMessage: { message: { imageMessage: image } } } } })?.restricted, true);
+  assert.equal(read(null, { ptvMessage: { mimetype: 'video/mp4' } })?.kind, 'video');
+  const contact = read(null, { contactMessage: { displayName: 'Dana', vcard: 'BEGIN:VCARD\nVERSION:3.0\nFN:Dana\nTEL;type=CELL:+972 50-000-0000\nNOTE:secret\nEND:VCARD' } });
+  assert.equal(contact?.kind, 'contact');
+  assert.match(contact!.text, /Dana\n\+972 50-000-0000$/);
+  assert.equal(read(null, { locationMessage: { degreesLatitude: 32.1, degreesLongitude: 34.8 } })?.kind, 'location');
+  assert.equal(read(null, { liveLocationMessage: { degreesLatitude: 32.1, degreesLongitude: 34.8 } })?.unsupportedReason, 'live-location');
+});
+
+test('ticks follow every group member, private receipts follow either identity, others are ignored', async (t) => {
+  const f = await fixture();
+  t.after(() => f.close());
+  const headers = { cookie: 'sid=' + f.parent.sid, origin: f.config.origin, 'x-csrf-token': f.parent.csrf };
+  await f.app.inject({ method: 'POST', url: '/api/parent/connect', headers });
+  await until(() => f.data.pulls > 0);
+  const direct = '972500000000@s.whatsapp.net', row = (id: string, chat: string, ack: number) => {
+    const m = message(id, id, chat);
+    return { ...m, id: 'true_' + chat.replace('s.whatsapp.net', 'c.us') + '_' + id, from: chat.replace('s.whatsapp.net', 'c.us'), fromMe: true, ack,
+      _data: { ...m._data, Info: { ...m._data.Info, IsFromMe: true } } };
+  };
+  // A group row may say "read" after a single reader, so it proves only that the message was sent.
+  f.data.rows.push(row('mine', allowed, 3), row('dm', direct, 1));
+  await f.hook();
+  const get = (id: string, g = allowed) => f.store.getMessage(f.family.familyId, g, id);
+  await until(() => !!get('mine'));
+  assert.equal(get('mine')?.status, 'sent');
+  const receipt = (id: string, Chat: string, Sender: string, ack: number, fromMe = true) =>
+    f.hook({ event: Chat.endsWith('@g.us') ? 'message.ack.group' : 'message.ack', payload: {
+      id: fromMe + '_' + Chat + '_' + id + '_x', fromMe, ack, _data: { Chat, Sender, SenderAlt: Chat.endsWith('@lid') ? direct : '' } } });
+  await receipt('mine', allowed, '123:4@lid', 3);
+  await until(() => get('mine')?.groupReceipts?.['123@lid'] === 'read');
+  assert.equal(get('mine')?.status, 'sent');
+  assert.deepEqual(Object.keys(get('mine')!.groupReceipts!).sort(), ['123@lid', '55@lid']);
+  await receipt('mine', allowed, '55@lid', 2);
+  await until(() => get('mine')?.status === 'delivered');
+  await receipt('mine', allowed, '55@lid', 3);
+  await until(() => get('mine')?.status === 'read');
+  // The private chat is granted under a phone number; its receipt arrives under a LID.
+  assert.equal((await f.app.inject({ method: 'PUT', url: '/api/parent/grant', headers,
+    payload: { childId: f.family.childId, groupId: direct, allowed: true } })).statusCode, 200);
+  await f.hook();
+  await until(() => !!get('dm', direct));
+  assert.equal(get('dm', direct)?.status, 'sent');
+  await receipt('dm', '777@lid', '777@lid', 3);
+  await until(() => get('dm', direct)?.status === 'read');
+  // Our own reading and foreign chats do not even cause a pull.
+  await delay(300);
+  const pulls = f.data.pulls;
+  await receipt('one', allowed, '900@lid', 3, false);
+  await receipt('private', '120363999@g.us', '123@lid', 3);
+  await delay(500);
+  assert.equal(f.data.pulls, pulls);
+  // A picture URL outside WhatsApp's own CDN is never fetched.
+  f.data.picture = 'http://127.0.0.1/secret';
+  const photo = await f.app.inject({ url: '/api/groups/' + allowed + '/photo', headers });
+  assert.equal(photo.statusCode, 404);
+  assert.deepEqual(f.data.actions.at(-1), { method: 'PICTURE', target: allowed });
 });

@@ -1,4 +1,6 @@
 import type { Config } from '../config.js';
+import { z } from 'zod';
+import { fetchGroupPhoto } from '../group-photos.js';
 import { envelope, incoming, providerId, type Envelope } from './waha-message.js';
 
 export type WahaConfig = NonNullable<Config['waha']>;
@@ -38,6 +40,17 @@ export class WahaApi {
     const found = incoming(row);
     if (found?.id !== id || found.groupId !== group) throw new Error('Original message unavailable');
     return row;
+  }
+  async participants(group: string) {
+    const rows = z.array(z.object({ id: z.string(), pn: z.string().nullish() }))
+      .parse(await this.json('default/groups/' + encodeURIComponent(group) + '/participants/v2'));
+    return rows.map((p) => ({ id: p.id, phoneNumber: p.pn ?? undefined }));
+  }
+  async picture(chat: string) {
+    // WAHA keeps even a failed lookup for a day; the app has its own short cache.
+    const path = 'default/chats/' + encodeURIComponent(providerId(chat)) + '/picture?refresh=true';
+    const { url } = z.object({ url: z.string().nullish() }).parse(await this.json(path));
+    return url ? fetchGroupPhoto(url) : undefined;
   }
   async media(row: Envelope, max: number) {
     const path = this.messages(row.from) + '/' + encodeURIComponent(row.id) + '?downloadMedia=true';

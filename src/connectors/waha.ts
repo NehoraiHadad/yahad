@@ -4,13 +4,14 @@ import { SendNotSubmittedError } from '../send-outcome.js';
 import { conversationKind } from '../conversation-id.js';
 import type { Connector, ConnectorHooks, ConnectionState, Outgoing, StoredMessage } from './types.js';
 import { WahaApi, type WahaConfig } from './waha-api.js';
-import { changeEvents, envelope, incoming, messageChange, providerId, sameAuthor, type Envelope } from './waha-message.js';
+import { applyRecipientReceipt, groupReceiptStatus, initialRecipients, recipientOf } from './group-receipts.js';
+import { changeEvents, envelope, incoming, messageChange, messageReceipt, providerId, receiptEvents, sameAuthor, type Envelope } from './waha-message.js';
 import { readOnlyKind } from '../rich-content.js';
 
 const session = z.object({
   status: z.string(),
   config: z.object({ metadata: z.object({ yahad: z.string().optional() }).nullish() }).nullish(),
-  me: z.object({ id: z.string() }).nullish(),
+  me: z.object({ id: z.string(), lid: z.string().nullish() }).nullish(),
 });
 const group = z.object({
   JID: z.string().refine((id) => conversationKind(id) === 'group'),
@@ -26,7 +27,8 @@ const endpoints = {
 };
 const sessionPath = 'sessions/default';
 type Change = NonNullable<ReturnType<typeof messageChange>>;
-const eventNames = ['message.any', 'session.status', ...changeEvents];
+type MessageReceipt = NonNullable<ReturnType<typeof messageReceipt>>;
+const eventNames = ['message.any', 'session.status', ...changeEvents, ...receiptEvents];
 
 function startSession(api: WahaApi, config: WahaConfig, binding: string) {
   return api.json('sessions', 'POST', {
@@ -107,7 +109,7 @@ export class WahaConnector implements Connector {
     delete: true,
     typing: false,
     read: false,
-    receipts: false,
+    receipts: true,
     historyRequest: true,
     storedHistory: true,
     providerPreviews: true,
@@ -120,7 +122,9 @@ export class WahaConnector implements Connector {
   private running?: Promise<void>;
   private again = false;
   /** Held until an account check succeeds: REST cannot supply a missed deletion later. */
-  private changes: { change: Change; attempts: number }[] = [];
+  private changes: { apply: () => Promise<boolean>; attempts: number }[] = [];
+  private self: (string | undefined)[] = [];
+  private members = new Map<string, { at: number; participants: Awaited<ReturnType<WahaApi['participants']>> }>();
   private binding = '';
   private state: ConnectionState = 'idle';
   private nextCatalog = 0;
@@ -147,9 +151,12 @@ export class WahaConnector implements Connector {
   }
   wake(event?: unknown) {
     if (this.stopped) return;
-    const change = messageChange(event);
-    if (change) {
-      this.changes.push({ change, attempts: 0 });
+    const change = messageChange(event), receipt = messageReceipt(event);
+    // Most receipts concern chats that were never granted, or our own reading.
+    if (!receipt && receiptEvents.some((name) => name === (event as { event?: unknown } | undefined)?.event)) return;
+    if (receipt && !receipt.chats.some((g) => this.hooks.allowed(g))) return;
+    if (change || receipt) {
+      this.changes.push({ apply: () => change ? this.applyChange(change) : this.applyReceipt(receipt!), attempts: 0 });
       if (this.changes.length > 1000) this.changes.shift();
     }
     if (this.again) return;
@@ -244,6 +251,7 @@ export class WahaConnector implements Connector {
     if (current.status !== 'WORKING' || !current.me?.id) return this.transition('reconnecting');
     if (account && current.me.id !== account) return this.transition('conflict');
     if (!account) this.hooks.authSet('waha:account', current.me.id);
+    this.self = [current.me.id, current.me.lid ?? undefined];
     if (this.state !== 'connected' || Date.now() >= this.nextCatalog) {
       const groups = await this.loadGroups();
       if (this.stopped) return;
@@ -280,7 +288,7 @@ export class WahaConnector implements Connector {
   private async applyChanges() {
     for (const item of this.changes.splice(0)) {
       if (this.stopped) return;
-      const done = await this.applyChange(item.change).catch(() => false);
+      const done = await item.apply().catch(() => false);
       // The provider may list an original a moment after announcing its edit.
       if (!done && ++item.attempts < 5) this.changes.push(item);
     }
@@ -299,6 +307,34 @@ export class WahaConnector implements Connector {
     message.guard = () => !this.stopped;
     await this.hooks.incoming(message);
     return true;
+  }
+  private async applyReceipt({ id, level, chats, users }: MessageReceipt) {
+    const g = chats.find((chat) => this.hooks.allowed(chat) && this.hooks.getMessage(chat, id));
+    if (!g) return false;
+    const direct = conversationKind(g) === 'direct';
+    const participants = direct ? [] : await this.participants(g);
+    const m = this.hooks.getMessage(g, id);
+    if (!m?.fromMe || m.deleted || this.stopped || !this.hooks.allowed(g)) return true;
+    if (direct) {
+      if (m.status !== 'read' && m.status !== level) this.hooks.update(g, id, { status: level });
+      return true;
+    }
+    const recipient = users.map((user) => recipientOf({ participants }, user, this.self)).find(Boolean);
+    const states = recipient && applyRecipientReceipt(m.groupReceipts || initialRecipients({ participants }, this.self), recipient, level);
+    if (states) this.hooks.update(g, id, { groupReceipts: states, status: groupReceiptStatus(states) });
+    return true;
+  }
+  private async participants(g: string) {
+    const known = this.members.get(g);
+    if (known && Date.now() - known.at < 300_000) return known.participants;
+    const participants = await this.api.participants(g);
+    this.members.set(g, { at: Date.now(), participants });
+    return participants;
+  }
+  async groupPhoto(g: string) {
+    this.requireConnected();
+    const photo = await this.api.picture(g);
+    return this.stopped ? undefined : photo;
   }
   private async catchUp() {
     const cursor = Number(this.hooks.authGet('waha:cursor'));
