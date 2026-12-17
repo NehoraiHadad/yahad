@@ -364,14 +364,17 @@
 .cv-sticker { max-inline-size: 160px; cursor: default; }
 .cv-image img, .cv-sticker img { display: block; inline-size: 100%; block-size: auto; max-block-size: 360px; object-fit: cover; }
 .cv-bubble:has(.cv-image) .cv-text { margin-block-start: var(--s2); }
-.cv-video { display: block; inline-size: min(280px, 100%); max-block-size: 360px; border-radius: var(--r-m); background: var(--sunken); }
-.cv-audio { display: block; inline-size: min(280px, 100%); }
+/* A fixed size that may shrink: a percentage size would make the bubble measure the media's own
+ * width, so a video widened it and an audio player collapsed. */
+.cv-video { display: block; inline-size: 280px; max-inline-size: 100%; max-block-size: 360px; border-radius: var(--r-m); background: var(--sunken); }
+.cv-audio { display: block; inline-size: 280px; max-inline-size: 100%; }
 .cv-document {
   display: flex;
   align-items: center;
   gap: var(--s3);
   min-block-size: 56px;
-  inline-size: min(280px, 100%);
+  inline-size: 280px;
+  max-inline-size: 100%;
   padding: var(--s2) var(--s3);
   border-radius: var(--r-m);
   background: var(--sunken);

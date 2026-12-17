@@ -16,6 +16,8 @@ export type Me = {
   idleMs: number | null;
   maxMedia: number;
   senderLabel?: string;
+  /** A child: word alerts are on for this account. */
+  safetyActive?: boolean;
   siteOrigin?: string;
   homeNetwork?: HomeNetwork;
 };

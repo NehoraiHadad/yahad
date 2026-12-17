@@ -1,9 +1,10 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useMemo, useRef, useSyncExternalStore, type ComponentProps } from 'react';
 import { AccountSettings } from '../AccountSettings';
 import type { Me } from '../app/types';
 import { UsageOverlay } from '../UsageBudget';
 import { ChatSidebar } from './ChatSidebar';
 import { ConversationView } from './ConversationView';
+import { readDrafts, subscribeDrafts } from './drafts';
 import { ThemePanel, type TextSize } from './ThemePanel';
 import { useConversation } from './useConversation';
 import { useScheme } from '../ui/scheme';
@@ -21,25 +22,37 @@ const store = (key: string, value: string) => {
   try { localStorage.setItem(key, value); } catch { /* Storage blocked: this page only. */ }
 };
 
+/** The list with this account's unsent drafts. It subscribes here, so typing in the composer
+ * renders the list (its rows are memoised) and not the open conversation. */
+function SidebarWithDrafts(props: ComponentProps<typeof ChatSidebar>) {
+  const userId = props.me.user.id;
+  // A string snapshot: equal drafts compare equal, so nothing renders twice.
+  const snapshot = () => JSON.stringify(readDrafts(userId));
+  const saved = useSyncExternalStore(subscribeDrafts, snapshot, snapshot);
+  const drafts = useMemo(() => JSON.parse(saved) as Record<string, string>, [saved]);
+  return <ChatSidebar {...props} drafts={drafts} />;
+}
+
 export function Chat({
   me,
   onMe,
   logout,
+  signOut,
   parent,
   routeGroup,
   onSelect,
   onError,
-  drafts,
 }: {
   me: Me;
   onMe: (x: Me) => void;
+  /** Locks this device; drafts stay. */
   logout: () => Promise<void>;
+  /** Leaves the account; its drafts leave this device too. */
+  signOut: () => Promise<void>;
   parent: () => void;
   routeGroup?: string | null;
   onSelect?: (group: string | null) => void;
   onError: (error: unknown) => void;
-  /** Unsent text per chat id, for the list (the composer's drafts store). */
-  drafts?: Record<string, string>;
 }) {
   const [themeOpen, setThemeOpen] = useState(false),
     [theme, setTheme] = useState(() => stored('yachad-theme', 'mint', ['mint', 'lilac', 'peach'])),
@@ -52,7 +65,7 @@ export function Chat({
   const { preference, setPreference } = useScheme();
   const spaceAnchor = useRef<HTMLButtonElement>(null);
   const conversation = useConversation({ me, onMe, routeGroup, onSelect, onError, overlayOpen: settingsOpen || themeOpen });
-  const { budget, usageVerifying, usageSuspended, current, verifyingSelection, composerGroup, groups, groupsVerified } = conversation;
+  const { budget, usageVerifying, usageSuspended, current, verifyingSelection, composerGroup, groups, groupsVerified, revoked } = conversation;
   useEffect(() => {
     store('yachad-theme', theme);
     store('yachad-wallpaper', wallpaper);
@@ -73,12 +86,13 @@ export function Chat({
     document.title = titleWithUnread(baseTitle.current, unread);
   }, [unread]);
   useEffect(() => () => { document.title = baseTitle.current; }, []);
-  const hasChat = !!(current || (verifyingSelection && composerGroup));
+  // A chat that was just taken away keeps its place until the message about it is closed.
+  const hasChat = !!(current || (verifyingSelection && composerGroup) || revoked);
   return (
     <>
-    <UsageOverlay reason={budget.reason || (usageVerifying ? 'checking' : '')} status={budget.status} resume={budget.resume} logout={logout}/>
+    <UsageOverlay reason={budget.reason || (usageVerifying ? 'checking' : '')} status={budget.status} resume={budget.resume} logout={signOut} theme={theme}/>
     <main data-theme={theme} data-effects={effects ? "on" : "off"} inert={usageSuspended} style={usageSuspended ? { visibility: 'hidden' } : undefined} aria-hidden={usageSuspended || undefined} className={`chat-app ${effects ? 'playful' : ''} ${hasChat ? 'has-chat' : ''}`}>
-      <ChatSidebar
+      <SidebarWithDrafts
         me={me}
         conversation={conversation}
         flair={flair}
@@ -86,7 +100,6 @@ export function Chat({
         parent={parent}
         onOpenTheme={() => setThemeOpen(open => !open)}
         spaceAnchor={spaceAnchor}
-        drafts={drafts}
       />
       <ConversationView
         me={me}
@@ -113,7 +126,7 @@ export function Chat({
           setEffects={setEffects}
           textSize={textSize}
           setTextSize={setTextSize}
-          safetyActive={!!(me as Me & { safetyActive?: boolean }).safetyActive}
+          safetyActive={!!me.safetyActive}
           child={me.user.role === 'child'}
           onOpenSettings={() => {
             setThemeOpen(false);

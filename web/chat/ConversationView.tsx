@@ -1,12 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ChevronDown, ChevronUp, Images, MessageCircleOff, MoreVertical, Palette, RefreshCw, Search, ShieldCheck, Sprout, X } from 'lucide-react';
-import { api, ApiError } from '../api';
+import { api } from '../api';
 import type { Me } from '../app/types';
 import { CatalogConversation, ConversationVerification } from '../CatalogConversation';
 import { GroupAvatar } from '../GroupAvatar';
 import { HistoryPanel } from '../HistoryPanel';
-import { Banner, Button, Dialog, EmptyState, IconButton, Menu, SearchField, Sheet, avatarTint, cx } from '../ui';
+import { Banner, Button, Dialog, EmptyState, IconButton, Menu, SearchField, Sheet, avatarTint, cx, useToast } from '../ui';
 import { Composer } from './Composer';
+import { discardDraft, readDraft } from './drafts';
 import { isVisualMedia, streamItems } from './conversationLayout';
 import { MediaGallery, MediaViewer } from './MediaViewer';
 import { MediaGrid, Message } from './Message';
@@ -57,9 +58,7 @@ export function ConversationView({
   const [viewer, setViewer] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<PublicMessage | null>(null), [confirmRetry, setConfirmRetry] = useState<PublicMessage | null>(null);
   const [showParent, setShowParent] = useState<PublicMessage | null>(null), [showParentBusy, setShowParentBusy] = useState(false);
-  // Hidden for good once the server answers 404 (an older server without the route).
-  const [showParentOffered, setShowParentOffered] = useState(!isParent);
-  const [toast, setToast] = useState<{ text: string; key: number } | null>(null);
+  const toast = useToast();
   const [far, setFar] = useState(false), [announce, setAnnounce] = useState('');
   const readable = !!current?.canRead && groupsVerified;
   const direct = current?.kind === 'direct';
@@ -67,12 +66,18 @@ export function ConversationView({
   const media = useMemo(() => messages.filter(isVisualMedia), [messages]);
   const menuMessage = menu ? messages.find((m) => m.id === menu) ?? null : null;
 
-  const say = (text: string) => setToast({ text, key: Date.now() });
+  const say = (message: string) => toast.show({ message });
+  // Access to the open chat was taken away: its draft leaves the device, after an offer to
+  // copy it (§5.2 Revocation). By now the composer has gone, so nothing writes it back.
   useEffect(() => {
-    if (!toast) return;
-    const t = setTimeout(() => setToast(null), 5000);
-    return () => clearTimeout(t);
-  }, [toast]);
+    if (!revoked) return;
+    const text = readDraft(me.user.id, revoked.id)?.text.trim();
+    discardDraft(me.user.id, revoked.id);
+    if (text) toast.show({
+      message: 'השיחה כבר לא זמינה כאן, וההודעה שהתחלתם לכתוב לא נשלחה.', duration: 10_000,
+      action: { label: 'העתקת הטיוטה', onAction: () => void copyText(text, 'הטיוטה הועתקה') },
+    });
+  }, [revoked]);
 
   // Everything that belongs to one open chat closes with it (and on revocation).
   useEffect(() => {
@@ -147,10 +152,10 @@ export function ConversationView({
       api(`/groups/${encodeURIComponent(current!.id)}/messages/${encodeURIComponent(m.id)}/reaction`, 'POST', { emoji }),
     );
   };
-  const copy = async (m: PublicMessage) => {
+  const copyText = async (text: string, done: string) => {
     try {
-      await navigator.clipboard.writeText(m.text);
-      say('ההודעה הועתקה');
+      await navigator.clipboard.writeText(text);
+      say(done);
     } catch {
       onError('לא הצלחנו להעתיק. אפשר לסמן את הטקסט ולהעתיק ידנית.');
     }
@@ -164,11 +169,7 @@ export function ConversationView({
       say('נשלח להורה');
     } catch (e) {
       setShowParent(null);
-      // 404: this server has no such route yet (wave2-api.md); hide the action.
-      if (e instanceof ApiError && e.status === 404) {
-        setShowParentOffered(false);
-        say('האפשרות הזו עוד לא זמינה כאן.');
-      } else onError(e);
+      onError(e);
     } finally {
       setShowParentBusy(false);
     }
@@ -322,13 +323,13 @@ export function ConversationView({
             anchor={menuAnchor}
             userId={me.user.id}
             isParent={isParent}
-            showParent={showParentOffered}
+            showParent={!isParent}
             message={menuMessage}
             caps={c}
             onClose={() => setMenu(null)}
             onReply={() => menuMessage && doReply(menuMessage)}
             onReaction={(emoji) => menuMessage && react(menuMessage, emoji)}
-            onCopy={() => menuMessage && void copy(menuMessage)}
+            onCopy={() => menuMessage && void copyText(menuMessage.text, 'ההודעה הועתקה')}
             onShowParent={() => setShowParent(menuMessage)}
             onEdit={() => {
               if (busyComposer()) return;
@@ -356,7 +357,7 @@ export function ConversationView({
               onIndex={(i) => setViewer(media[i].id)}
               onClose={() => setViewer(null)}
               onReply={c.reply ? (m) => { setViewer(null); doReply(m); } : undefined}
-              onShowParent={showParentOffered && !isParent ? (m) => setShowParent(m) : undefined}
+              onShowParent={!isParent ? (m) => setShowParent(m) : undefined}
             />
           )}
         </>
@@ -405,6 +406,9 @@ export function ConversationView({
             clearReply={() => setReply(null)}
             editing={editing}
             clearEditing={() => setEditing(null)}
+            userId={me.user.id}
+            onRestoreReply={setReply}
+            viewport={viewport}
             onSent={() => {
               setReply(null);
               setEditing(null);
@@ -470,11 +474,6 @@ export function ConversationView({
       >
         <p className="cv-sheet-text">ההורה יראה את ההודעה הזו ו־5 ההודעות שלפניה. אף אחד אחר לא יודע.</p>
       </Sheet>
-      {toast && (
-        <div className="y-toast-region cv-toast" role="status" aria-live="polite">
-          <div className="y-toast" key={toast.key}><span className="y-toast__msg">{toast.text}</span></div>
-        </div>
-      )}
     </section>
   );
 }

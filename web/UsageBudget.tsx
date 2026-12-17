@@ -87,7 +87,7 @@ export function UsageOverlay({ reason, status, resume, logout, theme }: {
         {reason === 'setup' && <p>ההורה צריך לבחור אזור זמן למשפחה כדי שהמכסה תתחדש בזמן המתאים.</p>}
         {reason === 'exhausted' && status && <p>{status.pendingTimezone ? 'המחזור הנוכחי יסתיים במעבר המתוזמן לאזור הזמן החדש.' : <>המכסה מתחדשת בחצות לפי <bdi>{status.timezone}</bdi>.</>}</p>}
       </div>
-      <p className="usage-curtain__note">טיוטה מקומית נשמרת בחלון הזה בלבד. החזרה לשיחה אינה שולחת אותה.</p>
+      <p className="usage-curtain__note">הטיוטות נשמרות במכשיר הזה, והחזרה לשיחה לא שולחת אותן. יציאה מהחשבון מוחקת אותן.</p>
       <div className="usage-curtain__actions">
         <Button variant="primary" size="lg" block onClick={resume}>בדיקה והמשך</Button>
         <Button variant="quiet" block onClick={() => void logout()}>יציאה מהחשבון</Button>

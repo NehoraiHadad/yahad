@@ -14,9 +14,6 @@ export const VIRTUALIZE_AFTER = 200;
 const OVERSCAN = 6;
 const STEP = 4;
 
-/** `me` as the server sends it once word alerts exist (wave 2 API); older servers omit it. */
-type MeWithSafety = Me & { safetyActive?: boolean };
-
 export function ChatSidebar({
   me,
   conversation: {
@@ -50,7 +47,7 @@ export function ChatSidebar({
   timePill?: React.ReactNode;
 }) {
   const isParent = me.user.role === 'parent';
-  const safetyActive = !!(me as MeWithSafety).safetyActive;
+  const safetyActive = !!me.safetyActive;
   const offline = useOffline(online);
   const now = useMinute();
   const FlairIcon = profileIcons[flair] || Flower2;

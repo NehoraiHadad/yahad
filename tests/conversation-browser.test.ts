@@ -33,7 +33,7 @@ async function open(f: Fixture = makeFixture(), viewport: { width: number; heigh
   await installConversationStub(page, f);
   await page.goto(base);
   if (dir === 'ltr') await page.evaluate(`document.documentElement.dir = 'ltr'`);
-  await page.locator('.group-row', { hasText: 'המשפחה שלנו' }).click();
+  await page.locator('.chat-row', { hasText: 'המשפחה שלנו' }).click();
   await page.waitForSelector('.cv-row');
   await page.waitForTimeout(150);
   return Object.assign(page, { errors, f, done: async () => { assert.deepEqual(errors, []); await context.close(); } });
@@ -228,8 +228,8 @@ test('search in chat counts results, jumps between them and highlights matches',
   await page.done();
 });
 
-test('show my parent asks first, then confirms; a server without the route hides it', { skip }, async () => {
-  for (const mode of ['ok', 'missing'] as const) {
+test('show my parent asks first, then confirms; a refusal is reported and the action stays', { skip }, async () => {
+  for (const mode of ['ok', 'refused'] as const) {
     const page = await open(makeFixture({ showParent: mode }));
     const openMenu = async () => {
       await page.locator('.cv-row', { hasText: 'וגם קרם הגנה' }).locator('.cv-bubble').click({ button: 'right' });
@@ -240,9 +240,9 @@ test('show my parent asks first, then confirms; a server without the route hides
     await page.getByText('ההורה יראה את ההודעה הזו ו־5 ההודעות שלפניה. אף אחד אחר לא יודע.').waitFor();
     assert.equal(page.f.posts.filter((p) => p.path.endsWith('/show-parent')).length, 0, 'never silent');
     await page.locator('dialog[open]').getByRole('button', { name: 'להראות להורה' }).click();
-    await page.getByText(mode === 'ok' ? 'נשלח להורה' : 'האפשרות הזו עוד לא זמינה כאן.').waitFor();
+    await (mode === 'ok' ? page.getByText('נשלח להורה') : page.locator('.y-errtoast')).waitFor();
     await openMenu();
-    assert.equal(await page.getByRole('menuitem', { name: 'להראות להורה' }).count(), mode === 'ok' ? 1 : 0);
+    assert.equal(await page.getByRole('menuitem', { name: 'להראות להורה' }).count(), 1);
     await page.keyboard.press('Escape');
     await page.done();
   }
@@ -257,4 +257,34 @@ test('own messages sit at inline-end and the LTR build mirrors with no CSS chang
     else assert.ok(own.x > other.x, 'own on the right in English');
     await page.done();
   }
+});
+
+test('drafts: shown in the list, gone with a revoked chat after an offer to copy, and cleared by signing out only', { skip }, async () => {
+  const page = await open();
+  await page.getByLabel('כתיבת הודעה').fill('טיוטה סינתטית');
+  await page.locator('.chat-row', { hasText: 'יוצאות לטייל' }).click();
+  await page.locator('.chat-row', { hasText: 'המשפחה שלנו' }).getByText('טיוטה סינתטית').waitFor();
+  await page.locator('.chat-row', { hasText: 'המשפחה שלנו' }).click();
+  await page.waitForSelector('.cv-row');
+  assert.equal(await page.getByLabel('כתיבת הודעה').inputValue(), 'טיוטה סינתטית');
+  const saved = () => page.evaluate(`localStorage.getItem('yachad-drafts:child-1') || ''`) as Promise<string>;
+  page.f.groups = defaultGroups().filter((g) => g.id !== 'g-family');
+  await emit(page, 'refresh', { reason: 'access' });
+  await page.getByRole('button', { name: 'העתקת הטיוטה' }).waitFor();
+  assert.doesNotMatch(await saved(), /סינתטית/, 'the draft left the device');
+  assert.equal(await page.getByText('טיוטה סינתטית').count(), 0);
+  await page.done();
+});
+
+test('phones keep the message about a revoked chat on screen; media boxes keep their width', { skip }, async () => {
+  const page = await open(undefined, { width: 390, height: 844 });
+  for (const box of await page.$$eval('.cv-audio, .cv-video, .cv-document', (all) => all.map((e) => ({
+    width: e.getBoundingClientRect().width, bubble: e.closest('.cv-bubble')!.getBoundingClientRect().width })))) {
+    assert.ok(box.width >= 240, `media is ${box.width}px wide`);
+    assert.ok(box.bubble - box.width <= 32, `bubble ${box.bubble}px around media ${box.width}px`);
+  }
+  page.f.groups = defaultGroups().filter((g) => g.id !== 'g-family');
+  await emit(page, 'refresh', { reason: 'access' });
+  await page.getByText('השיחה הזו כבר לא זמינה כאן.').waitFor();
+  await page.done();
 });

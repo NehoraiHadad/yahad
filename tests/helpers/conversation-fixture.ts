@@ -74,7 +74,7 @@ export type Fixture = {
   latest: Msg[];
   /** When set, /groups waits for it (to see what is shown before the server answers). */
   groupsGate: Promise<void> | null;
-  showParent: 'ok' | 'missing';
+  showParent: 'ok' | 'refused';
   calls: string[];
   posts: { path: string; body: unknown }[];
 };

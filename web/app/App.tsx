@@ -5,6 +5,7 @@ import { api, ApiError, setCsrf, setViewerAccount, setViewerRole, shownError, ty
 import { Login } from '../auth/Login';
 import { readRoute, writeRoute, type AppRoute } from '../browserNavigation';
 import { Chat } from '../chat/Chat';
+import { clearDrafts } from '../chat/drafts';
 import { ErrorReference } from '../ErrorReference';
 import { ErrorToast } from '../ErrorToast';
 import { Parent } from '../parent/Parent';
@@ -87,6 +88,11 @@ export function App() {
       setError({ text: 'המכשיר ננעל מקומית. החיבור לשרת אינו זמין כרגע.' });
     }
   }, []);
+  // Leaving the account, unlike the lock, also removes its unsent drafts from this device.
+  const signOut = useCallback(async () => {
+    if (me) clearDrafts(me.user.id);
+    await logout();
+  }, [me?.user.id, logout]);
   useEffect(() => {
     if (!me) return;
     let last = Date.now(),
@@ -151,13 +157,14 @@ export function App() {
       )}
       <div className="app-content">
       {route.mode === 'parent' && me.user.role === 'parent' ? (
-        <Parent me={me} logout={logout} openChat={() => navigate({ mode: 'chat', group: null })} onError={showError} />
+        <Parent me={me} logout={signOut} openChat={() => navigate({ mode: 'chat', group: null })} onError={showError} />
       ) : (
         <Chat
           key={me.user.id}
           me={me}
           onMe={setMe}
           logout={logout}
+          signOut={signOut}
           parent={() => navigate({ mode: 'parent', group: null })}
           routeGroup={route.group}
           onSelect={group => navigate({ mode: 'chat', group })}
