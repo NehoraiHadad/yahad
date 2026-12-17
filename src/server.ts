@@ -64,7 +64,7 @@ declare module 'fastify' {
 }
 export async function createApp(
   config: Config,
-  options: { windowsUpdates?: WindowsUpdateTransport; store?: Store; factory?: (h: ConnectorHooks) => Connector; boot?: boolean;
+  options: { windowsUpdates?: WindowsUpdateTransport; store?: Store; factory?: (h: ConnectorHooks) => Connector; boot?: boolean; staticRoot?: string;
     firstOwner?: FirstOwnerIdentity; bootstrap?: { token: string; expiresAt: number; firstOwner?: FirstOwnerIdentity } } = {},
 ) {
   const acceptedOrigins = new Set([config.origin,
@@ -82,6 +82,7 @@ export async function createApp(
     ...(config.tls ? { https: config.tls } : {}),
   });
   const store = options.store || new Store(config);
+  const staticRoot = options.staticRoot ?? 'dist';
   const initialOwner = options.firstOwner ?? options.bootstrap?.firstOwner;
   const service = new ChatService(store, options.factory);
   store.diagnostics.start(store.all('SELECT id FROM families').map(x => x.id));
@@ -1126,12 +1127,19 @@ export async function createApp(
     for (const [k, v] of sends) if (!v.some((t) => t > Date.now() - 60000)) sends.delete(k);
   }, 60000);
   cleanup.unref();
-  if (existsSync(resolve('dist/index.html'))) {
-    await app.register(serveStatic, { root: resolve('dist'), prefix: '/', cacheControl: false });
+  if (existsSync(resolve(staticRoot, 'index.html'))) {
+    // Hashed build assets are immutable and sent precompressed (Brotli/gzip made at
+    // build time) when the browser accepts it. HTML and the API stay no-store.
+    await app.register(serveStatic, { root: resolve(staticRoot), prefix: '/', cacheControl: false, preCompressed: true });
+    app.addHook('onSend', async (req, reply, payload) => {
+      if (req.url.startsWith('/assets/') && (reply.statusCode === 200 || reply.statusCode === 304 || reply.statusCode === 206))
+        reply.header('Cache-Control', 'public, max-age=31536000, immutable');
+      return payload;
+    });
     app.setNotFoundHandler((req, reply) =>
-      req.url.startsWith('/api/')
+      req.url.startsWith('/api/') || req.url.startsWith('/assets/')
         ? reply.code(404).send({ error: 'NOT_FOUND', ref: req.id })
-        : reply.type('text/html').send(readFileSync(resolve('dist/index.html'))),
+        : reply.type('text/html').send(readFileSync(resolve(staticRoot, 'index.html'))),
     );
   }
   app.addHook('preClose', async () => {
