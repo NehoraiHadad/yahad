@@ -855,3 +855,22 @@ test('a reaction is stopped when access ends while the original is looked up', a
   assert.equal(api.calls.filter((x: any) => x.path === 'reaction').length, 0);
   await c.stop();
 });
+
+test('an unlinked session stuck starting is restarted; a linked one is left to reconnect', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_800_000_000_000 });
+  const run = async (account?: string) => {
+    const h = fakeHooks();
+    if (account) h.auth.set('waha:account', account);
+    const api = Object.assign(fakeApi((path) => path === 'sessions/default'
+      ? { status: 'STARTING', me: account ? { id: account } : null, config: { metadata: { yahad: 'b' } } } : {}), { verifyVersion: async () => {} });
+    const c = connectorWith(api, h) as any;
+    Object.assign(c, { binding: 'b', state: 'connecting', subscribe() {} });
+    const restarts = () => api.calls.filter((x) => x.path === 'sessions/default/restart').length;
+    const seen: number[] = [];
+    for (const wait of [0, 30_000, 15_000, 30_000, 15_000, 15_000]) { t.mock.timers.tick(wait); await c.refresh(false); seen.push(restarts()); }
+    await c.stop();
+    return seen;
+  };
+  assert.deepEqual(await run(), [0, 0, 1, 1, 1, 1], 'once per full wait, counted anew after a restart');
+  assert.deepEqual(await run('11@c.us'), [0, 0, 0, 0, 0, 0]);
+});

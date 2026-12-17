@@ -97,6 +97,8 @@ export async function stageWaha(config: WahaConfig, binding: string, phone: stri
   return { account };
 }
 
+/** Longer than linking needs to show a code or connect. */
+const unlinkedStartLimit = 45_000;
 type QueuedChange = { kind: 'deletion' | 'edit' | 'reaction' | 'receipt'; apply: () => Promise<boolean>; attempts: number };
 export class WahaConnector implements Connector {
   readonly capabilities = {
@@ -130,6 +132,8 @@ export class WahaConnector implements Connector {
   private binding = '';
   private state: ConnectionState = 'idle';
   private nextCatalog = 0;
+  /** Since when a session with no linked account has been STARTING. */
+  private startingSince?: number;
   private verified = false;
   private events?: WebSocket;
   private directory: WahaDirectory;
@@ -273,6 +277,17 @@ export class WahaConnector implements Connector {
       await this.api.json(sessionPath + '/restart', 'POST');
       return;
     }
+    // Without a network, an unlinked GOWS session reports "QR timeout" (FAILED) and
+    // "disconnected" (STARTING) together, in either order. When STARTING comes last it stays
+    // for good: no code will ever follow, and only a restart ends it. A linked session has no
+    // QR events, and its STARTING means that it is still reconnecting by itself.
+    if (current.status === 'STARTING' && !account && !current.me) {
+      this.startingSince ??= Date.now();
+      if (Date.now() - this.startingSince >= unlinkedStartLimit) {
+        this.startingSince = undefined;
+        await this.api.json(sessionPath + '/restart', 'POST');
+      }
+    } else this.startingSince = undefined;
     if (current.status !== 'WORKING' || !current.me?.id) return this.transition('reconnecting');
     if (account && current.me.id !== account) return this.transition('conflict');
     if (!account) this.hooks.authSet('waha:account', current.me.id);
