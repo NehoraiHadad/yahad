@@ -71,6 +71,8 @@ export interface Incoming {
   historicalReactions?: ReactionUpdate[];
 }
 export interface StoredMessage {
+  /** Ranges into `text`; kept only while each still reads `@name` (see fitMentions). */
+  mentions?: Mention[];
   pollState?: PollState;
   restricted?: boolean;
   id: string;
