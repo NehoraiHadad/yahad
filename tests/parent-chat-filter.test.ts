@@ -7,6 +7,7 @@ import { filterParentGroups, searchChatGroups, parentEmptyMessage, ParentChatFil
 import { CatalogConversation, ConversationVerification } from '../web/CatalogConversation.js';
 import { LatestRequest, isGroupDataRefresh } from '../web/latestRequest.js';
 import type { FamilyOverview } from '../web/FamilyProgress.js';
+import { REFRESH_REASONS } from '../src/server.js';
 
 const groups = [{ id: 'one', title: 'Synthetic one' }, { id: 'two', title: 'Synthetic two' }, { id: 'parent-only', title: 'Synthetic parent' }];
 const fixture = (): FamilyOverview => ({ state: 'connected', groups, children: [
@@ -192,7 +193,10 @@ test('message-only refreshes preserve verified selection/draft lifetime; permiss
   const grant = service.slice(service.indexOf('async grant('), service.indexOf('async grant(') + 600);
   assert.match(grant, /this\.notify\(f, g, 'revoked'\)/);
   const server = readFileSync(new URL('../src/server.ts', import.meta.url), 'utf8');
-  assert.match(server, /type === 'revoked' \|\| type === 'reset' \|\| type === 'session'\) \{\s*emit\('refresh', \{\}\);/);
+  // Permission events are never in the non-access list, so they reach clients as an
+  // ungrouped refresh whose reason is 'access' (unknown types fail closed the same way).
+  for (const type of ['revoked', 'reset', 'session', 'some-future-type']) assert.equal(Object.hasOwn(REFRESH_REASONS, type), false);
+  assert.match(server, /if \(!reason\) \{ emit\('refresh', \{ reason: 'access' \}\); return; \}/);
   const source = readFileSync(new URL('../web/main.tsx', import.meta.url), 'utf8');
   assert.match(source, /if \(isGroupDataRefresh\(\(event as MessageEvent\)\.data\)\) void refreshGroupData\(\);\s*else void refreshList\(\);/);
   const messageRefresh = source.slice(source.indexOf('const refreshGroupData'), source.indexOf('const refreshMessages'));
