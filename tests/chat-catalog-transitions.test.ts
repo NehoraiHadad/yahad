@@ -6,6 +6,7 @@ import ts from 'typescript';
 import { filterParentGroups, searchChatGroups } from '../web/ParentChatFilter.js';
 import { compareChatActivity } from '../web/chatOrder.js';
 import { LatestRequest } from '../web/latestRequest.js';
+import { unreadAnchor } from '../web/chat/conversationLayout.js';
 
 // Execute the actual useConversation hooks/handlers (all of Chat's conversation state) with synthetic deferred API responses.
 // This verifies state/race behavior; it is not a browser layout or focus test.
@@ -17,7 +18,7 @@ function harness(role: 'parent' | 'child' = 'parent') {
     visibleGroups, listedGroups, activeSelected, current, composerGroup, verifyingSelection, selectedRef, requestGeneration,
     chatFilter, query, changeFilter, refreshList, refreshGroupData, refreshMessages,
     setSelected, setQuery, setGroups, setFilterOverview, setFilterVerified, setMessages, messages,
-    setGroupsVerified, groupsVerified, groupsChecking
+    setGroupsVerified, groupsVerified, groupsChecking, refreshCatalog, revoked, unread, jump, jumpTo, cursor, selectGroup
   }; }; useConversation;`, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText;
   const slots: any[] = [], effects: (() => void)[] = [], requests: { path: string; resolve: (value: any) => void; reject: (error: Error) => void }[] = [];
   let cursor = 0;
@@ -38,7 +39,7 @@ function harness(role: 'parent' | 'child' = 'parent') {
       if (!previous || deps.some((dep, i) => !Object.is(dep, previous[i]))) effects.push(fn);
     },
     api: (path: string) => new Promise((resolve, reject) => requests.push({ path, resolve, reject })),
-    filterParentGroups, searchChatGroups, LatestRequest, compareChatActivity, useVisibleChatRead() {}, setTimeout() {}, clearTimeout() {},
+    filterParentGroups, searchChatGroups, LatestRequest, compareChatActivity, unreadAnchor, useVisibleChatRead() {}, setTimeout() {}, clearTimeout() {},
     useUsageBudget: () => budget,
     document: { visibilityState: 'hidden' },
   });
@@ -282,4 +283,74 @@ test('a renewed child lease cannot reveal chats until a fresh permission snapsho
   assert.equal(h.flush().messages.length, 0);
   h.requests.filter(r => r.path === '/groups').at(-1)!.resolve([]); await tick(); state = h.flush();
   assert.equal(state.activeSelected, null); assert.equal(state.composerGroup, undefined, 'a newly confirmed revocation destroys the local draft');
+});
+
+
+test('quiet catalog, connection or identity refresh keeps the open chat, its content and its composer', async () => {
+  const h = harness();
+  let state = h.flush();
+  state.setGroups(knownGroups); state.setGroupsVerified(true); state.setSelected('approved');
+  state = h.flush();
+  h.requests[0].resolve({ messages: [{ id: 'visible', time: 1 }], cursor: null });
+  await tick(); state = h.flush();
+  const generation = state.requestGeneration.current;
+  const quiet = state.refreshCatalog();
+  state = h.flush();
+  assert.equal(state.groupsVerified, true, 'nothing is hidden while the catalog reloads');
+  assert.equal(state.activeSelected, 'approved');
+  assert.equal(state.messages.length, 1);
+  assert.deepEqual(h.requests.slice(1).map(r => r.path), ['/groups', '/parent/overview']);
+  h.requests[1].resolve([...knownGroups, { id: 'new', title: 'Synthetic new', canRead: true }]);
+  h.requests[2].resolve({ children: [], grants: [], groups: [] });
+  await quiet; state = h.flush();
+  assert.equal(state.visibleGroups.length, 3);
+  assert.equal(state.requestGeneration.current, generation, 'no content or composer reset');
+  assert.equal(state.messages[0].id, 'visible');
+  assert.equal(state.composerGroup.id, 'approved');
+  assert.equal(h.requests.length, 3, 'messages are not reloaded');
+});
+
+test('a quiet refresh without a verified snapshot verifies instead of trusting old data', () => {
+  const h = harness('child');
+  let state = h.flush();
+  const before = h.requests.length;
+  void state.refreshCatalog(); state = h.flush();
+  assert.equal(state.groupsChecking, true);
+  assert.equal(h.requests.length, before + 1);
+});
+
+test('revocation of the open chat empties it, then names it as gone until another chat opens', async () => {
+  const h = harness('child');
+  let state = h.flush();
+  h.requests[0].resolve(knownGroups); await tick(); state = h.flush();
+  state.selectGroup('approved'); state = h.flush();
+  h.requests[1].resolve({ messages: [{ id: 'visible', time: 1 }], cursor: null }); await tick(); state = h.flush();
+  assert.equal(state.messages.length, 1);
+  const revoke = state.refreshList(); state = h.flush();
+  assert.equal(state.messages.length, 0, 'content is gone before the server answers');
+  assert.equal(state.activeSelected, null);
+  h.requests[2].resolve([knownGroups[1]]); await revoke; state = h.flush();
+  assert.equal(state.revoked.id, 'approved'); assert.equal(state.revoked.title, 'Synthetic approved');
+  assert.equal(state.composerGroup, undefined, 'the draft goes with the chat');
+  state.selectGroup('catalog'); state = h.flush();
+  assert.equal(state.revoked, null);
+});
+
+test('a chat opens at its first unread message, and a quote jump loads older pages until it finds the original', async () => {
+  const h = harness('child');
+  let state = h.flush();
+  h.requests[0].resolve([{ ...knownGroups[0], unreadCount: 2 }]); await tick(); state = h.flush();
+  state.selectGroup('approved'); state = h.flush();
+  const page = [{ id: 'a', time: 1 }, { id: 'b', time: 2, fromMe: true }, { id: 'c', time: 3 }, { id: 'd', time: 4 }];
+  h.requests[1].resolve({ messages: page, cursor: 'older-1' }); await tick(); state = h.flush();
+  assert.equal(state.unread.id, 'c'); assert.equal(state.unread.count, 2);
+  const found = state.jumpTo('original');
+  h.requests[2].resolve({ messages: [{ id: 'x', time: 0.5 }], cursor: 'older-2' }); await tick();
+  assert.match(h.requests[3].path, /cursor=older-2$/);
+  h.requests[3].resolve({ messages: [{ id: 'original', time: 0.1 }], cursor: null });
+  assert.equal(await found, true);
+  state = h.flush();
+  assert.equal(state.messages[0].id, 'original');
+  assert.equal(state.jump.id, 'original');
+  assert.equal(await state.jumpTo('never-there'), false, 'no more pages: the original is not reachable');
 });

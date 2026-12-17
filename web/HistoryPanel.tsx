@@ -1,21 +1,28 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { History } from 'lucide-react';
 import { api } from './api';
 import type { HistoryTracker } from '../src/history';
+import { Button } from './ui';
 type Status=ReturnType<HistoryTracker['view']>;
 const phases: Record<string,string>={partial:'ההיסטוריה המקומית חלקית',requesting:'שולחים בקשה',waiting:'הבקשה נשלחה; ממתינים לנתונים',receiving:'מעבדים הודעות',timeout:'לא אומתה תשובה בזמן',failed:'חלק מהעיבוד או הבקשה נכשלו',overloaded:'עומס קליטה: חלק מהנתונים לא נקלטו'};
-export function HistoryPanel({groupId,localStore=false}:{groupId:string;localStore?:boolean}) {
+/** History status of one chat. It loads once and again whenever `revision` changes: the
+ * server sends `refresh` with reason `history` for every change, a timeout included, so
+ * there is no polling (docs/handoff/server-core.md). */
+export function HistoryPanel({groupId,localStore=false,revision=0}:{groupId:string;localStore?:boolean;revision?:number}) {
   const [status,setStatus]=useState<Status|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);
-  const generation=useRef(0);
+  const generation=useRef(0),closed=useRef(false);
   useEffect(()=>{
-    ++generation.current;setStatus(null);setBusy(false);setError('');
-    let closed=false,inFlight=false;
-    const load=async()=>{if(inFlight)return;inFlight=true;try{const data=await api<Status>('/groups/'+encodeURIComponent(groupId)+'/history');if(!closed){setStatus(data);setError('');}}
-      catch{if(!closed){setStatus(null);setError('לא ניתן לבדוק את מצב ההיסטוריה.');}}finally{inFlight=false;}};
-    void load();const timer=setInterval(()=>void load(),3000);
-    return()=>{closed=true;++generation.current;clearInterval(timer);};
+    ++generation.current;closed.current=false;setStatus(null);setBusy(false);setError('');
+    return()=>{closed.current=true;++generation.current;};
   },[groupId]);
+  useEffect(()=>{
+    const current=generation.current;
+    api<Status>('/groups/'+encodeURIComponent(groupId)+'/history')
+      .then(data=>{if(!closed.current&&current===generation.current){setStatus(data);setError('');}})
+      .catch(()=>{if(!closed.current&&current===generation.current){setStatus(null);setError('לא ניתן לבדוק את מצב ההיסטוריה.');}});
+  },[groupId,revision]);
   return <section className="history-status" aria-label="מצב קליטת היסטוריה">
-    <p role="status" aria-live="polite">{status?phases[status.phase]:'בודקים מצב היסטוריה…'}</p>
+    <p className="history-status__phase" role="status" aria-live="polite"><History size={16} aria-hidden="true"/>{status?phases[status.phase]:'בודקים מצב היסטוריה…'}</p>
     {status && <>
       <p>שמורות כאן {status.totalStored} הודעות. ייתכן שיש הודעות נוספות בטלפון.</p>
       <details><summary>פרטי הסנכרון</summary>
@@ -31,11 +38,11 @@ export function HistoryPanel({groupId,localStore=false}:{groupId:string;localSto
       {status.reason==='offline' && <p>נדרש חיבור פעיל כדי לבקש הודעות ישנות.</p>}
       {status.reason==='unsupported' && <p>בקשת היסטוריה אינה זמינה במתאם הזה.</p>}
       {status.incomplete && <p role="alert">יש מידע חסר או עיבוד שלא הושלם. שומרים את מה שנקלט; אין סימון שהכול שוחזר.</p>}
-      <button type="button" className="older-button" disabled={busy||!status.requestable} onClick={async()=>{
+      <Button variant="secondary" loading={busy} disabled={!status.requestable} onClick={async()=>{
         const current=generation.current;setBusy(true);setError('');try{const result=await api<Status>('/groups/'+encodeURIComponent(groupId)+'/history','POST',{});if(current===generation.current)setStatus(result);}
         catch{if(current===generation.current)setError('הבקשה לא הושלמה. המתינו מעט ובדקו את החיבור.');}finally{if(current===generation.current)setBusy(false);}
-      }}>{busy?'שולחים…':localStore?'טעינת הודעות ישנות מהשרת':'בקשת הודעות ישנות מהטלפון'}</button>
+      }}>{busy?'שולחים…':localStore?'טעינת הודעות ישנות מהשרת':'בקשת הודעות ישנות מהטלפון'}</Button>
     </>}
-    {error&&<p className="error" role="alert">{error}</p>}
+    {error&&<p className="history-status__error" role="alert">{error}</p>}
   </section>;
 }
