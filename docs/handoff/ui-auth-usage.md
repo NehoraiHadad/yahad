@@ -6,7 +6,7 @@ On `feat/ui-foundation`. Unmerged.
 
 - **Sign-in** (`auth/Login.tsx`, new `auth/AuthLayout.tsx`): leaf mark, `Field`s, 52px button, error under the password (linked, announced). No light pin; every auth screen follows the device scheme. Leaf panel from 1024px.
 - **Setup-link screens:** with no family yet, an expired or missing link gets its own screen, not a login form.
-- **Setup / add child** (`FamilySetup.tsx`): an auth page and a `Sheet`. Uncertain-create lock kept.
+- **Setup / add child** (`FamilySetup.tsx`): an auth page and a `Sheet`. Uncertain lock kept.
 - **Crash screen:** `EmptyState`, reference in a disclosure (`ErrorReference disclosure`). Splash, error references, inline errors and the error row use tokens.
 - **Pill:** "נשארו 42 דק׳", M:SS under 2 minutes (warning), "הזמן נגמר", "הזמן מושהה". Hidden when unlimited. Announcements only at 2 and 1 minutes.
 - **Curtain:** used up, timezone missing, idle, offline, tabs, server refusal. A check in flight conceals without the curtain; after 400ms a "בודקים את הזמן…" banner shows.
