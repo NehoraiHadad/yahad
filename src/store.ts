@@ -4,6 +4,7 @@ import { conversationKind } from './conversation-id.js';
 import { DatabaseSync, backup } from 'node:sqlite';
 import { initializeChatReadState, recordUnread } from './chat-read-state.js';
 import { initializePendingReactions } from './message-reactions.js';
+import { initializeMediaAttempts } from './media-attempts.js';
 import { restrictedStoredMessage, restrictedPlaceholder } from './connectors/message-retention.js';
 import { Diagnostics } from './diagnostics.js';
 import { DATABASE_SCHEMA, USERS_TABLE, migrateAccountNames } from './db.js';
@@ -38,6 +39,13 @@ export interface Session {
   csrf: string;
   expires: number;
   last: number;
+}
+/** The family's media store refused bytes: too large for any message, or no room left. */
+export class MediaStorageLimit extends Error {
+  constructor(readonly reason: 'too-large' | 'full') {
+    super('Media storage limit');
+    this.name = 'MediaStorageLimit';
+  }
 }
 export class Store {
   db: DatabaseSync;
@@ -95,6 +103,7 @@ export class Store {
           this.ensureGroupKey(row.family_id, row.id);
       });
       initializeChatReadState(this);
+      initializeMediaAttempts(this);
       initializePendingReactions(this);
       initializePollVotes(this);
       initializePollContexts(this);
@@ -381,8 +390,8 @@ export class Store {
     const used = Number(
       this.one('SELECT coalesce(sum(size),0) AS n FROM media WHERE family_id=?', f)?.n,
     );
-    if (bytes.length > this.config.maxMedia || used + bytes.length > this.config.maxStorage)
-      throw new Error('Media storage limit');
+    if (bytes.length > this.config.maxMedia) throw new MediaStorageLimit('too-large');
+    if (used + bytes.length > this.config.maxStorage) throw new MediaStorageLimit('full');
     const p = this.mediaPath(f, g, id);
     const encrypted = seal(this.groupKey(f, g), bytes, `${f}:${g}:media:${id}`);
     this.diagnostics.measure(f, 'media_write', () => writeFileSync(p, encrypted, { mode: 0o600 }), encrypted.length);

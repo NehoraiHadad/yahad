@@ -11,7 +11,9 @@ import { temporaryMessageText, restrictedStoredMessage, restrictedPlaceholder } 
 import { pollDisplay, invalidPollText } from './poll-display.js';
 import { GroupPhotoCache } from './group-photos.js';
 import { randomUUID, randomBytes } from 'node:crypto';
-import { Store, type User } from './store.js';
+import { Store, MediaStorageLimit, type User } from './store.js';
+import { MediaUnavailable } from './connectors/media-failure.js';
+import { mediaAttemptDue, recordMediaFailure, clearMediaAttempt, type MediaOutcome } from './media-attempts.js';
 import { MockConnector } from './connectors/mock.js';
 import { WahaApi } from './connectors/waha-api.js';
 import { WahaConnector, stageWaha } from './connectors/waha.js';
@@ -495,36 +497,57 @@ export class ChatService {
       }
       return;
     }
-    const repairMissingMedia=existing&&!existing.mediaId&&['sticker','image','video','audio','document'].includes(input.kind)&&
-      (existing.kind===input.kind||(existing.kind==='text'&&!existing.text))&&!!(input.bytes||input.download);
+    const mediaKind=['sticker','image','video','audio','document'].includes(input.kind);
+    // A download is attempted only when its persisted outcome allows it: never after a
+    // permanent failure, after a bounded backoff for a transient one, and once space
+    // exists after the store was full. Bytes supplied directly need no download.
+    const mediaDue=!!input.bytes||!!input.download&&mediaAttemptDue(this.store,f,g,input.id,Date.now());
+    const repairMissingMedia=existing&&!existing.mediaId&&mediaKind&&
+      (existing.kind===input.kind||(existing.kind==='text'&&!existing.text))&&mediaDue;
     const explainLegacyBlank=existing?.kind==='text'&&!existing.text&&input.kind==='unsupported'&&!!input.text;
     const explainUnsupported=existing?.kind==='unsupported'&&input.kind==='unsupported'&&!!input.unsupportedReason&&existing.unsupportedReason!==input.unsupportedReason;
     const upgradeDisplay=existing?.kind==='unsupported'&&readOnlyKind(input.kind);
+    // A message stored as a generic "unsupported" placeholder becomes the real message
+    // once the provider supplies its text or (downloadable) media.
+    const upgradeUnsupported=existing?.kind==='unsupported'&&!existing.unsupportedReason&&!existing.restricted&&
+      (input.kind==='text'?!!input.text.trim():mediaKind&&mediaDue);
     if (existing && input.historicalReactions?.length) {
+      const before=JSON.stringify([existing.reactions,existing.reactionTimes]);
       applyReactions(existing,input.historicalReactions);
-      this.store.putMessage(f,existing,false);
-      this.notify(f,g);
+      if(JSON.stringify([existing.reactions,existing.reactionTimes])!==before){
+        this.store.putMessage(f,existing,false);
+        this.notify(f,g);
+      }
     }
-    if (
-      existing &&
-      !repairMissingMedia && !explainLegacyBlank && !explainUnsupported && !upgradeDisplay &&
+    const unchangedOtherwise =
+      !!existing &&
+      !explainLegacyBlank && !explainUnsupported && !upgradeDisplay &&
       existing.status !== 'pending' &&
       existing.status !== 'failed' &&
       !(existing.status === 'unknown' && confirmedSend(input.status)) &&
       (!input.fromMe || !!existing.raw || readOnlyKind(existing.kind) ||
-        (this.store.config.connector === 'waha' && existing.status === input.status))
-    )
+        (this.store.config.connector === 'waha' && existing.status === input.status));
+    if (unchangedOtherwise && !repairMissingMedia && !upgradeUnsupported)
       return;
+    // Only the media itself would change: a failed attempt writes its outcome, not the message.
+    const mediaOnly=unchangedOtherwise&&!(upgradeUnsupported&&!mediaKind);
     const key = this.store.groupKey(f, g).toString('hex');
     let bytes = input.bytes;
-    if (!existing?.mediaId && !bytes && input.download) {
+    let failure: { outcome: MediaOutcome; size?: number } | undefined;
+    if (!existing?.mediaId && !bytes && input.download && mediaDue) {
       try {
         bytes = await this.store.diagnostics.measureAsync(f, 'media_download', () => input.download!());
-      } catch {
+      } catch (error) {
         /* Metadata remains, unavailable media is honest. */
+        failure = { outcome: error instanceof MediaUnavailable ? 'permanent' : 'transient' };
       }
     }
+    if (bytes && bytes.length > this.store.config.maxMedia) { failure = { outcome: 'permanent', size: bytes.length }; bytes = undefined; }
     if (!active() || !this.store.retained(f, g) || this.store.groupKey(f, g).toString('hex') !== key) return;
+    if (mediaOnly && !bytes) {
+      if (failure) recordMediaFailure(this.store, f, g, input.id, failure.outcome, Date.now(), failure.size);
+      return;
+    }
     const current=this.store.getMessage(f,g,input.id);
     if(current?.deleted || current?.restricted || current?.edited && !input.edited)return;
     const previous=current||existing;
@@ -578,6 +601,7 @@ export class ChatService {
       clearPendingReactions(this.store,f,g,m.id);
     };
     if(m.kind==='poll')this.store.tx(persist);else persist();
+    if (failure) recordMediaFailure(this.store, f, g, m.id, failure.outcome, Date.now(), failure.size);
     if (!m.mediaId && bytes && bytes.length <= this.store.config.maxMedia) {
       const mediaId = randomUUID();
       try {
@@ -603,7 +627,7 @@ export class ChatService {
         m.mime=(type?.mime || 'application/octet-stream').split(';')[0];
         if(m.kind==='sticker'&&m.mime!=='image/webp'){
           m.kind='unsupported';m.text='המדבקה אינה בקובץ WebP נתמך — אפשר לפתוח אותה ב־WhatsApp.';m.raw=undefined;m.mime=undefined;
-          this.store.putMessage(f,m);this.notify(f,g);return;
+          this.store.putMessage(f,m);recordMediaFailure(this.store,f,g,m.id,'permanent',Date.now());this.notify(f,g);return;
         }
         if (m.kind !== 'document' && !safe.includes(m.mime)) {
           m.kind = 'document';
@@ -612,8 +636,11 @@ export class ChatService {
         this.store.putMedia(f, g, mediaId, m.id, bytes);
         m.mediaId = mediaId;
         this.store.putMessage(f, m);
-      } catch {
+        clearMediaAttempt(this.store, f, g, m.id);
+      } catch (error) {
         /* Full store or unavailable media must not fail text sync. */
+        recordMediaFailure(this.store, f, g, m.id, error instanceof MediaStorageLimit ?
+          error.reason === 'full' ? 'full' : 'permanent' : 'transient', Date.now(), bytes.length);
       }
     }
     this.notify(f, g);
