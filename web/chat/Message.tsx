@@ -5,7 +5,7 @@ import type { PublicMessage } from '../../src/service';
 import { MessageImage } from '../MessageImage';
 import { PollMessage } from '../PollMessage';
 import { SharedContentMessage } from '../SharedContentMessage';
-import { IconButton } from '../ui/IconButton';
+import { LegacyIconButton as IconButton } from '../ui/legacy';
 import { MessageMenu } from './MessageMenu';
 import { time } from './shared';
 

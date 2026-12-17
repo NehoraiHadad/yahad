@@ -5,7 +5,7 @@ import type { Me } from '../app/types';
 import { CatalogConversation, ConversationVerification } from '../CatalogConversation';
 import { GroupAvatar } from '../GroupAvatar';
 import { HistoryPanel } from '../HistoryPanel';
-import { IconButton } from '../ui/IconButton';
+import { LegacyIconButton as IconButton } from '../ui/legacy';
 import { Composer } from './Composer';
 import { Message } from './Message';
 import type { Conversation } from './useConversation';

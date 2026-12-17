@@ -3,7 +3,7 @@ import { ArrowLeft, Eye, EyeOff, Flower2, LoaderCircle, LockKeyhole, MessageCirc
 import { api, shownError, type ShownError } from '../api';
 import { ErrorReference, InlineError } from '../ErrorReference';
 import { FamilySetup } from '../FamilySetup';
-import { IconButton } from '../ui/IconButton';
+import { LegacyIconButton as IconButton } from '../ui/legacy';
 
 // The private setup link is read and removed from the address bar once, when the app loads.
 let setupToken = new URLSearchParams(location.hash.slice(1)).get('setup') || '';

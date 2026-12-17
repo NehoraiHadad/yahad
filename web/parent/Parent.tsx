@@ -12,7 +12,7 @@ import { resilientEventStream } from '../eventStream';
 import { FamilyProgress, familyProgress, type FamilyOverview } from '../FamilyProgress';
 import { FamilySetup } from '../FamilySetup';
 import { HomeAddress } from '../HomeAddress';
-import { IconButton } from '../ui/IconButton';
+import { LegacyIconButton as IconButton } from '../ui/legacy';
 import { UpdatesPanel } from '../UpdatesPanel';
 import { WahaUpgrade } from '../WahaUpgrade';
 import { ConnectionCard } from './ConnectionCard';
