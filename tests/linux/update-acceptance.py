@@ -679,6 +679,11 @@ def install_candidate(recorder, candidates, build, family, work):
         recorder.check(policy['format'] == 2 and policy['trust'] == 'github-https' and policy['enabled'] is True, 'the source policy is the enabled GitHub-HTTPS profile', policy)
         assert_runtime(recorder, initial, previous=None)
         config = json.loads(CONFIG.read_bytes())
+        recorder.check(policy['checkHours'] == config['checkHours'] == 1, 'new installs poll hourly')
+        # Compress the schedule only on this disposable host. The actual timer,
+        # transport, app policy and package verification run unchanged.
+        policy['checkHours'] = 1 / 12
+        SOURCE_POLICY.write_text(json.dumps(policy))
         recorder.check(config['mode'] == 'auto', 'the install leaves automatic updates on', config)
 
     with recorder.step('The first scheduled run under the supervisor keeps the app and issues a target'):

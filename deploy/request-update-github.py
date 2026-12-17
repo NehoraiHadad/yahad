@@ -28,7 +28,8 @@ import uuid
 
 BASE_SHA256 = '953e13f8d680804671d59fc399d748467cf378c7df2a45c4a366f5a74c3036ee'
 SUPERVISOR_SHA256 = 'a432cb808d9e56a58e87684e8899b00667949c3acef68ed3a2d4beb65065291e'
-TRANSPORT_SHA256 = 'c95f90509bcf4d38738e89b78b54a439f1e529b56fdec18f31677dd30fd83011'
+LEGACY_TRANSPORT = 'c95f90509bcf4d38738e89b78b54a439f1e529b56fdec18f31677dd30fd83011'
+TRANSPORT_SHA256 = '17e21ce4cf6a26e16fa9ab131a13f3d0f2f060e3552e6f7dc93a4bce7ceef93d'
 LAUNCHER_SHA256 = '7f2739eaa71df3a295cb0e33c9e78cd3c9e20978a964e51a470ff7e84a5d05dd'
 DIRECTORY = '/usr/local/lib/yachad-updater/'
 POLICY = '/etc/yachad/updater-source.json'
@@ -138,7 +139,10 @@ class GithubRequest(base.ManualRequest):
             raise RequestError('HTTPS_ENROLLMENT_REQUIRED: fixed HTTPS source must already be enabled')
         pins = {'updater.py': LAUNCHER_SHA256, 'updater-supervisor.py': SUPERVISOR_SHA256, 'updater-transport.py': TRANSPORT_SHA256}
         for name, digest in pins.items():
-            if hashlib.sha256(self.read(DIRECTORY + name, 1024 * 1024)).hexdigest() != digest:
+            actual = hashlib.sha256(self.read(DIRECTORY + name, 1024 * 1024)).hexdigest()
+            if name == 'updater-transport.py' and actual == LEGACY_TRANSPORT:
+                continue
+            if actual != digest:
                 raise RequestError('IMMUTABLE_BOUNDARY_MISMATCH: use the reviewed enrollment first')
         runtime_raw = self.read(STATE + '/updater-runtime.json', 8192, private=True)
         runtime = json.loads(runtime_raw)

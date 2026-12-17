@@ -1,8 +1,8 @@
-# Installation and automatic updates (0.4.0)
+# Linux installation and automatic updates
 
 This is the current installation guide. The older `install-updater.py` and 0.3.2 owner guides are historical, machine-specific handoffs. Do not use them for a new installation.
 
-**0.4.0 is published.** The installer requires a stable 0.4.0+ GitHub Release and refuses older artifacts before provisioning. Publication does not establish fresh Pi or Windows installation acceptance; fixture tests do not establish it either.
+The installer requires a stable 0.4.0+ GitHub Release and refuses older artifacts before provisioning. Publication does not establish fresh Pi or Windows installation acceptance; fixture tests do not establish it either.
 
 ## One guided command
 
@@ -15,6 +15,15 @@ sudo python3 deploy/install.py --origin https://YOUR_PRIVATE_LAN_IP
 ```
 
 Use the actual LAN IPv4 in place of `YOUR_PRIVATE_LAN_IP`. No GitHub account, token, release signing key, application account names or account passwords are entered in the terminal.
+
+The default creates a demo. For a new WhatsApp installation, add
+`--whatsapp --install-docker`. Confirm the unofficial link and, if necessary,
+the Docker installation. Keep TCP 443 free on the chosen LAN address,
+and 3000 and 3100 on loopback (3100 only for WhatsApp). The installer checks
+these before provisioning and leaves conflicting services intact. Allow
+at least 4 GiB free for initial setup with WAHA, 1 GiB for the demo, plus
+space for media, the separate WAHA volume, and verified backups. Keep the
+Docker volume protected separately from the app's backups.
 
 For a fresh installation, the guide asks one short yes/no confirmation before system changes. It prepares isolated `yachad` and `yachad-update` accounts, root-owned release files, helper scripts, service units and a private backup secret. It fetches stable assets from `NehoraiHadad/yahad` through verified HTTPS and reuses the existing worker's manifest, size, hash and safe-extraction checks. Hashes establish consistency, not independent publisher authentication. Before that confirmation it also says that a fresh install trusts stable Releases of `NehoraiHadad/yahad`, over certificate-verified HTTPS, for future root updater code: control of that repository is the publisher authority, and there is no separate signature.
 

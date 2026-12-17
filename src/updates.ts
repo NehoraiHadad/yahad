@@ -11,7 +11,7 @@ export const modeRequestErrorWords = ['configuration','expired','replayed','loca
 const updateError = z.enum(updateErrorWords);
 // The precise cause beside the coarse word (Windows Updater, UpdaterRules.Code): a
 // deliberate UPPER_SNAKE code, or an exception type with one fixed detail, never a
-// message. An older Updater, and the Linux worker, send none; a malformed one is
+// message. Earlier versions may omit it; a malformed one is
 // dropped rather than hiding the whole status.
 export const updateCodePattern = /^[A-Za-z][A-Za-z0-9_]{0,63}(:[A-Za-z0-9]{1,32})?$/;
 const updateCode = z.string().regex(updateCodePattern).nullable().optional().catch(undefined);

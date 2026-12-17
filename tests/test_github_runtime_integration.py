@@ -13,6 +13,7 @@ import pwd
 import sqlite3
 import stat
 import unittest
+from types import SimpleNamespace
 import uuid
 import zipfile
 from unittest.mock import patch
@@ -549,6 +550,59 @@ No root services or provider are invoked, and SQLite contains synthetic bytes.
         self.assertEqual(self.worker.schema(), 3)
         self.assertEqual(self.worker.status['currentVersion'], '0.6.0')
         self.preserved()
+
+    def test_transport_diagnostic_survives_scheduled_failure_without_poisoning_target(self):
+        self.worker.require_release_selection = True
+        self.worker.release_selection = {'error': 'network'}
+        with patch.object(self.w, 'private_file', return_value=b'{"result":"failed","error":"GITHUB_DNS"}'):
+            self.worker.run()
+        self.assertEqual(self.worker.status['errorCode'], 'GITHUB_DNS')
+        self.assertIsNone(self.worker.status.get('failedVersion'))
+        with patch.object(self.w, 'private_file', return_value=b'{"result":"failed","error":"secret"}'):
+            self.assertIsNone(self.worker.transport_detail())
+
+    def test_retry_after_download_failure_keeps_same_target_eligible(self):
+        # Exercise the production status serializer without requiring chown.
+        self.worker.save = self.w.Worker.save.__get__(self.worker)
+        writer = patch.object(self.w, 'atomic_json', side_effect=lambda path,data,group: f.write(path,f.json_bytes(data)))
+        writer.start()
+        self.addCleanup(writer.stop)
+        selection = self.acquire()
+        with patch.object(self.w, 'download', side_effect=self.w.UpdateError('network', 'GITHUB_TIMEOUT')):
+            self.u.dispatch('run', selection=selection)
+        self.assertEqual(self.worker.status['errorCode'], 'GITHUB_TIMEOUT')
+        self.assertIsNone(self.worker.status.get('failedVersion'))
+        self.assertFalse(t.app_settled(self.worker.status, self.release, t.PUBLIC_REPOSITORY, self.u.journal()['active']))
+        retry = t.refresh(self.u, 'run', fetch=self.fetch, now=lambda:100000)
+        self.u.dispatch('run', selection=retry['selection'])
+        self.assertEqual(self.worker.status['phase'], 'healthy')
+        self.assertIsNone(self.worker.status.get('errorCode'))
+        self.preserved()
+
+    def test_backup_space_rechecked_before_downtime(self):
+        selection = self.acquire()
+        free = [2**32, 0]
+        with patch.object(self.w.shutil, 'disk_usage', side_effect=[SimpleNamespace(free=n) for n in free]):
+            self.u.dispatch('run', selection=selection)
+        self.assertEqual(self.worker.status['error'], 'storage')
+        self.assertFalse(any(effect[0]=='command' and 'stop' in effect[1] for effect in self.schema.effects))
+        self.preserved()
+
+    def test_both_downloaders_report_only_fixed_network_details(self):
+        for module in (f.w, t):
+            for error, code in [
+                (module.socket.gaierror('secret'), 'GITHUB_DNS'),
+                (module.ssl.SSLError('secret'), 'GITHUB_TLS'),
+                (TimeoutError('secret'), 'GITHUB_TIMEOUT'),
+                (module.urllib.error.HTTPError('secret',403,'secret',{},None), 'GITHUB_DENIED'),
+                (module.urllib.error.HTTPError('secret',403,'secret',{'X-RateLimit-Remaining':'0'},None), 'GITHUB_RATE_LIMIT'),
+                (module.urllib.error.HTTPError('secret',502,'secret',{},None), 'GITHUB_HTTP:502'),
+            ]:
+                with patch.object(module.urllib.request,'build_opener') as opener:
+                    opener.return_value.open.side_effect=error
+                    with self.assertRaises(t.TransportError if module is t else f.w.UpdateError) as caught:
+                        module.download(self.assets[0]['url'],8192)
+                    self.assertEqual(str(caught.exception) if module is t else caught.exception.detail, code)
 
     def test_same_failed_runtime_and_version_are_not_retried_automatically(self):
         selection = self.acquire()

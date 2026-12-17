@@ -10,6 +10,8 @@ import http.client
 import secrets
 import io
 import json
+import socket
+import ssl
 import os
 import pathlib
 import pwd
@@ -45,8 +47,9 @@ SELECTION_SEALS = 0x0001 | 0x0002 | 0x0004 | 0x0008
 
 
 class UpdateError(Exception):
-    def __init__(self, code):
+    def __init__(self, code, detail=None):
         self.code = code
+        self.detail = detail
 
 
 def release_target(release, repository):
@@ -211,7 +214,7 @@ def waha_ready(key):
         connection.close()
 
 
-def prepare_waha(config, group):
+def prepare_waha(config, group, retry_only=False):
     """Optional dependency. Keep a working binding across outages and app rollbacks."""
     if config.get('appUser') != 'yachad' or config.get('stateDirectory') != str(WAHA_STATE) or not group:
         return
@@ -230,9 +233,14 @@ def prepare_waha(config, group):
         else:
             state = dict(key=secrets.token_hex(32), ready=False)
             atomic_json(record, state, group)
+        if retry_only and state.get('ready') is True:
+            return True  # Docker owns the restart policy after initial readiness.
         image = WAHA_IMAGES.get(os.uname().machine)
         if not image:
             return
+        # Avoid starting a multi-GB image pull on a nearly full shared disk.
+        if not state.get('ready') and shutil.disk_usage(WAHA_STATE).free < 3 * 1024**3:
+            return False
         # A private working directory prevents automatic .env and override discovery.
         with tempfile.TemporaryDirectory(dir=WAHA_STATE) as directory:
             subprocess.run(['/usr/bin/docker', 'compose', '--project-name', 'yahad-managed',
@@ -267,6 +275,22 @@ class Redirect(urllib.request.HTTPRedirectHandler):
         return redirect
 
 
+# Fixed diagnostics only. Never persist URLs, headers or exception messages.
+def network_detail(error):
+    if isinstance(error, urllib.error.HTTPError):
+        if error.code == 429 or (error.code == 403 and error.headers.get('X-RateLimit-Remaining') == '0'):
+            return 'GITHUB_RATE_LIMIT'
+        return 'GITHUB_DENIED' if error.code == 403 else 'GITHUB_HTTP:' + str(error.code)
+    reason = getattr(error, 'reason', error)
+    if isinstance(reason, socket.gaierror):
+        return 'GITHUB_DNS'
+    if isinstance(reason, ssl.SSLError):
+        return 'GITHUB_TLS'
+    if isinstance(reason, TimeoutError):
+        return 'GITHUB_TIMEOUT'
+    return 'GITHUB_CONNECTION'
+
+
 def download(url, maximum, token=None, accept='application/octet-stream'):
     safe_url(url)
     headers = {'User-Agent': 'Yachad-private-updater', 'Accept': accept, 'X-GitHub-Api-Version': '2022-11-28'}
@@ -285,8 +309,8 @@ def download(url, maximum, token=None, accept='application/octet-stream'):
                 size += len(b)
                 if size > maximum or time.monotonic() > deadline:
                     raise UpdateError('network')
-    except (OSError, urllib.error.URLError):
-        raise UpdateError('network') from None
+    except (OSError, http.client.HTTPException) as error:
+        raise UpdateError('network', network_detail(error)) from None
 
 
 def verify_manifest(manifest_bytes, archive):
@@ -412,6 +436,8 @@ class Worker:
     def save(self, **changes):
         following = dict(self.status)
         following.update(changes)
+        if 'error' in changes and 'errorCode' not in changes:
+            following.pop('errorCode', None)
         following.setdefault('releaseTrust', self.c.get('releaseTrust', 'signature') if not self.status else 'signature')
         following.update(enabled=self.c['enabled'], mode=self.c['mode'], operator=self.c['operator'], updatedAt=int(time.time() * 1000))
         pending = following.get('modeChangePending')
@@ -723,7 +749,10 @@ class Worker:
     def finish_request(self, state, error=None):
         request = self.status.get('lastRequest')
         if isinstance(request, dict) and request.get('state') == 'running':
-            self.save(lastRequest=dict(request, state=state, finishedAt=int(time.time()*1000), error=error))
+            result = dict(request, state=state, finishedAt=int(time.time()*1000), error=error)
+            if error == 'network' and self.status.get('errorCode'):
+                result['code'] = self.status['errorCode']
+            self.save(lastRequest=result)
 
     def finish_mode_request(self, request, state, error=None):
         seen = [x for x in self.mode_seen() if x['id'] != request['id']]
@@ -877,8 +906,16 @@ class Worker:
             passphrase = private_file(self.c['backupPassphraseFile']).strip()
             if not 18 <= len(passphrase) <= 1024:
                 raise UpdateError('configuration')
-            if version(manifest["version"]) >= (0, 7, 1):
+            if version(manifest['version']) >= (0, 7, 1):
                 prepare_waha(self.c, self.group)
+            # Builds and Docker pulls can consume space after the initial check.
+            # Verified backups temporarily hold both archive and restored data.
+            backup_root = pathlib.Path(self.c['backupDirectory'])
+            if not backup_root.exists():
+                backup_root = backup_root.parent
+            reserve = self.c.get('minimumFreeMiB', 512) * 1048576
+            if shutil.disk_usage(backup_root).free < reserve + 2 * data_bytes:
+                raise UpdateError('storage')
             # Persist the complete new tree before publishing the intent to switch.
             self.command(['/usr/bin/sync', '-f', str(destination)], timeout=120, code='storage')
             request = self.status.get('lastRequest')
@@ -928,6 +965,19 @@ class Worker:
             if p not in (active, previous) and not p.is_symlink() and p.is_dir() and re.fullmatch(r'v\d+\.\d+\.\d+', p.name):
                 shutil.rmtree(p)
 
+    def transport_detail(self):
+        # The supervisor deliberately passes only coarse errors. A new
+        # transport records a bounded detail in its private status file.
+        try:
+            report = json.loads(private_file(self.state_dir / 'updater-transport.json'))
+            code = report.get('error')
+            if (report.get('result') == 'failed' and isinstance(code, str) and
+                    re.fullmatch(r'GITHUB_(?:HTTP:[0-9]{3}|RATE_LIMIT|DENIED|DNS|TLS|TIMEOUT|CONNECTION)', code)):
+                return code
+        except (OSError, ValueError, AttributeError, UpdateError):
+            pass
+        return None
+
     def run(self, request_only=False):
         # PathChanged also observes removal. A stale event must never turn into
         # a scheduled release check (which could install in auto mode).
@@ -971,11 +1021,11 @@ class Worker:
             return
         if request_only and not action:
             return
-        if not action and (WAHA_STATE / 'waha.json').is_file():
-            prepare_waha(self.c, self.group)
+        if not action and self.c.get('stateDirectory') == str(WAHA_STATE) and (WAHA_STATE / 'waha.json').is_file():
+            prepare_waha(self.c, self.group, retry_only=True)
         selected = getattr(self, 'release_selection', None)
         usable_selection = isinstance(selected, dict) and 'release' in selected
-        if (not action and not usable_selection and self.status.get('checkedAt', 0) and
+        if (not action and selected is None and self.status.get('checkedAt', 0) and
                 time.time() * 1000 - self.status['checkedAt'] < self.c.get('checkHours', 6) * 3600000):
             self.save()
             return
@@ -992,8 +1042,10 @@ class Worker:
                 # do not advance its cache or poison failedVersion because the
                 # root schedule is cached/deferred/offline. A selected release
                 # overrides the independent legacy app cache above.
-                if action in ('check', 'install'):
-                    self.save(phase='failed', error=selected.get('error', 'network') if isinstance(selected, dict) else 'network')
+                error = selected.get('error', 'network') if isinstance(selected, dict) else 'network'
+                detail = self.transport_detail() if selected and error == 'network' else None
+                if action in ('check', 'install') or (detail and self.status.get('error') in (None, 'network')):
+                    self.save(phase='failed', error=error, errorCode=detail)
                 else:
                     # The scheduled worker is alive even when root transport is
                     # unchanged/cached/offline. Preserve last actual app check
@@ -1030,9 +1082,9 @@ class Worker:
                 self.save(phase='preparing')
                 self.install(release, assets, token, current)
         except UpdateError as e:
-            failure = {} if e.code == 'target_changed' else dict(failedVersion=self.status.get('latestVersion'),
+            failure = {} if e.code in ('target_changed', 'network') else dict(failedVersion=self.status.get('latestVersion'),
                                                                failedRuntimeDigest=getattr(self, 'runtime_digest', None))
-            self.save(error=e.code, **failure)
+            self.save(error=e.code, errorCode=e.detail, **failure)
             if self.status.get('phase') in PHASES:
                 self.recover()
             else:

@@ -3,6 +3,7 @@
 No application/package code runs as root. Run from an inspected release checkout.
 """
 import argparse, base64, contextlib, fcntl, hashlib, importlib.util, io, ipaddress, json, os
+import socket
 import pathlib, pwd, re, secrets, shlex, shutil, sqlite3, ssl, stat, subprocess, sys, tempfile, time
 import urllib.error, urllib.request
 from urllib.parse import urlsplit
@@ -85,6 +86,24 @@ class Linux:
         except (OSError,subprocess.TimeoutExpired): raise InstallError('Local command unavailable or timed out: '+pathlib.Path(args[0]).name) from None
         if result.returncode: raise InstallError('Local command failed: '+pathlib.Path(args[0]).name)
         return result.stdout
+    def check_fresh_host(self, url, whatsapp):
+        # Probe only addresses used by this installation. Never stop another
+        # service or confuse a resumed installation with a port conflict.
+        ports = [(urlsplit(url).hostname, 443), ('127.0.0.1', 3000)]
+        if whatsapp:
+            ports.append(('127.0.0.1', 3100))
+        for host, port in ports:
+            try:
+                with socket.socket() as probe:
+                    probe.bind((host, port))
+            except OSError as error:
+                raise InstallError(f'Cannot listen on {host}:{port} ({error.strerror}). Check the LAN address and existing services.') from None
+        # Reserve space for the build and the initial GOWS image on a shared SD card.
+        minimum = 4096 if whatsapp else 1024
+        for path in ('/opt', '/var/lib'):
+            if shutil.disk_usage(path).free < minimum * 1024**2:
+                raise InstallError(f'Free at least {minimum} MiB on {path} before installing')
+
     def account(self,name):
         import grp
         try: user=pwd.getpwnam(name)
@@ -188,6 +207,42 @@ class Installer:
         if missing:
             raise InstallError('NOT READY — no installation changes made. Fix these prerequisites first:\n- '+'\n- '.join(missing)+'\nSee docs/INSTALL.md. This check does not install packages, enable WSL/systemd, or change security settings.')
         return node,npm
+    def docker_packages(self):
+        # Package names differ across Debian and Ubuntu. Inspect the actual
+        # candidate, since older distributions ship Compose v1 under the same name.
+        def candidate(name):
+            policy = self.s.run(['/usr/bin/apt-cache', 'policy', name])
+            match = re.search(rb'^\s*Candidate:\s*(?:\d+:)?(\d+)\.', policy, re.M)
+            return int(match[1]) if match else 0
+
+        for package in ('docker-compose-v2', 'docker-compose'):
+            if candidate(package) >= 2:
+                packages = ['docker.io', package]
+                if candidate('docker-cli'):
+                    packages.append('docker-cli')
+                return packages
+        raise InstallError('No Compose v2 candidate. Refresh apt metadata or install Docker Engine and Compose v2 separately.')
+
+    def ensure_docker(self):
+        # Never replace, restart or change the boot policy of an existing engine.
+        docker = '/usr/bin/docker'
+        existing = any(self.p(path).exists() for path in (
+            docker, '/usr/local/bin/docker', '/usr/bin/dockerd', '/run/docker.sock'))
+        if not existing:
+            packages = self.docker_packages()
+            prompt = 'Install ' + ', '.join(packages) + ' from apt and enable Docker at boot? [y/N] '
+            if self.ask(prompt).strip().lower() != 'y':
+                raise InstallCanceled('CANCELED: no changes made')
+            self.s.run(['/usr/bin/apt-get', 'install', '--no-remove', '-y', *packages], timeout=900)
+            self.s.run(['/usr/bin/systemctl', 'enable', '--now', 'docker.service'])
+        try:
+            version = self.s.run([docker, 'compose', 'version', '--short'])
+            if not re.match(rb'^v?(?:[2-9]|[1-9]\d+)\.', version.strip()):
+                raise InstallError('Unsupported Compose version')
+            self.s.run([docker, '--host', 'unix:///var/run/docker.sock', 'info', '--format', '{{.ServerVersion}}'])
+        except InstallError:
+            raise InstallError('Check /usr/bin/docker, Compose v2 and the local Docker service. Existing Docker installations must be managed separately.') from None
+
     def active(self,env):
         data=self.p(env['DATA_DIR']);key=self.p(env['MASTER_KEY_FILE'])
         self.secure(data,self.app.pw_uid,0o700,True);self.secure(key,self.app.pw_uid,0o600)
@@ -519,6 +574,8 @@ class Installer:
                 raise InstallError('--whatsapp cannot change an existing data owner')
             if fresh:env.update(CONNECTOR='baileys',ALLOW_REAL_WHATSAPP='I_APPROVE_UNOFFICIAL_LINK')
             print('WhatsApp uses an unofficial linked device. WAHA stores a separate local copy of chats.')
+        if fresh:
+            self.s.check_fresh_host(env['APP_ORIGIN'],whatsapp)
         fresh=fresh or bool(self.receipt.get('newInstall') and not self.receipt.get('complete'))
         if fresh and not self.p('/opt/yachad/current').is_symlink():self.fetch_fresh()
         if fresh:
@@ -528,11 +585,7 @@ class Installer:
             print('A fresh install trusts stable Releases of NehoraiHadad/yahad, over certificate-verified HTTPS, for future root updater code.')
             print('Control of that GitHub repository is the publisher authority: hashes check bytes, and there is no separate signature.')
         if self.ask('Continue? [y/N] ').strip().lower()!='y':raise InstallCanceled('CANCELED: no changes made')
-        if install_docker:
-            if self.ask('Install docker.io and the Compose v2 plugin from the configured apt repositories and enable Docker at boot? [y/N] ').strip().lower()!='y':
-                raise InstallCanceled('CANCELED: no changes made')
-            self.s.run(['/usr/bin/apt-get','install','--no-remove','-y','docker.io','docker-compose-v2'],timeout=900)
-            self.s.run(['/usr/bin/systemctl','enable','--now','docker.service'])
+        if install_docker: self.ensure_docker()
         self.app=self.s.account('yachad');self.builder=self.s.account('yachad-update')
         if self.app.pw_uid==self.builder.pw_uid or self.app.pw_gid==self.builder.pw_gid:
             raise InstallError('Application and builder accounts must have separate users and groups')
@@ -615,6 +668,8 @@ def main():
     Installer(Linux()).run(args.origin,args.whatsapp,args.install_docker)
 if __name__=='__main__':
     try:main()
+    except worker.UpdateError as error:
+        print('Release check failed: '+(error.detail or error.code),file=sys.stderr);sys.exit(1)
     except InstallCanceled as error:print(str(error));sys.exit(2)
     except KeyboardInterrupt:print('PAUSED: app/setup state retained; rerun the same command to continue',file=sys.stderr);sys.exit(1)
     except Exception as error:

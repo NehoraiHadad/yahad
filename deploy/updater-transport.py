@@ -6,7 +6,10 @@ choose a root-code URL, key, command or trust policy. All I/O is bounded; only t
 supervisor's enrolled trust profile may install a downloaded candidate. Existing
 signed enrollment never falls back to HTTPS-only trust.
 """
+import http.client
 import json
+import socket
+import ssl
 import math
 import os
 import pathlib
@@ -32,6 +35,11 @@ ERRORS = {'network', 'invalid_release', 'signature', 'protocol', 'downgrade', 'a
 
 
 class TransportError(Exception): pass
+
+
+def network_code(value):
+    return isinstance(value, str) and re.fullmatch(r'GITHUB_(?:HTTP:[0-9]{3}|RATE_LIMIT|DENIED|DNS|TLS|TIMEOUT|CONNECTION)', value)
+
 
 
 def strict_json(raw):
@@ -66,6 +74,22 @@ class Redirect(urllib.request.HTTPRedirectHandler):
         return following
 
 
+# Fixed diagnostics only. Never persist URLs, headers or exception messages.
+def network_detail(error):
+    if isinstance(error, urllib.error.HTTPError):
+        if error.code == 429 or (error.code == 403 and error.headers.get('X-RateLimit-Remaining') == '0'):
+            return 'GITHUB_RATE_LIMIT'
+        return 'GITHUB_DENIED' if error.code == 403 else 'GITHUB_HTTP:' + str(error.code)
+    reason = getattr(error, 'reason', error)
+    if isinstance(reason, socket.gaierror):
+        return 'GITHUB_DNS'
+    if isinstance(reason, ssl.SSLError):
+        return 'GITHUB_TLS'
+    if isinstance(reason, TimeoutError):
+        return 'GITHUB_TIMEOUT'
+    return 'GITHUB_CONNECTION'
+
+
 def download(url, maximum, accept='application/octet-stream'):
     safe_url(url)
     request = urllib.request.Request(url, headers={'User-Agent': 'Yachad-root-runtime-updater',
@@ -79,8 +103,8 @@ def download(url, maximum, accept='application/octet-stream'):
                 if not chunk: return b''.join(chunks)
                 chunks.append(chunk); total += len(chunk)
                 if total > maximum or time.monotonic() > deadline: raise TransportError('network')
-    except (OSError, urllib.error.URLError):
-        raise TransportError('network') from None
+    except (OSError, http.client.HTTPException) as error:
+        raise TransportError(network_detail(error)) from None
 
 
 def release_target(release, repository):
@@ -156,7 +180,7 @@ def saved_status(supervisor):
             type(value['format']) is not int or value['format'] != 1 or
             type(value['checkedAt']) not in (int, float) or not math.isfinite(value['checkedAt']) or value['checkedAt'] < 0 or
             not isinstance(value['attempt'], str) or not re.fullmatch('[0-9a-f]{32}', value['attempt']) or
-            value['result'] not in RESULTS or value['error'] is not None and value['error'] not in ERRORS or
+            value['result'] not in RESULTS or value['error'] is not None and value['error'] not in ERRORS and not network_code(value['error']) or
             value['version'] is not None and (not isinstance(value['version'], str) or not re.fullmatch(r'\d{1,5}\.\d{1,5}\.\d{1,5}', value['version']))):
         raise TransportError('configuration')
     return value
@@ -407,7 +431,7 @@ def refresh(supervisor, command='run', *, fetch=download, now=time.time):
     except Exception as error:
         code = ('busy' if str(error) in ('app_busy', 'pending_runtime', 'busy') else
                 'configuration' if isinstance(error, FileNotFoundError) else
-                str(error) if str(error) in ERRORS else 'activation')
+                str(error) if str(error) in ERRORS or network_code(str(error)) else 'activation')
         result = 'deferred' if code == 'busy' else 'failed'
         if attempt is None: return {'result': result, 'error': code}
         try: return finish(supervisor, checked_at, attempt, result, code)
