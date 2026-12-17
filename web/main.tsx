@@ -5,6 +5,7 @@ import { RenderBoundary } from './app/RenderBoundary';
 // Foundation first (tokens, temporary aliases, font, base, components), then the areas.
 import './ui/tokens.css';
 import './ui/aliases.css';
+import './ui/fonts/rubik.css';
 import './ui/base.css';
 import './ui/ui.css';
 import './usage-budget.css';
