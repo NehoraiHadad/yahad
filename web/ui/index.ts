@@ -1,0 +1,21 @@
+/** Shared UI components (docs/DESIGN.md §3). Import from 'web/ui', not the files. */
+export { Button, IconButton, Spinner, cx } from './Button';
+export type { ButtonProps, ButtonVariant, IconButtonProps } from './Button';
+export { Field, SearchField, Checkbox } from './Field';
+export type { FieldProps, SearchFieldProps, CheckboxProps } from './Field';
+export { Switch } from './Switch';
+export type { SwitchProps } from './Switch';
+export { Dialog, Sheet, Popover } from './Overlay';
+export type { DialogProps, SheetProps, PopoverProps } from './Overlay';
+export { Menu } from './Menu';
+export type { MenuItem, MenuProps } from './Menu';
+export { Tabs, TabPanel, SegmentedControl } from './Tabs';
+export type { TabItem, TabsProps, SegmentedControlProps } from './Tabs';
+export { Banner, ToastProvider, useToast, toastDuration, EmptyState, Skeleton, SkeletonRows } from './Feedback';
+export type { BannerTone, ToastOptions } from './Feedback';
+export { Avatar, avatarTint, Badge, Meter, ListRow } from './Display';
+export type { AvatarProps, ListRowProps } from './Display';
+export { useScheme, setSchemePreference, resolveScheme } from './scheme';
+export type { Scheme, SchemePreference } from './scheme';
+export { useCompact, useMediaQuery, useLayer, useUid, COMPACT_QUERY } from './hooks';
+export { placePopover, isTopLayer } from './layers';

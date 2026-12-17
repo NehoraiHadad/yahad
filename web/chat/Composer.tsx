@@ -10,7 +10,7 @@ import { insertEmoji, rememberEmoji } from '../emojiSelection';
 import { LazyEmojiStickerPicker as EmojiStickerPicker } from '../LazyEmojiStickerPicker';
 import { attachmentPreviewKind, makePreview } from '../mediaPreview';
 import { loadStickerFile } from '../stickerFile';
-import { IconButton } from '../ui/IconButton';
+import { LegacyIconButton as IconButton } from '../ui/legacy';
 import { VOICE_CONSTRAINTS, VOICE_RECORDER_OPTIONS, VOICE_SUPPORT_MESSAGE, finishVoice, voiceSupport } from '../voiceRecording';
 
 /** A finished recording: the Ogg Opus message to send and the recorder's WebM to listen back to. */

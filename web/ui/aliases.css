@@ -1,0 +1,25 @@
+/* TEMPORARY aliases from the 0.7 variable names to the 0.8 tokens (web/ui/tokens.css).
+ * This file is the one list of what is left to migrate. Each area session replaces the old
+ * names in its own files with the token on the right, then deletes the line here; delete the
+ * file (and its import in web/main.tsx) once it is empty.
+ * They are declared again on every [data-theme]/[data-scheme] element, because a custom
+ * property that refers to another one is resolved where it is declared, not where it is used. */
+:root,
+[data-scheme],
+[data-theme] {
+  --bg: var(--paper);
+  --text: var(--ink);
+  --muted: var(--ink-2);
+  --border: var(--line);
+  --hover: var(--sunken);
+  --outgoing: var(--own);
+  --receipt-read: var(--info);
+  --primary: var(--accent);
+  --green-dark: var(--accent-strong);
+}
+/* Unchanged names that now carry the 0.8 values: --accent, --accent-soft, --surface, --chat-bg, --line, --ink. */
+
+/* Screens pinned to light because their CSS still has 0.7 hex colours (remove the attribute
+ * when the area supports dark):
+ *   web/parent/Parent.tsx  <main className="parent-page" data-scheme="light">
+ *   web/auth/Login.tsx     <main className="login-page" data-scheme="light"> */

@@ -1,5 +1,5 @@
 import { Check, Moon, Palette, Sun, X } from 'lucide-react';
-import { IconButton } from '../ui/IconButton';
+import { LegacyIconButton as IconButton } from '../ui/legacy';
 import { profileIcons } from './shared';
 
 export function ThemePanel({

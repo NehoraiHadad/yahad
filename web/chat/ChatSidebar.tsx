@@ -3,7 +3,7 @@ import { ChevronLeft, Flower2, LoaderCircle, LockKeyhole, MessageCircleHeart, Pa
 import type { Me } from '../app/types';
 import { GroupAvatar } from '../GroupAvatar';
 import { ParentChatFilter, parentEmptyMessage } from '../ParentChatFilter';
-import { IconButton } from '../ui/IconButton';
+import { LegacyIconButton as IconButton } from '../ui/legacy';
 import { UsageIndicator } from '../UsageBudget';
 import { profileIcons, time } from './shared';
 import type { Conversation } from './useConversation';

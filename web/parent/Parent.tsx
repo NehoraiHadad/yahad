@@ -12,7 +12,7 @@ import { resilientEventStream } from '../eventStream';
 import { FamilyProgress, familyProgress, type FamilyOverview } from '../FamilyProgress';
 import { FamilySetup } from '../FamilySetup';
 import { HomeAddress } from '../HomeAddress';
-import { IconButton } from '../ui/IconButton';
+import { LegacyIconButton as IconButton } from '../ui/legacy';
 import { UpdatesPanel } from '../UpdatesPanel';
 import { WahaUpgrade } from '../WahaUpgrade';
 import { ConnectionCard } from './ConnectionCard';
@@ -116,7 +116,8 @@ export function Parent({
   // connection state: a temporary disconnect must never hide family management.
   const familySetupAvailable = !!data && (data.state === 'connected' || data.children.length > 0 || data.groups.length > 0);
   return (
-    <main className="parent-page">
+    // data-scheme="light": TEMPORARY until the parent area supports dark (listed in web/ui/aliases.css).
+    <main className="parent-page" data-theme="mint" data-scheme="light">
       <header className="parent-nav">
         <div className="brand">
           <MessageCircleHeart /> יחד <span>המרחב להורה</span>

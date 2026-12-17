@@ -1,6 +1,7 @@
 import React from 'react';
 
-export function IconButton({
+/** 0.7 icon button, kept so unmigrated screens look the same. Use IconButton from web/ui. */
+export function LegacyIconButton({
   label,
   children,
   onClick,

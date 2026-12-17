@@ -1,23 +1,4 @@
-:root {
-  font-family: Arial, 'Noto Sans Hebrew', sans-serif;
-  color: #263e3a;
-  background: #e8ede9;
-  font-synthesis: none;
-  font-size: 15px;
-  line-height: 1.5;
-}
-* {
-  box-sizing: border-box;
-}
-body {
-  margin: 0;
-}
-button,
-input,
-textarea,
-select {
-  font: inherit;
-}
+/* :root type, colour and the reset moved to web/ui/base.css (tokens). */
 button,
 a,
 input,
@@ -31,14 +12,6 @@ button {
 button:disabled {
   opacity: 0.45;
   cursor: not-allowed;
-}
-button:focus-visible,
-a:focus-visible,
-input:focus-visible,
-textarea:focus-visible,
-select:focus-visible {
-  outline: 3px solid #8e72cc;
-  outline-offset: 3px;
 }
 button {
   border: 0;
@@ -79,7 +52,7 @@ a {
   align-items: center;
   justify-content: center;
   gap: 15px;
-  color: #157c69;
+  color: var(--accent);
 }
 .splash svg {
   width: 55px;
@@ -132,5 +105,4 @@ a {
   }
 }
 
-button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible { outline:3px solid #167b68; outline-offset:3px; }
 @media(prefers-reduced-motion:reduce) { .playful *, .playful *::before, .playful *::after { animation:none !important; transition:none !important; scroll-behavior:auto !important; } }
