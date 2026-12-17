@@ -49,7 +49,7 @@ Based on `origin/feat/0.8`, which includes `design/spec`. Unmerged.
 
 ## Not verified
 
-- Real iPads, older Android tablets and screen readers were not tested; everything ran in Chromium only.
+- No real iPads, older Android tablets or screen readers; Chromium only.
 - The Android back gesture on a `<dialog>` is untested.
 - The PWA install prompt and maskable icon cropping are untested.
-- Known issue: beyond 1450px wide, the dark page shows around the light-pinned sign-in.
+- Beyond 1450px wide, the dark page shows around the light-pinned sign-in.
