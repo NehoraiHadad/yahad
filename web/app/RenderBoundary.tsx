@@ -1,8 +1,9 @@
 import React from 'react';
-import { AlertCircle } from 'lucide-react';
+import { RotateCw, TriangleAlert } from 'lucide-react';
 import { api } from '../api';
 import { errorText } from '../errorCatalog';
 import { ErrorReference } from '../ErrorReference';
+import { Button, EmptyState } from '../ui';
 
 /** A reference the crash screen shows and the parent's report lists (sent once, below). */
 function clientRef() {
@@ -22,15 +23,13 @@ export class RenderBoundary extends React.Component<{ children: React.ReactNode 
       errorClass: /^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(name) ? name : 'Unknown' }).catch(() => {});
   }
   render() {
+    // The crash screen follows the device scheme (data-scheme on <html>), in the parent's mint.
     return this.state.failed ? (
-      <main className="splash" role="alert">
-        <AlertCircle />
-        <h1>לא הצלחנו להציג את המסך</h1>
-        <p>{errorText('CLIENT_RENDER_FAILED')}</p>
-        <ErrorReference code="CLIENT_RENDER_FAILED" refId={this.state.ref} />
-        <button className="primary" onClick={() => location.reload()}>
-          רענון
-        </button>
+      <main className="crash-screen" data-theme="mint">
+        <EmptyState tone="error" icon={<TriangleAlert />} title="לא הצלחנו להציג את המסך" text={errorText('CLIENT_RENDER_FAILED')}
+          action={<Button variant="primary" size="lg" icon={<RotateCw />} onClick={() => location.reload()}>רענון המסך</Button>}>
+          <ErrorReference code="CLIENT_RENDER_FAILED" refId={this.state.ref} disclosure />
+        </EmptyState>
       </main>
     ) : (
       this.props.children
