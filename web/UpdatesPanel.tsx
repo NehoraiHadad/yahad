@@ -75,7 +75,8 @@ export function UpdateProgressStatus({ data, local = null, reconnecting = false 
 }
 
 export function UpdatesPanel() {
-  const [open, setOpen] = useState(false), [data, setData] = useState<UpdateStatus | null>(null);
+  // Open by default: the panel has its own Settings page. The toggle still collapses it.
+  const [open, setOpen] = useState(true), [data, setData] = useState<UpdateStatus | null>(null);
   const [checked, setChecked] = useState(false);
   const [busy, setBusy] = useState(false), [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<PanelError | null>(null), [notice, setNotice] = useState('');

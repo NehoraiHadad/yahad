@@ -53,16 +53,74 @@ function harness(automaticOpen = true) {
   };
 }
 
-test('content is hidden until server reconciliation; focus/visibility pause immediately and old responses cannot reveal chats', async () => {
+test('content is hidden until server reconciliation; a hidden page stays concealed and old responses cannot reveal chats', async () => {
   const h = harness(); assert.equal(h.flush().suspended, true); await h.start();
   assert.equal(h.requests[0].body.active, true);
   h.visibility(false); assert.equal(h.requests[1].body.active, false);
+  assert.equal(h.flush().reason, 'checking', 'concealed without a curtain');
   await h.respond(0); assert.equal(h.flush().suspended, true);
   await h.respond(1, { leaseUntil: 0 }); assert.equal(h.flush().suspended, true);
   h.visibility(true); assert.equal(h.flush().suspended, true);
   await h.respond(2); assert.equal(h.flush().suspended, false);
-  assert.equal(h.focus(false).suspended, true);
+  h.close();
+});
+
+test('a visible window without focus keeps billing and keeps its lease; blur shows no curtain', async () => {
+  const h = harness(); await h.start(); await h.respond(0);
+  const blurred = h.focus(false);
+  assert.equal(blurred.suspended, false); assert.equal(blurred.reason, '');
+  assert.equal(h.requests.length, 1, 'blur sends nothing: focus plays no part');
+  h.tick(5000); assert.equal(h.requests.at(-1)!.body.active, true, 'visible and unfocused still counts time');
+  await h.respond(h.requests.length - 1);
+  h.tick(5000); assert.equal(h.requests.at(-1)!.body.active, true);
+  await h.respond(h.requests.length - 1);
+  h.tick(5001, 250); assert.equal(h.flush().suspended, false, 'the lease stays alive, so access events keep arriving');
+  h.close();
+});
+
+test('idle still covers a visible window that has no focus', async () => {
+  const h = harness(); await h.start(); await h.respond(0);
+  h.focus(false);
+  h.tick(300001); assert.equal(h.flush().reason, 'idle');
   assert.equal(h.requests.at(-1)!.body.active, false);
+  h.close();
+});
+
+test('a hidden page conceals and pauses; on return nothing shows until a fresh lease and a new activation', async () => {
+  const h = harness(); await h.start(); await h.respond(0);
+  const activation = h.flush().activation.current;
+  const hidden = h.visibility(false);
+  assert.equal(hidden.suspended, true, 'concealed'); assert.equal(hidden.reason, 'checking', 'no curtain');
+  assert.equal(h.requests.at(-1)!.body.active, false, 'time pauses');
+  await h.respond(h.requests.length - 1, { leaseUntil: 0 });
+  assert.equal(h.flush().suspended, true);
+  const back = h.visibility(true);
+  assert.equal(back.suspended, true, 'nothing stale before verification');
+  assert.equal(h.requests.at(-1)!.body.active, true);
+  await h.respond(h.requests.length - 2, {}).catch(() => {});
+  assert.equal(h.flush().suspended, true, 'an older response cannot reveal');
+  const settled = await h.respond(h.requests.length - 1);
+  assert.equal(settled.suspended, false);
+  assert.equal(settled.activation.current, activation + 1, 'grants are re-read: a chat revoked while hidden never reappears');
+  h.close();
+});
+
+test('pagehide conceals at once and a refusal hides content', async () => {
+  const h = harness(); await h.start(); await h.respond(0);
+  assert.equal(h.emit('pagehide').suspended, true);
+  const h2 = harness(); await h2.start(); await h2.respond(0);
+  const refused = h2.emit('usage-required');
+  assert.equal(refused.suspended, true, 'the server refused content: hide it');
+  await h2.respond(h2.requests.length - 1); assert.equal(h2.flush().suspended, false);
+  h.close(); h2.close();
+});
+
+test('a lease that runs out with the day used up covers as exhausted at once', async () => {
+  const h = harness(); await h.start(); await h.respond(0, { remainingMs: 10000, leaseUntil: 1000000 + 10000 });
+  h.tick(10001, 250);
+  assert.equal(h.flush().reason, 'exhausted');
+  await h.respond(h.requests.length - 1, { remainingMs: 0, exhausted: true, leaseUntil: 0 });
+  assert.equal(h.flush().reason, 'exhausted');
   h.close();
 });
 

@@ -8,6 +8,7 @@ import { familyProgress, type FamilyChild } from '../web/FamilyProgress';
 import type { ActionOutcome } from '../web/childManagementState';
 import * as apiModule from '../web/api';
 import * as errorReferenceModule from '../web/ErrorReference';
+import * as uiModule from '../web/ui';
 
 // Execute actual component handlers with deterministic hooks; browser QA is separate.
 function harness() {
@@ -22,19 +23,21 @@ function harness() {
       useState(initial: any) { const i = cursor++; if (!(i in slots)) slots[i] = initial; return [slots[i], (v: any) => slots[i] = v]; },
       useRef(initial: any) { const i = cursor++; return slots[i] ||= { current: initial }; },
       useEffect(effect: () => (() => void)) { const i = cursor++; if (!(i in slots)) { slots[i] = true; const cleanup = effect(); if (cleanup) cleanups.push(cleanup); } },
-    } : name === './useDialogFocus' ? { useDialogFocus() {} }
+    } : name === './ui' ? uiModule
       : name === './api' ? apiModule : name === './ErrorReference' ? errorReferenceModule : require(name),
   });
   const props = { child: { id: 'a', name: 'Synthetic child', paused: false, accessRevision: 0 } as FamilyChild, disabled: false, stale: false,
     onChange: (change: any) => new Promise<ActionOutcome>(resolve => pending.push({ change,
       resolve: ok => resolve(ok ? { ok: true } : { ok: false, error: null }),
       reject: () => resolve({ ok: false, error: new apiModule.ApiNetworkError('lost response') }) })) };
-  const nodes = (node: any): any[] => !node || typeof node !== 'object' ? [] : [node, ...[node.props?.children].flat(Infinity).flatMap(nodes)];
+  const nodes = (node: any): any[] => !node || typeof node !== 'object' ? [] : [node, ...[node.props?.children, node.props?.actions].flat(Infinity).flatMap(nodes)];
   const render = () => { cursor = 0; return module.exports.ChildAccessSettings(props); };
   const all = () => nodes(render());
-  const button = (label: string) => all().find(n => n.type === 'button' && n.props.children === label);
-  return { props, pending, render, all, button, open: () => all().find(n => n.type === 'button').props.onClick(),
-    dialog: () => all().find(n => n.props?.role === 'dialog'),
+  // ui components are not rendered here: a Button is found by its label, the Dialog by being open.
+  // Escape and the system back gesture reach the Dialog's onClose (web/ui layer stack).
+  const button = (label: string) => all().find(n => n.type === uiModule.Button && n.props.children === label);
+  return { props, pending, render, all, button, open: () => all().find(n => n.type === uiModule.Button).props.onClick(),
+    dialog: () => all().find(n => n.type === uiModule.Dialog && n.props.open),
     unmount: () => cleanups.forEach(cleanup => cleanup()) };
 }
 
@@ -43,7 +46,7 @@ test('opening and cancellation by button or Escape never mutate; dialog names th
   assert.ok(h.dialog()); assert.match(JSON.stringify(h.dialog()), /Synthetic child/);
   assert.match(JSON.stringify(h.dialog()), /כל המכשירים המחוברים ינותקו/);
   h.button('ביטול').props.onClick(); assert.equal(h.dialog(), undefined); assert.equal(h.pending.length, 0);
-  h.open(); h.dialog().props.onKeyDown({ key: 'Escape' });
+  h.open(); h.dialog().props.onClose();
   assert.equal(h.dialog(), undefined); assert.equal(h.pending.length, 0);
 });
 
@@ -54,7 +57,7 @@ test('actual confirmation serializes repeated clicks and cannot be cancelled mid
   assert.equal(h.pending.length, 1);
   assert.deepEqual(JSON.parse(JSON.stringify(h.pending[0].change)), { childId: 'a', paused: true, revision: 0 });
   assert.equal(h.button('ביטול').props.disabled, true);
-  h.dialog().props.onKeyDown({ key: 'Escape' }); assert.ok(h.dialog());
+  h.dialog().props.onClose(); assert.ok(h.dialog());
   h.pending[0].resolve(true); await new Promise(resolve => setImmediate(resolve));
   assert.equal(h.dialog(), undefined);
   assert.match(JSON.stringify(h.render()), /לא התקבל אישור לפעולה/);

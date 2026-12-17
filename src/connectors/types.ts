@@ -37,7 +37,12 @@ export interface ChatGroup {
   id: string;
   title: string;
 }
+/** A resolved mention in `text`: `text.slice(start, start + length)` is `@` + name. */
+export interface Mention { start: number; length: number; name: string }
+/** Result of looking up one phone number; nothing is sent to that person. */
+export type DirectLookup = { exists: false } | { exists: true; id: string; title: string };
 export interface Incoming {
+  mentions?: Mention[];
   pollContext?: PollContext;
   pollVote?: EncryptedPollVote;
   restricted?: boolean;
@@ -66,6 +71,8 @@ export interface Incoming {
   historicalReactions?: ReactionUpdate[];
 }
 export interface StoredMessage {
+  /** Ranges into `text`; kept only while each still reads `@name` (see fitMentions). */
+  mentions?: Mention[];
   pollState?: PollState;
   restricted?: boolean;
   id: string;
@@ -156,14 +163,15 @@ export interface Connector {
   readonly capabilities: Capabilities;
   start(): Promise<void>;
   /** Wake a store-backed connector after an authenticated notification. */
-  wake?(): void;
+  wake?(event?: unknown): void;
   /** Explicit parent action after an unpaired QR expires. Never called on boot. */
   retryPairing?(): Promise<void>;
   stop(logout?: boolean): Promise<void | { remoteRevoked: boolean; unlinkRequested?: boolean }>;
   groups(): Promise<ChatGroup[]>;
   groupPhoto?(group: string): Promise<import("../group-photos.js").GroupPhoto | undefined>;
   send(message: Outgoing): Promise<Incoming>;
-  react(group: string, message: StoredMessage, emoji: string): Promise<void>;
+  /** `beforeSend` runs immediately before provider submission and throws to stop it. */
+  react(group: string, message: StoredMessage, emoji: string, beforeSend?: () => void): Promise<void>;
   edit(group: string, message: StoredMessage, text: string): Promise<void>;
   delete(group: string, message: StoredMessage): Promise<void>;
   presence(group: string, active: boolean): Promise<void>;
@@ -171,6 +179,8 @@ export interface Connector {
   history(group: string, oldest: StoredMessage | undefined): Promise<string | void | { processed: number }>;
   historyAnchor?(group: string, message: StoredMessage): boolean;
   approved?(group: string): Promise<void>;
+  /** Canonical private chat for a phone number (digits, optional +). Does not add it to the catalog. */
+  lookupDirect?(phone: string): Promise<DirectLookup>;
 }
 export interface HistoryNotice {
   batchId?: string;

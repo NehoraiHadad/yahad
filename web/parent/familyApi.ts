@@ -1,0 +1,59 @@
+import { api } from '../api';
+import type { PublicMessage } from '../../src/service';
+
+/** The family routes: src/family-api.ts and src/safety/routes.ts. */
+export type SafetyEntry = { childId: string; enabled: boolean; words: string[] };
+export type Safety = { children: SafetyEntry[]; unread: number };
+export type AlertKind = 'word' | 'shown';
+export type AlertItem = {
+  id: string; kind: AlertKind; childId: string; groupId: string; groupTitle: string; messageId: string;
+  time: number; read: boolean; words?: string[]; message: PublicMessage | null;
+};
+export type AlertPage = { items: AlertItem[]; cursor: string | null };
+export type StorageReport = { used: number; limit: number; media: { bytes: number; count: number }; database: { bytes: number }; full: boolean };
+export type DirectLookup = { exists: false } | { exists: true; id: string; title: string; known: boolean };
+
+export const readSafety = () => api<Safety>('/parent/safety');
+export const saveSafety = (childId: string, value: { enabled: boolean; words: string[] }) =>
+  api<SafetyEntry>('/parent/safety/' + encodeURIComponent(childId), 'PUT', value);
+export const readAlerts = (kind: AlertKind | 'all', cursor?: string | null) => {
+  const query = new URLSearchParams();
+  if (cursor) query.set('cursor', cursor);
+  if (kind !== 'all') query.set('kind', kind);
+  const text = query.toString();
+  return api<AlertPage>('/parent/alerts' + (text ? '?' + text : ''));
+};
+export const markAlertsRead = (ids: string[]) => api<{ unread: number }>('/parent/alerts/read', 'POST', { ids });
+export const readStorage = () => api<StorageReport>('/parent/storage');
+export const lookupDirect = (phone: string) => api<DirectLookup>('/parent/direct-lookup', 'POST', { phone });
+export const grantDirect = (childId: string, phone: string) => api<{ id: string; title: string }>('/parent/direct-grant', 'POST', { childId, phone });
+export const deleteChild = (childId: string, password: string) =>
+  api<{ ok: true }>('/parent/children/' + encodeURIComponent(childId), 'DELETE', { password });
+
+/** Word list rules from the contract: at most 200 words of 2 to 60 characters. */
+export const WORD_LIMIT = 200;
+export function checkWord(word: string, existing: string[]): string | null {
+  const value = word.normalize('NFKC').trim();
+  if (value.length < 2) return 'מילה צריכה להיות באורך 2 תווים לפחות.';
+  if (value.length > 60) return 'אפשר עד 60 תווים למילה.';
+  if (existing.some(item => item.toLocaleLowerCase() === value.toLocaleLowerCase())) return 'המילה הזו כבר ברשימה.';
+  if (existing.length >= WORD_LIMIT) return `אפשר עד ${WORD_LIMIT} מילים. הסירו מילה לפני שמוסיפים חדשה.`;
+  return null;
+}
+
+/** Phone input: digits with an optional +, spaces and dashes. A local number (leading 0)
+ * gets the family's country code, Israel by default. Returns null when it cannot be a number. */
+export function normalizePhone(input: string, countryCode = '972'): string | null {
+  const raw = input.trim().replace(/[\s\-().]/g, '');
+  if (!/^\+?\d+$/.test(raw)) return null;
+  const digits = raw.startsWith('+') ? raw.slice(1) : raw.startsWith('00') ? raw.slice(2) : raw.startsWith('0') ? countryCode + raw.slice(1) : raw;
+  return digits.length >= 6 && digits.length <= 15 ? '+' + digits : null;
+}
+
+/** The `count` messages just before `message`, oldest first, for read-only context. */
+export async function readContext(groupId: string, message: PublicMessage, count = 5): Promise<PublicMessage[]> {
+  // The messages route pages backwards from a (time, id) cursor and excludes it.
+  const cursor = btoa(JSON.stringify({ time: message.time, id: message.id })).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const page = await api<{ messages: PublicMessage[] }>(`/groups/${encodeURIComponent(groupId)}/messages?cursor=${cursor}`);
+  return page.messages.slice(-count);
+}

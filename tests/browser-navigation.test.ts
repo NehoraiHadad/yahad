@@ -31,7 +31,7 @@ test('actual App navigation restores history on popstate and clears stale errors
   const { readFileSync } = await import('node:fs');
   const { default: vm } = await import('node:vm');
   const { default: ts } = await import('typescript');
-  const source = readFileSync(new URL('../web/main.tsx', import.meta.url), 'utf8');
+  const source = readFileSync(new URL('../web/app/App.tsx', import.meta.url), 'utf8');
   const start = source.indexOf('function App()'), end = source.indexOf('  if (!loaded)', start);
   const code = ts.transpileModule(`${source.slice(start, end)}return {route, navigate, refresh, error, setError}; }; App;`,
     { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText;
@@ -41,7 +41,7 @@ test('actual App navigation restores history on popstate and clears stale errors
     pushState(s: unknown) { entries.splice(++position); entries[position] = s; },
     replaceState(s: unknown) { entries[position] = s; } };
   const App = vm.runInNewContext(code, {
-    readRoute, writeRoute, history,
+    readRoute, writeRoute, history, appHistory: history,
     useState(value: any) { const i = cursor++; if (!(i in slots)) slots[i] = value;
       return [slots[i], (v: any) => slots[i] = typeof v === 'function' ? v(slots[i]) : v]; },
     useCallback(fn: any) { return fn; },

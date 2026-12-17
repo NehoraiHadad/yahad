@@ -1,0 +1,95 @@
+/* Base styles shared by every screen (docs/DESIGN.md §1, §2.3, §5.1). Logical properties only. */
+:root {
+  font-family: var(--font);
+  font-size: 100%; /* 16px; every size token is in rem so browser zoom and text size apply. */
+  line-height: var(--lh-body);
+  color: var(--ink);
+  background: var(--paper);
+  font-synthesis: none;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  min-block-size: 100dvh;
+  color: var(--ink);
+  background: var(--paper);
+}
+button,
+input,
+textarea,
+select {
+  font: inherit;
+  color: inherit;
+  letter-spacing: inherit;
+}
+img,
+svg,
+video,
+canvas {
+  max-inline-size: 100%;
+}
+/* No italics: Hebrew has no true italic, so emphasis is weight. */
+em,
+i,
+cite,
+address {
+  font-style: normal;
+  font-weight: 600;
+}
+bdi {
+  unicode-bidi: isolate;
+}
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Type scale: size and line height together. */
+.t-caption { font-size: var(--fs-caption); line-height: var(--lh-caption); }
+.t-small { font-size: var(--fs-small); line-height: var(--lh-small); }
+.t-body { font-size: var(--fs-body); line-height: var(--lh-body); }
+.t-message { font-size: var(--fs-message); line-height: var(--lh-message); }
+.t-title { font-size: var(--fs-title); line-height: var(--lh-title); font-weight: 600; }
+.t-heading { font-size: var(--fs-heading); line-height: var(--lh-heading); font-weight: 600; }
+.t-display { font-size: var(--fs-display); line-height: var(--lh-display); font-weight: 600; letter-spacing: -0.01em; }
+.t-muted { color: var(--ink-2); }
+
+/* Focus: always visible, 3px accent with a 2px offset. Clipped containers use .ring-inset. */
+:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+.ring-inset:focus-visible {
+  outline-offset: -3px;
+}
+
+/* Directional icons (back, send, reply, chevrons) mirror in RTL. */
+[dir='rtl'] .flip {
+  transform: scaleX(-1);
+}
+
+.sr-only {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Reduced motion: the duration tokens become 1ms (tokens.css); anything not on the tokens stops too. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+    scroll-behavior: auto !important;
+  }
+}

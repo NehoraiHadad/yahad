@@ -30,8 +30,17 @@ import { attachmentKind, needsPreview } from './media-kind.js';
 import { validJpegPreview } from './jpeg-preview.js';
 import { validReaction } from './message-actions.js';
 import { updateStatus, requestUpdate, updateTargetSchema } from './updates.js';
+import type { RouteContext } from './route-context.js';
+import { registerFamilyRoutes } from './family-api.js';
+import { registerSafetyRoutes } from './safety/routes.js';
+import { SafetyWorker } from './safety/worker.js';
+import { WordListDetector } from './safety/lexicon.js';
 import type { ConnectorHooks, Connector, StoredMessage, SendKind } from './connectors/types.js';
 const textSchema = z.string().trim().max(12000);
+/** Notification types that cannot change what an account may see, and the SSE reason
+ * each is sent with. Any other type is an access change (see docs/handoff/server-core.md). */
+export const REFRESH_REASONS: Readonly<Record<string, 'content' | 'history' | 'catalog' | 'connection' | 'identity'>> =
+  Object.freeze({ refresh: 'content', history: 'history', groups: 'catalog', connection: 'connection', identity: 'identity' });
 const accountNameSchema = z.string().max(240).transform((value, ctx) => {
   try { return normalizeAccountName(value); }
   catch { ctx.addIssue({ code: 'custom', message: 'Invalid account name' }); return z.NEVER; }
@@ -60,7 +69,7 @@ declare module 'fastify' {
 }
 export async function createApp(
   config: Config,
-  options: { windowsUpdates?: WindowsUpdateTransport; store?: Store; factory?: (h: ConnectorHooks) => Connector; boot?: boolean;
+  options: { windowsUpdates?: WindowsUpdateTransport; store?: Store; factory?: (h: ConnectorHooks) => Connector; boot?: boolean; staticRoot?: string;
     firstOwner?: FirstOwnerIdentity; bootstrap?: { token: string; expiresAt: number; firstOwner?: FirstOwnerIdentity } } = {},
 ) {
   const acceptedOrigins = new Set([config.origin,
@@ -78,6 +87,7 @@ export async function createApp(
     ...(config.tls ? { https: config.tls } : {}),
   });
   const store = options.store || new Store(config);
+  const staticRoot = options.staticRoot ?? 'dist';
   const initialOwner = options.firstOwner ?? options.bootstrap?.firstOwner;
   const service = new ChatService(store, options.factory);
   store.diagnostics.start(store.all('SELECT id FROM families').map(x => x.id));
@@ -154,6 +164,8 @@ export async function createApp(
     if (req.url === '/api/login' || req.url === '/api/setup' || req.url === '/api/setup/status') return;
     const s = store.session(req.cookies.sid || '');
     if (!s) throw new AppError(401, 'SIGN_IN_REQUIRED');
+    const account = req.headers['x-yahad-account'] ?? (req.query as Record<string, unknown>).account;
+    if (account !== undefined && account !== s.user.id) throw new AppError(409, 'ACCOUNT_CHANGED');
     req.session = s;
     if (!['GET', 'HEAD'].includes(req.method)) {
       // The origin is already accepted here; a token mismatch means this page holds the
@@ -299,6 +311,8 @@ export async function createApp(
       // point, such as the loopback address Windows Setup opens.
       siteOrigin: s.user.role === 'parent' ? config.origin : undefined,
       homeNetwork: s.user.role === 'parent' ? config.homeNetwork : undefined,
+      // A child sees that word alerts are on, never the words or what they found.
+      safetyActive: s.user.role === 'child' ? store.safety.active(s.user.familyId, s.user.id) : undefined,
     };
   });
   app.post('/api/activity', async () => ({ ok: true }));
@@ -397,20 +411,14 @@ export async function createApp(
   app.get('/api/groups', async (req) => {
     const s = req.session,
       f = s.user.familyId;
-    return store
-      .groups(f)
-      // A single authorization policy governs lists and every content route.
-      .filter((g) => store.allowed(s.user, g.id))
-      .map((g) => ({
-        ...g,
-        canRead: store.allowed(s.user, g.id),
-        unreadCount: unreadCount(store, s.user, g.id),
-        last: (() => {
-          if (!store.allowed(s.user, g.id)) return undefined;
-          const m = store.messages(f, g.id, undefined, 1)[0];
-          return m ? service.public(f, m) : undefined;
-        })(),
-      }));
+    // A single authorization policy governs lists and every content route; the list
+    // applies it once, in the same query that reads each chat's latest message.
+    return store.chatList(s.user).map(({ unreadCount: unread, last, ...g }) => ({
+      ...g,
+      canRead: true,
+      unreadCount: unread,
+      last: last ? service.public(f, last) : undefined,
+    }));
   });
   app.get<{ Params: { g: string }; Querystring: { cursor?: string; q?: string } }>(
     '/api/groups/:g/messages',
@@ -742,7 +750,11 @@ export async function createApp(
         .object({ emoji: z.string().max(64).refine(validReaction) })
         .parse(req.body);
       rateSend(s);
-      await service.connector(s.user.familyId).react(g, m, emoji);
+      // The connector may wait before it submits; access is checked again at that moment.
+      await service.connector(s.user.familyId).react(g, m, emoji, () => {
+        current(s, g);
+        requireOriginal(s, getMessage(s, g, m.id));
+      });
       return { ok: true };
     },
   );
@@ -890,7 +902,7 @@ export async function createApp(
       const supplied = Buffer.from(String(req.headers['x-yahad-hook'] ?? ''));
       if (req.headers.origin || supplied.length !== key.length || !timingSafeEqual(supplied, key))
         throw deny();
-      for (const connector of service.connectors.values()) connector.wake?.();
+      for (const connector of service.connectors.values()) connector.wake?.(req.body);
       return { ok: true };
     });
   }
@@ -1047,6 +1059,23 @@ export async function createApp(
     service.notify(s.user.familyId, undefined, 'session');
     return { ok: true };
   });
+  const routeContext: RouteContext = {
+    app, config, store, service, parent, group,
+    async confirmPassword(req, password) {
+      const s = req.session;
+      const row = store.one('SELECT password FROM users WHERE family_id=? AND id=?', s.user.familyId, s.user.id);
+      if (!credentialThrottle.reserve(`account:${s.user.familyId}:${s.user.id}`, req.ip))
+        throw new AppError(429, 'LOGIN_WAIT');
+      if (!row || !(await limitedVerify(password, row.password))) throw new AppError(403, 'WRONG_PASSWORD');
+    },
+    forgetCredentials: (f, u) => credentialThrottle.clear(`account:${f}:${u}`),
+  };
+  registerFamilyRoutes(routeContext);
+  registerSafetyRoutes(routeContext);
+  // Word alerts run beside delivery, never in front of it (src/safety).
+  const safetyWorker = new SafetyWorker(store, store.safety, store.safetyQueue, [new WordListDetector()],
+    f => service.notify(f, undefined, 'alerts'));
+  safetyWorker.start();
   // SSE carries invalidations only, never chat text or IDs from other families/groups.
   const streams = new Set<(force?: boolean) => void>();
   let shuttingDown = false;
@@ -1092,15 +1121,23 @@ export async function createApp(
       }
       reply.raw.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
     };
+    // Every refresh carries a reason. Only the reasons in REFRESH_REASONS say that
+    // access is unchanged; anything else (revoked, reset, session, or a type this
+    // code does not know) is sent as 'access', which a client must treat as "hide
+    // and re-verify". Old clients ignore the field and keep their previous rules.
     const listener = (f: string, g: string | undefined, type: string) => {
       if (f !== s.user.familyId) return;
       if (type === 'usage') { emit('usage', {}); return; }
-      if (type === 'revoked' || type === 'reset' || type === 'session') {
-        emit('refresh', {});
+      // Alerts are for parents only and carry no content: the inbox is fetched.
+      if (type === 'alerts') { if (s.user.role === 'parent') emit('alerts', {}); return; }
+      if (type === 'typing' || type === 'paused') {
+        if (g && store.allowed(s.user, g)) emit(type, { group: g });
         return;
       }
+      const reason = Object.hasOwn(REFRESH_REASONS, type) ? REFRESH_REASONS[type] : undefined;
+      if (!reason) { emit('refresh', { reason: 'access' }); return; }
       if (g && !store.allowed(s.user, g)) return;
-      emit(type === 'typing' || type === 'paused' ? type : 'refresh', g ? { group: g } : {});
+      emit('refresh', g ? { group: g, reason } : { reason });
     };
     service.listeners.add(listener);
     streams.add(end);
@@ -1122,12 +1159,19 @@ export async function createApp(
     for (const [k, v] of sends) if (!v.some((t) => t > Date.now() - 60000)) sends.delete(k);
   }, 60000);
   cleanup.unref();
-  if (existsSync(resolve('dist/index.html'))) {
-    await app.register(serveStatic, { root: resolve('dist'), prefix: '/', cacheControl: false });
+  if (existsSync(resolve(staticRoot, 'index.html'))) {
+    // Hashed build assets are immutable and sent precompressed (Brotli/gzip made at
+    // build time) when the browser accepts it. HTML and the API stay no-store.
+    await app.register(serveStatic, { root: resolve(staticRoot), prefix: '/', cacheControl: false, preCompressed: true });
+    app.addHook('onSend', async (req, reply, payload) => {
+      if (req.url.startsWith('/assets/') && (reply.statusCode === 200 || reply.statusCode === 304 || reply.statusCode === 206))
+        reply.header('Cache-Control', 'public, max-age=31536000, immutable');
+      return payload;
+    });
     app.setNotFoundHandler((req, reply) =>
-      req.url.startsWith('/api/')
+      req.url.startsWith('/api/') || req.url.startsWith('/assets/')
         ? reply.code(404).send({ error: 'NOT_FOUND', ref: req.id })
-        : reply.type('text/html').send(readFileSync(resolve('dist/index.html'))),
+        : reply.type('text/html').send(readFileSync(resolve(staticRoot, 'index.html'))),
     );
   }
   app.addHook('preClose', async () => {
@@ -1141,10 +1185,11 @@ export async function createApp(
     for (const end of streams) end(true);
   });
   app.addHook('onClose', async () => {
+    await safetyWorker.stop();
     await service.close();
     await store.diagnostics.stop();
     if (!options.store) store.close();
   });
   if (options.boot !== false) await service.boot();
-  return { app, store, service };
+  return { app, store, service, safetyWorker };
 }

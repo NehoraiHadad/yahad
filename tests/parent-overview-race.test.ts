@@ -8,7 +8,7 @@ import { explainConnection } from '../web/connectionGuidance';
 // Exercise the actual Parent load/act implementation with deferred requests.
 // This checks asynchronous state ordering, not browser focus or rendering.
 function harness() {
-  const source = readFileSync(new URL('../web/main.tsx', import.meta.url), 'utf8');
+  const source = readFileSync(new URL('../web/parent/Parent.tsx', import.meta.url), 'utf8');
   const start = source.indexOf('  const acting = useRef(false), overviewRequest = useRef(0);');
   const end = source.indexOf('  const selectedChild =', start);
   assert.ok(start >= 0 && end > start, 'Parent load/act source boundaries must exist');

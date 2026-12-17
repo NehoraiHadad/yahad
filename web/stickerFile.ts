@@ -2,7 +2,7 @@ import type { PickerSticker } from './EmojiStickerPicker';
 
 /** Reuses only the application's authorized media route; never follows redirects or stores media URLs. */
 export async function loadStickerFile(sticker: PickerSticker, maxBytes: number, signal: AbortSignal): Promise<File> {
-  if (!/^\/api\/groups\/[^/?#]+\/media\/[^/?#]+$/.test(sticker.url) || !Number.isSafeInteger(maxBytes) || maxBytes < 12)
+  if (!/^\/api\/groups\/[^/?#]+\/media\/[^/?#]+(\?account=[\w-]+)?$/.test(sticker.url) || !Number.isSafeInteger(maxBytes) || maxBytes < 12)
     throw new Error('כתובת המדבקה אינה תקינה.');
   const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(30_000)]);
   const response = await fetch(sticker.url, { credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal: requestSignal });

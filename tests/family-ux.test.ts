@@ -12,7 +12,7 @@ test('family setup has one Hebrew-capable account name and accessible passphrase
   assert.match(html,/autoCapitalize="none"/);
   assert.match(html,/spellCheck="false"/);
   assert.match(html,/minLength="4"/);
-  assert.ok(html.includes('יצירה ובחירת קבוצות'));
+  assert.ok(html.includes('יצירה ובחירת שיחות'));
   assert.ok(html.includes('שם אחד שמופיע באפליקציה וגם משמש לכניסה'));
   assert.ok(html.includes('dir="auto"'));
   assert.equal((html.match(/autoComplete="username"/g) || []).length, 1);
@@ -25,8 +25,8 @@ test('first-parent setup offers an explicit login exit without submitting accoun
   const html = renderToStaticMarkup(React.createElement(FamilySetup, {
     setupToken: 'synthetic-private-capability', onDone() {}, onClose() {},
   }));
-  assert.match(html, /aria-label="מעבר לכניסה"/);
-  assert.match(html, /<button type="button">מעבר לכניסה<\/button>/);
+  assert.match(html, /<button type="button" class="y-btn y-btn--quiet y-btn--block"><span class="y-btn__label">מעבר לכניסה<\/span><\/button>/);
+  assert.doesNotMatch(html, /data-scheme=/, 'setup follows the device scheme');
   assert.ok(!html.includes('synthetic-private-capability'));
   assert.ok(!html.includes('>אחר כך</button>'));
 });

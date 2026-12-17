@@ -35,7 +35,7 @@ test('emoji insertion preserves caret selection and complex unicode', () => {
 });
 test('picker exposes dialog/search/close with bounded initial DOM and gated sticker controls', () => {
   const html = renderToStaticMarkup(React.createElement(EmojiStickerPicker, { onEmoji() {}, onClose() {} }));
-  assert.match(html, /role="dialog"/); assert.match(html, /dir="rtl"/); assert.match(html, /type="search"/);
+  assert.match(html, /role="dialog"/); assert.doesNotMatch(html, / dir=/, "the picker follows the page direction"); assert.match(html, /type="search"/);
   assert.match(html, /סגירת בורר/); assert.match(html, /הצגת אימוג׳י נוספים/);
   assert.ok((html.match(/title=/g) || []).length <= 80);
   assert.doesNotMatch(html, /מדבקה מקובץ/);
@@ -76,4 +76,14 @@ test('official tone variants preserve ZWJ sequences and support mixed tones, sea
   assert.equal(searchEmoji('👩🏽‍💻')[0].emoji, '👩🏽‍💻');
   assert.deepEqual(rememberEmoji([], '👩🏽‍💻'), ['👩🏽‍💻']);
   assert.equal(searchEmoji('', 'recent', ['👩🏽‍💻'])[0].emoji, '👩🏽‍💻');
+});
+
+test('the generated emoji data is current with unicode-emoji-json and has only what the picker uses', async () => {
+  const { readFileSync } = await import('node:fs');
+  const groups = JSON.parse(readFileSync(new URL('../node_modules/unicode-emoji-json/data-by-group.json', import.meta.url), 'utf8'));
+  const { emojiGroups } = await import('../web/emojiData');
+  assert.deepEqual(emojiGroups.map(([slug, lines]) => [slug, lines.split('\n')]),
+    groups.map((g: { slug: string; emojis: { emoji: string; name: string }[] }) => [g.slug, g.emojis.map(e => `${e.emoji}\t${e.name}`)]),
+    'run node scripts/generate-emoji-data.mjs');
+  assert.deepEqual(Object.keys(emojiCatalog[0]).sort(), ['category', 'emoji', 'name', 'search']);
 });

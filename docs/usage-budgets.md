@@ -16,7 +16,7 @@ An unsent local draft, attachment and recorded voice blob remain mounted through
 
 ## Signals and billing contract
 
-Browser signals are not proof of physical screen power or human attention. The browser sends an active signal only while visible, focused, online and within five minutes of recent pointer, keyboard, touch or scrolling activity. Reading counts during those five minutes without constant typing. Afterward, an explicit resume overlay is required. Hidden, blur and pagehide signals pause best effort.
+Browser signals are not proof of physical screen power or human attention. The browser sends an active signal while the page is visible, online and within five minutes of recent pointer, keyboard, touch or scrolling activity, whether or not the window has focus, so a visible side-by-side window keeps its lease and keeps receiving access changes. Reading counts during those five minutes without constant typing. Afterward, an explicit resume overlay is required. When the page is hidden or receives `pagehide`, the browser sends an inactive signal best effort and conceals content without the curtain; on return nothing is shown until a fresh lease is confirmed and permissions are reloaded. A plain blur neither pauses nor covers.
 
 The client first requests a server-issued per-mount tab UUID, then sends only that UUID, a strictly increasing sequence and an active boolean. It never sends elapsed usage, a day, or a clock for billing. Heartbeats run every five seconds; the server grants at most a 15-second lease, additionally bounded by session expiry and remaining budget. A missing response, offline signal or expired local lease hides cached content. A response must reconcile before reopening it. A fabricated browser client can lie about visibility/attention; this is an app usage budget, not a tamper-proof device-management agent.
 
@@ -38,7 +38,7 @@ Clock faults block child content while keeping startup, parent recovery, logout 
 - `GET /api/usage`, `POST /api/usage/open`, `POST /api/usage/heartbeat`: authenticated-child status, bounded server-issued tab admission and lease signals.
 - `GET/PUT /api/parent/usage/:child`, `POST /api/parent/usage/:child/bonus`, `PUT /api/parent/usage-timezone`: same-family parent management.
 - `/api/me`, activity, logout/password recovery and restricted SSE remain reachable. Suspended SSE omits group invalidations but retains ready/heartbeat/quota controls and session expiration.
-- `web/useUsageBudget.ts`, `web/UsageBudget.tsx`, `web/ChildUsageSettings.tsx`: client lifecycle, overlays and parent controls. `web/main.tsx` binds permission snapshots to the current lease activation while preserving the mounted Composer.
+- `web/useUsageBudget.ts`, `web/UsageBudget.tsx`, `web/ChildUsageSettings.tsx`: client lifecycle, overlays and parent controls. `web/chat/useConversation.ts` binds permission snapshots to the current lease activation while preserving the mounted Composer.
 
 Requests cover lists, messages, search, history, photos, media/ranges, sends/uploads, edits/deletes, reactions, read/viewed and typing. After asynchronous work, routes recheck before later side effects or disclosure. An already-started provider operation cannot be recalled when the budget changes; a signature-marker send that began while authorized may complete, but a later attachment send is blocked. Provider ingestion for the parent's retained history continues independently of child access.
 

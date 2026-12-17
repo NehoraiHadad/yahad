@@ -28,6 +28,8 @@ export const errorCatalog: Record<string, CatalogEntry> = {
     parent: 'הדף נפתח מכתובת שיחד לא מכירה, ולכן הפעולה נחסמה. פתחו את יחד מהכתובת הרגילה שלו בבית (זו שהמתקין הציג) ונסו שם. כתובת נוספת צריך להוסיף בהגדרות ההתקנה.' },
   CSRF_DENIED: { category: 'USER_ACTION', retry: false,
     text: 'בחלון אחר נכנסו לחשבון מחדש, ולכן הפעולה בחלון הזה נחסמה. רעננו את הדף כדי להמשיך.' },
+  ACCOUNT_CHANGED: { category: 'USER_ACTION', retry: false,
+    text: 'בחלון אחר נכנסו לחשבון אחר, ולכן הפעולה בחלון הזה נעצרה. טוענים את החשבון שמחובר עכשיו.' },
   SIGN_IN_REQUIRED: { category: 'USER_ACTION', retry: false, text: 'החיבור הסתיים. צריך להיכנס שוב.' },
   INVALID_CREDENTIALS: { category: 'USER_ACTION', retry: false, text: 'השם או הסיסמה אינם נכונים.' },
   WRONG_PASSWORD: { category: 'USER_ACTION', retry: false, text: 'הסיסמה הנוכחית אינה נכונה.' },

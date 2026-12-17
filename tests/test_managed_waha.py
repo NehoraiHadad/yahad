@@ -24,6 +24,11 @@ class ManagedWaha(unittest.TestCase):
             self.assertEqual(service['environment']['WHATSAPP_DEFAULT_ENGINE'], 'GOWS')
             self.assertEqual(service['volumes'], ['sessions:/app/.sessions'])
             self.assertEqual(service['logging']['driver'], 'none')
+            self.assertEqual(service['environment']['WAHA_PRESENCE_AUTO_ONLINE'], 'false')
+        # Both definitions must stay equal: one is for manual installs, one for managed ones.
+        manual = (deploy / 'waha.compose.yaml').read_text()
+        for name in service['environment']:
+            self.assertIn(f'      {name}: ', manual)
 
     def test_optional_dependency_and_key_persistence(self):
         with TemporaryDirectory() as directory:

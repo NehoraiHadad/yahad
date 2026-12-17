@@ -1,0 +1,137 @@
+/* :root type, colour and the reset moved to web/ui/base.css (tokens).
+ * This file keeps the 0.7 element defaults the area screens still rely on, the app shell,
+ * the splash and crash screens, and the error pieces every area shows (ErrorReference,
+ * InlineError, ErrorToast). Tokens only, logical properties only. */
+button,
+a,
+input,
+textarea,
+select {
+  -webkit-tap-highlight-color: transparent;
+}
+button {
+  cursor: pointer;
+}
+button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+button {
+  border: 0;
+  background: none;
+  color: inherit;
+}
+a {
+  color: inherit;
+}
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+input,
+textarea,
+select {
+  color: inherit;
+  background: transparent;
+}
+svg {
+  flex-shrink: 0;
+}
+input,
+textarea {
+  border: 0;
+  outline: none;
+}
+button,
+a {
+  touch-action: manipulation;
+}
+
+/* ---------- Splash (loading, server not answering) and crash screens ---------- */
+.splash,
+.crash-screen {
+  min-block-size: 100dvh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s4);
+  padding: var(--s5) var(--s4);
+  background: var(--paper);
+  color: var(--ink);
+  text-align: center;
+}
+.splash > svg {
+  inline-size: 56px;
+  block-size: 56px;
+  color: var(--accent);
+}
+.splash[role='alert'] > svg { color: var(--danger); }
+.splash h1 { font-size: var(--fs-heading); line-height: var(--lh-heading); font-weight: 600; }
+.splash p { max-inline-size: 60ch; color: var(--ink-2); }
+.splash > span { color: var(--ink-2); }
+.crash-screen .y-empty { max-inline-size: 420px; }
+
+/* ---------- Error reference, inline error and error notification ---------- */
+.error-reference.y-errref {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1) var(--s2);
+  margin: var(--s1) 0 0;
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+  color: var(--ink-2);
+}
+.error-reference-code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; user-select: all; overflow-wrap: anywhere; }
+.error-reference-copy-source { position: fixed; inset-block-start: 0; inset-inline-start: 0; opacity: 0; pointer-events: none; }
+.y-errref .error-reference-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  min-block-size: var(--target);
+  padding-inline: var(--s2);
+  border-radius: var(--r-m);
+  color: var(--accent);
+  font-size: var(--fs-caption);
+  font-weight: 500;
+}
+.y-errref .error-reference-copy:hover { background: var(--accent-soft); }
+.y-errref-details { font-size: var(--fs-small); color: var(--ink-2); }
+.y-errref-details > summary { min-block-size: var(--target); display: inline-flex; align-items: center; cursor: pointer; padding-inline: var(--s2); border-radius: var(--r-m); }
+.y-errref-details > summary:hover { background: var(--sunken); }
+.y-inline-error > .error { color: var(--danger); font-size: var(--fs-small); line-height: var(--lh-small); }
+.toast.y-errtoast { background: var(--ink); color: var(--paper); font-size: var(--fs-small); line-height: var(--lh-small); }
+.y-errtoast .error-reference.y-errref,
+.y-errtoast .y-errref .error-reference-copy { color: inherit; }
+.y-errtoast .icon-button { inline-size: var(--target); block-size: var(--target); display: inline-grid; place-items: center; border-radius: var(--r-full); }
+
+/* Reserve a notification row instead of covering chat controls with an overlay. */
+.app-shell { height:100dvh; display:flex; flex-direction:column; overflow:hidden; }
+.app-content { flex:1; min-height:0; overflow:auto; }
+.app-content > .chat-app { height:100%; }
+.app-content > .parent-page { min-height:100%; }
+.chat-app {
+  display: flex;
+  height: 100dvh;
+  width: 100%;
+  max-width: 1720px;
+  margin: auto;
+  background: var(--paper);
+  color: var(--ink);
+  overflow: hidden;
+}
+@media (min-width: 1400px) {
+  .app-shell:has(.chat-app) { height:calc(100dvh - 50px); }
+  body:has(.chat-app) {
+    padding: 25px;
+  }
+  .chat-app {
+    height: calc(100dvh - 50px);
+    border-radius: var(--r-l);
+    border: 1px solid var(--line);
+    box-shadow: var(--e2);
+  }
+}

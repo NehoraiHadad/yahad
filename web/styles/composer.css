@@ -1,0 +1,289 @@
+/* Composer (docs/DESIGN.md §3 Composer, §5.3). Tokens and logical properties only. */
+.composer-wrap {
+  position: relative;
+  z-index: var(--z-sticky);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s2);
+  padding: var(--s2) var(--s3) calc(var(--s2) + var(--keyboard-inset, 0px) + env(safe-area-inset-bottom));
+  background: var(--surface);
+  border-block-start: 1px solid var(--line);
+  color: var(--ink);
+}
+.composer-wrap[hidden] { display: none; }
+.composer-fields {
+  display: contents;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-inline-size: 0;
+}
+/* 48px targets in the child's composer (§5.1). */
+.composer-wrap .y-icon-btn { inline-size: var(--target-child); block-size: var(--target-child); }
+
+/* ---------- The row: emoji, text, attach, then send or record ---------- */
+.composer {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--s1);
+}
+.composer-box {
+  flex: 1;
+  min-inline-size: 0;
+  display: flex;
+  align-items: flex-end;
+  gap: var(--s1);
+  min-block-size: var(--target-child);
+  padding: 0 var(--s1);
+  border-radius: calc(var(--target-child) / 2);
+  background: var(--sunken);
+}
+.composer-box:focus-within { box-shadow: 0 0 0 2px var(--accent); }
+.composer textarea {
+  flex: 1;
+  min-inline-size: 0;
+  /* 1 to 6 lines, then it scrolls. */
+  max-block-size: calc(6 * var(--fs-message) * var(--lh-message) + 2 * var(--s3) - 2px);
+  padding: calc(var(--s3) - 1px) var(--s2);
+  resize: none;
+  overflow-y: auto;
+  font: inherit;
+  font-size: var(--fs-message);
+  line-height: var(--lh-message);
+  color: var(--ink);
+}
+.composer textarea:focus-visible { outline: none; }
+.composer textarea::placeholder { color: var(--ink-2); opacity: 1; }
+.composer textarea:disabled { cursor: not-allowed; }
+.composer .send-button .y-spinner,
+.composer .mic-button .y-spinner { color: var(--on-accent); }
+/* Effects on: the plane nudges forward when pressed. */
+[data-effects='on'] .composer .send-button svg { transition: translate var(--t-fast) var(--ease); }
+[data-effects='on'] .composer .send-button:not([aria-disabled='true']):active svg { translate: 4px -3px; }
+[dir='rtl'] [data-effects='on'] .composer .send-button:not([aria-disabled='true']):active svg { translate: -4px -3px; }
+
+/* ---------- Reply and edit bars ---------- */
+.composer-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+.composer-bar__icon {
+  display: inline-grid;
+  place-items: center;
+  inline-size: var(--target);
+  color: var(--accent);
+}
+.composer-bar__icon svg { inline-size: 20px; block-size: 20px; }
+.composer-quote {
+  flex: 1;
+  min-inline-size: 0;
+  display: grid;
+  padding: var(--s1) var(--s2);
+  border-inline-start: 3px solid var(--accent);
+  border-radius: var(--r-s);
+  background: var(--accent-soft);
+  font-size: var(--fs-small);
+  line-height: var(--lh-small);
+}
+.composer-quote b { color: var(--accent-strong); font-weight: 600; }
+.composer-quote span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--ink-2);
+}
+
+/* ---------- Attachment tray ---------- */
+.composer-tray {
+  display: flex;
+  gap: var(--s2);
+  margin: 0;
+  padding: var(--s1) 0;
+  list-style: none;
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+}
+.composer-tray__item {
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  block-size: 72px;
+  max-inline-size: 260px;
+  padding-inline: var(--s3) 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+  background: var(--sunken);
+  font-size: var(--fs-small);
+  line-height: var(--lh-small);
+}
+.composer-tray__item > svg { flex: none; inline-size: 24px; block-size: 24px; color: var(--ink-2); }
+.composer-tray__text { display: grid; min-inline-size: 0; }
+.composer-tray__name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.composer-tray__text small {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--ink-2);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+}
+.composer-tray__text small svg { inline-size: 14px; block-size: 14px; }
+.composer-tray__item.is-error { border-color: var(--danger); background: var(--danger-soft); }
+.composer-tray__item.is-error small { color: var(--danger); font-weight: 500; }
+.composer-tray__item.is-unsure { border-color: var(--warning); background: var(--warning-soft); }
+.composer-tray__item.is-unsure small { color: var(--warning); font-weight: 500; }
+.composer-tray__item.is-thumb { inline-size: 72px; padding: 0; overflow: hidden; }
+.composer-tray__item.is-thumb img,
+.composer-tray__ph { inline-size: 100%; block-size: 100%; object-fit: cover; }
+.composer-tray__ph { display: block; background: var(--sunken); }
+.composer-wrap .composer-tray__remove { flex: none; inline-size: var(--target); block-size: var(--target); }
+/* On a thumbnail: a 24px dark circle in the corner, with the 44px target around it. */
+.composer-wrap .is-thumb .composer-tray__remove {
+  position: absolute;
+  inset-block-start: -6px;
+  inset-inline-end: -6px;
+  background: none;
+}
+.is-thumb .composer-tray__remove::before {
+  content: '';
+  position: absolute;
+  inset: 10px;
+  border-radius: var(--r-full);
+  background: var(--ink);
+  opacity: 0.72;
+}
+.is-thumb .composer-tray__remove svg { position: relative; inline-size: 16px; block-size: 16px; color: var(--paper); }
+.is-thumb .composer-tray__remove:focus-visible { outline-offset: -6px; }
+
+/* ---------- Recorded voice, notes ---------- */
+.composer-voice {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  padding-inline-start: var(--s3);
+  border-radius: var(--r-m);
+  background: var(--sunken);
+}
+.composer-voice > svg { inline-size: 20px; block-size: 20px; color: var(--accent); }
+.composer-voice audio { flex: 1; min-inline-size: 0; block-size: 40px; }
+.composer-note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  margin: 0;
+  color: var(--ink-2);
+  font-size: var(--fs-small);
+  line-height: var(--lh-small);
+}
+.composer-note--missing { padding: var(--s1) var(--s3); border-radius: var(--r-m); background: var(--warning-soft); color: var(--warning); }
+.composer-limits {
+  margin: 0;
+  padding: var(--s1) var(--s3) var(--s2);
+  color: var(--ink-2);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+}
+
+/* ---------- Recording ---------- */
+.composer-recording {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  min-block-size: var(--target-child);
+  padding-inline-start: var(--s1);
+  border-radius: calc(var(--target-child) / 2);
+  background: var(--sunken);
+}
+.composer-recording__dot {
+  inline-size: 10px;
+  block-size: 10px;
+  border-radius: var(--r-full);
+  background: var(--danger);
+  animation: composer-pulse 1.2s ease-in-out infinite;
+}
+.composer-recording__time {
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+}
+.composer-recording__time.is-near { color: var(--warning); }
+.composer-recording__max { color: var(--ink-2); font-weight: 400; }
+.composer-recording__bars {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s1);
+  block-size: 24px;
+}
+.composer-recording__bars i {
+  inline-size: 4px;
+  block-size: 100%;
+  border-radius: var(--r-full);
+  background: var(--accent);
+  transform: scaleY(0.3);
+  animation: composer-level 0.9s ease-in-out infinite alternate;
+}
+.composer-recording__bars i:nth-child(2) { animation-delay: -0.3s; }
+.composer-recording__bars i:nth-child(3) { animation-delay: -0.6s; }
+.composer-recording__bars i:nth-child(4) { animation-delay: -0.15s; }
+.composer-recording__bars i:nth-child(5) { animation-delay: -0.45s; }
+@keyframes composer-pulse { 50% { opacity: 0.35; } }
+@keyframes composer-level { to { transform: scaleY(1); } }
+
+/* ---------- Uncertain send ---------- */
+.composer-uncertain { flex-wrap: wrap; }
+.composer-uncertain .y-banner__action { flex-basis: 100%; }
+.composer-uncertain__actions { display: flex; flex-wrap: wrap; gap: var(--s2); }
+
+/* ---------- Hint row ---------- */
+.composer-hint kbd { font: inherit; font-weight: 500; }
+.composer-hint {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--s3);
+  min-block-size: var(--lh-caption);
+  padding-inline: var(--s3);
+  color: var(--ink-2);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+}
+
+/* ---------- Drop zone over the conversation ---------- */
+.composer-drop {
+  position: absolute;
+  inset: var(--s2);
+  z-index: var(--z-popover);
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: var(--s2);
+  border: 2px dashed var(--accent);
+  border-radius: var(--r-l);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  font-size: var(--fs-title);
+  line-height: var(--lh-title);
+  font-weight: 600;
+  pointer-events: none;
+}
+.composer-drop svg { inline-size: 32px; block-size: 32px; }
+
+/* Key hints only with a keyboard at 600px and up; no hint row on short landscape phones. */
+@media (max-width: 599.98px), (hover: none) and (pointer: coarse) {
+  .composer-hint__keys { display: none; }
+  .composer-hint:has(> span:first-child:empty) { display: none; }
+}
+@media (max-height: 559.98px) {
+  .composer-hint { display: none; }
+}
+@media (min-width: 600px) {
+  .composer-wrap { padding-inline: var(--s4); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .composer-recording__bars i { animation: none; transform: scaleY(0.6); }
+}

@@ -160,7 +160,7 @@ test('avatar uses only encoded same-origin paths and falls back on image errors;
     compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 },
   }).outputText;
   vm.runInNewContext(code, { module, exports: module.exports,
-    require: (name: string) => name.endsWith('.css') ? {} : name === 'react' ? { useState(initial: any) { const i = cursor++; if (!(i in slots)) slots[i] = initial; return [slots[i], (v: any) => slots[i] = v]; } } : require(name) });
+    require: (name: string) => name.endsWith('.css') ? {} : name === './ui/Display' ? { avatarTint: () => 1 } : name === './api' ? { accountUrl: (url: string) => url } : name === 'react' ? { useState(initial: any) { const i = cursor++; if (!(i in slots)) slots[i] = initial; return [slots[i], (v: any) => slots[i] = v]; } } : require(name) });
   let previousKey: string | undefined;
   const render = (groupId = g, retryKey?: string | number) => {
     cursor = 0;

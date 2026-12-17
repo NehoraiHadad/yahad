@@ -9,6 +9,7 @@ import type {
   Outgoing,
   StoredMessage,
   Incoming,
+  DirectLookup,
 } from './types.js';
 export const mockGroups = [
   { id: '120363001@g.us', title: 'המשפחה שלנו' },
@@ -152,7 +153,8 @@ export class MockConnector implements Connector {
       status: 'sent',
     };
   }
-  async react(g: string, m: StoredMessage, emoji: string) {
+  async react(g: string, m: StoredMessage, emoji: string, beforeSend?: () => void) {
+    beforeSend?.();
     await this.hooks.incoming({
       id: randomUUID(),
       groupId: g,
@@ -169,6 +171,16 @@ export class MockConnector implements Connector {
   }
   async delete(g: string, m: StoredMessage) {
     this.hooks.update(g, m.id, { text: '', deleted: true });
+  }
+  /** Synthetic lookup so the add-by-number flow can be exercised without WhatsApp:
+   * a valid number ending in 0 is "not on WhatsApp"; any other becomes a synthetic chat. */
+  async lookupDirect(phone: string): Promise<DirectLookup> {
+    if (!/^\+?[0-9][0-9 -]*[0-9]$/.test(phone.trim())) throw new Error('Invalid phone');
+    const digits = phone.replace(/\D/g, '');
+    if (digits.length < 6 || digits.length > 15) throw new Error('Invalid phone');
+    if (!this.running) throw new Error('WhatsApp is not connected');
+    if (digits.endsWith('0')) return { exists: false };
+    return { exists: true, id: `${digits}@s.whatsapp.net`, title: `איש קשר לדוגמה ${digits.slice(-4)}` };
   }
   async presence() {}
   async read() {}

@@ -27,7 +27,7 @@ export function ErrorToast({ error, onDismiss }: { error: ShownError; onDismiss:
     const timer = setTimeout(() => dismiss.current(), 8000);
     return () => clearTimeout(timer);
   }, [error, expires]);
-  return <div ref={notice} role="alert" className="toast">
+  return <div ref={notice} role="alert" className="toast y-errtoast">
     <div className="toast-body">
       <span>{error.text}</span>
       <ErrorReference code={error.code} refId={error.ref} />

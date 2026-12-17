@@ -1,0 +1,175 @@
+/* Plain controls for markup that does not use the web/ui components: the account dialog,
+ * the updates panel and the error notification. Tokens only, so they follow light and dark. */
+.icon-button {
+  inline-size: 44px;
+  block-size: 44px;
+  min-inline-size: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--r-m);
+  color: var(--ink-2);
+  transition:
+    background var(--t-fast),
+    transform var(--t-fast);
+}
+.icon-button:hover {
+  background: var(--sunken);
+  color: var(--ink);
+}
+.icon-button:active {
+  transform: scale(0.95);
+}
+.primary,
+.outline-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s2);
+  border-radius: var(--r-m);
+  min-block-size: 44px;
+  padding: var(--s2) var(--s4);
+  font-weight: 600;
+}
+.primary {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.primary:hover {
+  background: var(--accent-strong);
+}
+.outline-button {
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--accent-strong);
+}
+.text-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s2);
+  min-block-size: 44px;
+  padding: var(--s2);
+  font-weight: 600;
+  color: var(--accent);
+}
+.muted {
+  color: var(--ink-2);
+  font-size: var(--fs-caption);
+}
+.toast {
+  position: relative;
+  flex: 0 0 auto;
+  width: 100%;
+  padding: 12px max(16px, env(safe-area-inset-left)) 12px max(16px, env(safe-area-inset-right));
+  color: var(--paper);
+  background: var(--ink);
+  font-size: var(--fs-small);
+}
+.toast > .toast-body { flex:1; min-width:0; max-height:min(20dvh, 10rem); overflow:auto; overflow-wrap:anywhere; }
+.toast .error-reference { color:inherit; opacity:.85; }
+.toast .error-reference-copy { color:inherit; }
+
+.error {
+  color: var(--danger);
+  font-size: var(--fs-small);
+}
+.modal label {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  font-size: var(--fs-small);
+  font-weight: 600;
+}
+.modal input,
+.modal select {
+  block-size: 48px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-m);
+  padding: var(--s2) var(--s3);
+  background: var(--surface);
+  color: var(--ink);
+  inline-size: 100%;
+  font-weight: 400;
+}
+.avatar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--r-full);
+  inline-size: 48px;
+  block-size: 48px;
+  min-inline-size: 48px;
+}
+.av-0 { background: var(--t1-bg); color: var(--t1-ink); }
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: var(--scrim);
+  z-index: var(--z-dialog);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--s4);
+}
+.modal {
+  inline-size: 420px;
+  max-inline-size: 100%;
+  max-block-size: calc(100dvh - 32px);
+  overflow-y: auto;
+  padding: var(--s5);
+  background: var(--raised);
+  border-radius: var(--r-l);
+  color: var(--ink);
+  box-shadow: var(--e3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s4);
+}
+.modal-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+.modal-top h2 {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  margin: 0;
+  font-size: var(--fs-title);
+  line-height: var(--lh-title);
+  font-weight: 600;
+}
+.modal-top .icon-button {
+  margin-inline-end: calc(var(--s2) * -1);
+}
+.modal > p {
+  margin: 0;
+  font-size: var(--fs-small);
+  color: var(--ink-2);
+}
+.modal button {
+  min-block-size: 44px;
+}
+.secret-toggle {
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: center;
+  gap: var(--s2);
+}
+.secret-toggle input[type='checkbox'] {
+  inline-size: 20px;
+  block-size: 20px;
+  min-block-size: 20px;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--accent);
+}
+.toast { display:flex; align-items:flex-start; gap:var(--s3); }
+.toast .icon-button { color:inherit; flex:0 0 44px; }
+
+/* Long account names must wrap without pushing the dialog close button away. */
+.account-settings .modal-top { align-items:flex-start; }
+.account-settings .modal-top h2 { display:block; flex:1; min-width:0; overflow-wrap:anywhere; }
+.account-settings .modal-top .icon-button { flex:0 0 auto; }
