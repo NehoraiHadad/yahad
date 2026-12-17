@@ -1,16 +1,16 @@
 # Handoff: sign-in, setup and usage time (`feat/ui-auth-usage`)
 
-Based on `origin/feat/ui-foundation`. Unmerged.
+On `origin/feat/ui-foundation`. Unmerged.
 
 ## What changed
 
 - **Sign-in** (`auth/Login.tsx`, new `auth/AuthLayout.tsx`): leaf mark, `Field`s, 52px button, error under the password (linked, announced). No light pin; every auth screen follows the device scheme. A leaf panel shows from 1024px.
 - **Setup-link screens:** with no family yet, an expired or missing link gets its own screen, not a login form.
-- **Setup / add child** (`FamilySetup.tsx`): an auth page and a `Sheet`. The uncertain-create lock is kept.
+- **Setup / add child** (`FamilySetup.tsx`): an auth page and a `Sheet`. Uncertain-create lock kept.
 - **Crash screen:** `EmptyState`, reference in a disclosure (`ErrorReference disclosure`). Splash, error references, inline errors and the error row use tokens.
-- **Pill:** "נשארו 42 דק׳", M:SS under 2 minutes (warning), "הזמן נגמר", "הזמן מושהה". None when unlimited. Announcements only at 2 and 1 minutes.
+- **Pill:** "נשארו 42 דק׳", M:SS under 2 minutes (warning), "הזמן נגמר", "הזמן מושהה". Hidden when unlimited. Announcements only at 2 and 1 minutes.
 - **Curtain:** used up, timezone missing, idle, offline, tabs, server refusal. A check in flight never covers; after 400ms a "בודקים את הזמן…" banner shows.
-- **Hook:** blur or hide after content was shown keeps it; time stops (inactive heartbeat) and the pill pauses. The return check is silent. For a limited child the server drops access events while the lease is ended, so after the new lease the hook bumps `activation` and grants are re-read. Refusals still hide content; the server is untouched.
+- **Hook:** blur or hide after content was shown keeps it; time stops (inactive heartbeat) and the pill pauses. The return check is silent. For a limited child the server drops access events while the lease is ended, so after the new lease the hook bumps `activation` and grants are re-read. Refusals still hide content; server untouched.
 - **Time tab:** today's use with a meter, "עוד 15 דק׳ להיום" (idempotent; **no Undo**, the server cannot reverse), 15-minute stepper or "ללא הגבלה", timezone. **No 7-day chart or active days**: the server keeps neither.
 
 ## Contracts
