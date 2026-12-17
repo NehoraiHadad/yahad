@@ -1,0 +1,61 @@
+.chat-app {
+  --accent: #147e69;
+  --accent-soft: #dcefe3;
+  --outgoing: #e1f0de;
+  --hover: #edf3ee;
+  --bg: #f9fbf7;
+  --surface: #fff;
+  --chat-bg: #f4f6ee;
+  --text: #29423b;
+  --muted: #7a8d83;
+  --border: #e6ebe3;
+  /* Read ticks: blue distinct from --muted, >=3:1 on every outgoing bubble. */
+  --receipt-read: #1f7fb8;
+}
+.theme-lilac {
+  --accent: #7660a1;
+  --accent-soft: #eee5f7;
+  --outgoing: #eee5f6;
+  --hover: #f0eaf6;
+  --chat-bg: #f6f2f8;
+}
+.theme-peach {
+  --accent: #ad6753;
+  --accent-soft: #fae6d9;
+  --outgoing: #fae5d8;
+  --hover: #fcf0e7;
+  --chat-bg: #faf4ec;
+}
+.chat-app.dark {
+  --accent: #80d2b3;
+  --accent-soft: #28493e;
+  --outgoing: #294d40;
+  --hover: #263d35;
+  --bg: #182b24;
+  --surface: #1d3029;
+  --chat-bg: #14241e;
+  --text: #e0eae3;
+  --muted: #98aea1;
+  --border: #304138;
+  --receipt-read: #53bdeb;
+}
+.chat-app.dark.theme-lilac {
+  --accent: #bca5e0;
+  --accent-soft: #423850;
+  --outgoing: #403549;
+  --hover: #382e41;
+  --bg: #25202d;
+  --surface: #2d2634;
+  --chat-bg: #1d1924;
+  --border: #44394e;
+}
+.chat-app.dark.theme-peach {
+  --accent: #e9b191;
+  --accent-soft: #4b3b30;
+  --outgoing: #4e392d;
+  --hover: #3c3129;
+  --bg: #2d251f;
+  --surface: #332a23;
+  --chat-bg: #211b17;
+  --border: #4b3d30;
+}

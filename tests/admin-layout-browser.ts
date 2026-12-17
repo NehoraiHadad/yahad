@@ -4,11 +4,11 @@
  * Open that file at desktop, tablet and mobile viewport widths. The page prints
  * baseline/fixed geometry and PASS/FAIL; generating it does not run a browser.
  */
-import { readFileSync } from 'node:fs';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { GroupPicker } from '../web/GroupPicker.js';
-const css = readFileSync(new URL('../web/style.css', import.meta.url), 'utf8');
+import { appStyles } from './helpers/web-styles.js';
+const css = appStyles();
 const picker = renderToStaticMarkup(React.createElement(GroupPicker, {
   groups: Array.from({ length: 180 }, (_, i) => ({ id: `synthetic-${i}@g.us`, title: `קבוצה לבדיקה ${i}` })),
   grants: [], childId: 'synthetic-child', busy: false, loading: false, onToggle() {},

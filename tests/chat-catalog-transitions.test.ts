@@ -7,22 +7,22 @@ import { filterParentGroups, searchChatGroups } from '../web/ParentChatFilter.js
 import { compareChatActivity } from '../web/chatOrder.js';
 import { LatestRequest } from '../web/latestRequest.js';
 
-// Execute the actual Chat hooks/handlers with synthetic deferred API responses.
+// Execute the actual useConversation hooks/handlers (all of Chat's conversation state) with synthetic deferred API responses.
 // This verifies state/race behavior; it is not a browser layout or focus test.
 function harness(role: 'parent' | 'child' = 'parent') {
-  const source = readFileSync(new URL('../web/main.tsx', import.meta.url), 'utf8');
-  const start = source.indexOf('function Chat('), end = source.indexOf('  return (\n    <>\n    <UsageOverlay', start);
+  const source = readFileSync(new URL('../web/chat/useConversation.ts', import.meta.url), 'utf8');
+  const start = source.indexOf('function useConversation('), end = source.indexOf('  return {\n    budget,', start);
   assert.ok(start >= 0 && end > start);
   const code = ts.transpileModule(`${source.slice(start, end)}return {
     visibleGroups, listedGroups, activeSelected, current, composerGroup, verifyingSelection, selectedRef, requestGeneration,
     chatFilter, query, changeFilter, refreshList, refreshGroupData, refreshMessages,
     setSelected, setQuery, setGroups, setFilterOverview, setFilterVerified, setMessages, messages,
     setGroupsVerified, groupsVerified, groupsChecking
-  }; }; Chat;`, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText;
+  }; }; useConversation;`, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText;
   const slots: any[] = [], effects: (() => void)[] = [], requests: { path: string; resolve: (value: any) => void; reject: (error: Error) => void }[] = [];
   let cursor = 0;
   const budget = { suspended: false, suspendedRef: { current: false }, activation: { current: 0 }, reconcile() {} };
-  const Chat = vm.runInNewContext(code, {
+  const useConversation = vm.runInNewContext(code, {
     useState(value: any) {
       const index = cursor++;
       if (!(index in slots)) slots[index] = typeof value === 'function' ? value() : value;
@@ -33,17 +33,16 @@ function harness(role: 'parent' | 'child' = 'parent') {
     useEffect(fn: () => void, deps: any[]) {
       const index = cursor++, previous = slots[index];
       slots[index] = deps;
-      // The SSE mount and theme persistence are unrelated to this local state harness.
-      if (fn.toString().includes('new EventSource') || fn.toString().includes('localStorage')) return;
+      // The SSE mount is unrelated to this local state harness.
+      if (fn.toString().includes('new EventSource')) return;
       if (!previous || deps.some((dep, i) => !Object.is(dep, previous[i]))) effects.push(fn);
     },
     api: (path: string) => new Promise((resolve, reject) => requests.push({ path, resolve, reject })),
-    localStorage: { getItem() { return null; }, setItem() {} },
     filterParentGroups, searchChatGroups, LatestRequest, compareChatActivity, useVisibleChatRead() {}, setTimeout() {}, clearTimeout() {},
     useUsageBudget: () => budget,
     document: { visibilityState: 'hidden' },
   });
-  const render = () => { cursor = 0; return Chat({ me: { user: { id: role, role }, capabilities: {} }, onError() {}, onMe() {} }); };
+  const render = () => { cursor = 0; return useConversation({ me: { user: { id: role, role }, capabilities: {} }, overlayOpen: false, onError() {}, onMe() {} }); };
   const flush = () => { let value = render(); while (effects.length) { effects.splice(0).forEach(fn => fn()); value = render(); } return value; };
   return { render, flush, requests, budget };
 }

@@ -1,0 +1,136 @@
+:root {
+  font-family: Arial, 'Noto Sans Hebrew', sans-serif;
+  color: #263e3a;
+  background: #e8ede9;
+  font-synthesis: none;
+  font-size: 15px;
+  line-height: 1.5;
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+}
+button,
+input,
+textarea,
+select {
+  font: inherit;
+}
+button,
+a,
+input,
+textarea,
+select {
+  -webkit-tap-highlight-color: transparent;
+}
+button {
+  cursor: pointer;
+}
+button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+  outline: 3px solid #8e72cc;
+  outline-offset: 3px;
+}
+button {
+  border: 0;
+  background: none;
+  color: inherit;
+}
+a {
+  color: inherit;
+}
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+input,
+textarea,
+select {
+  color: inherit;
+  background: transparent;
+}
+svg {
+  flex-shrink: 0;
+}
+input,
+textarea {
+  border: 0;
+  outline: none;
+}
+button,
+a {
+  touch-action: manipulation;
+}
+.splash {
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 15px;
+  color: #157c69;
+}
+.splash svg {
+  width: 55px;
+  height: 55px;
+}
+/* Reserve a notification row instead of covering chat controls with an overlay. */
+.app-shell { height:100dvh; display:flex; flex-direction:column; overflow:hidden; }
+.app-content { flex:1; min-height:0; overflow:auto; }
+.app-content > .chat-app { height:100%; }
+.app-content > .parent-page { min-height:100%; }
+.chat-app {
+  display: flex;
+  height: 100dvh;
+  width: 100%;
+  max-width: 1720px;
+  margin: auto;
+  background: var(--bg);
+  color: var(--text);
+  overflow: hidden;
+}
+@media (min-width: 1400px) {
+  .app-shell:has(.chat-app) { height:calc(100dvh - 50px); }
+  body:has(.chat-app) {
+    padding: 25px;
+  }
+  .chat-app {
+    height: calc(100dvh - 50px);
+    border-radius: 20px;
+    border: 1px solid #dde7da;
+    box-shadow: 0 12px 60px #213c371a;
+  }
+}
+@media (max-width: 650px) {
+  body:has(.chat-app) {
+    padding: 0;
+  }
+  .chat-app {
+    height: 100dvh;
+    max-width: 100%;
+    border-radius: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *:before,
+  *:after {
+    animation: none !important;
+    scroll-behavior: auto !important;
+    transition: none !important;
+  }
+}
+
+button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible { outline:3px solid #167b68; outline-offset:3px; }
+@media(prefers-reduced-motion:reduce) { .playful *, .playful *::before, .playful *::after { animation:none !important; transition:none !important; scroll-behavior:auto !important; } }

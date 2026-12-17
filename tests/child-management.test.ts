@@ -117,8 +117,10 @@ test('long synthetic names are escaped and scoped layout preserves responsive na
   assert.match(css, /max-height:min\(720px,75dvh\)/);
   assert.match(css, /max-height:min\(360px,45dvh\)/);
   assert.match(html, /<ul tabindex="0" aria-label="רשימת הילדים">/);
-  const source = readFileSync(new URL('../web/main.tsx', import.meta.url), 'utf8');
-  assert.ok(source.indexOf("import './style.css'") < source.indexOf("import './child-management.css'"));
+  const main = readFileSync(new URL('../web/main.tsx', import.meta.url), 'utf8');
+  const shared = main.lastIndexOf("import './styles/");
+  assert.ok(shared >= 0 && shared < main.indexOf("import './child-management.css'"));
+  const source = readFileSync(new URL('../web/parent/Parent.tsx', import.meta.url), 'utf8');
   assert.ok(source.includes('key={child} childId={child} disabled={busy || overviewStale}'));
 });
 

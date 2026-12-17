@@ -107,23 +107,23 @@ test('failed permission verification suspends content and exposes retry without 
 
 test('chat wiring invalidates asynchronous responses and uses filtered groups for the active conversation', () => {
   // Wiring guard complements pure filtering tests; browser interaction requires separate verification.
-  const source = readFileSync(new URL('../web/main.tsx', import.meta.url), 'utf8');
-  const chat = source.slice(source.indexOf('function Chat('), source.indexOf('function Message'));
-  assert.match(chat, /const current = visibleGroups\.find/);
-  assert.match(chat, /const activeSelected = !usageSuspended && groupsVerified && visibleGroups\.some\(group => group\.id === selected && group\.canRead\)/);
-  assert.match(chat, /\{current\?\.canRead && groupsVerified \? \(/);
-  assert.match(chat, /\) : verifyingSelection && selected && groups.some\(g => g.id === selected\) \? \(\s*<ConversationVerification/);
-  assert.match(chat, /groupsVerified && g\.canRead && g\.last/);
-  assert.match(chat, /!groupsVerified\s*\? 'בודקים את הגישה לתוכן…'/);
-  assert.match(chat, /\) : current \? \(\s*<CatalogConversation/);
-  assert.match(chat, /!listBusy && !!visibleGroups\.length && !listedGroups\.length/);
-  assert.match(chat, /me\.user\.role === 'parent' \? 'חשבון הורה · הסינון לא משנה הרשאות'/);
-  assert.match(chat, /selectedRef\.current = activeSelected/);
-  assert.match(chat, /if \(!listGeneration\.current\.isCurrent\(generation\)\) return/);
-  assert.match(chat, /source\.onerror = \(\) => \{\s*setOnline\(false\);\s*listGeneration\.current\.invalidate\(\);\s*groupDataGeneration\.current\.invalidate\(\);\s*invalidateFilter\(\)/);
-  assert.match(chat, /selectedRef\.current !== g \|\| generation !== requestGeneration\.current/);
-  assert.match(chat, /me\.user\.role === 'parent' && <ParentChatFilter/);
-  assert.match(source, /openChat=\{openChat\}/);
+  const read = (file: string) => readFileSync(new URL('../web/chat/' + file, import.meta.url), 'utf8');
+  const state = read('useConversation.ts'), view = read('ConversationView.tsx'), sidebar = read('ChatSidebar.tsx');
+  assert.match(state, /const current = visibleGroups\.find/);
+  assert.match(state, /const activeSelected = !usageSuspended && groupsVerified && visibleGroups\.some\(group => group\.id === selected && group\.canRead\)/);
+  assert.match(view, /\{current\?\.canRead && groupsVerified \? \(/);
+  assert.match(view, /\) : verifyingSelection && selected && groups.some\(g => g.id === selected\) \? \(\s*<ConversationVerification/);
+  assert.match(sidebar, /groupsVerified && g\.canRead && g\.last/);
+  assert.match(sidebar, /!groupsVerified\s*\? 'בודקים את הגישה לתוכן…'/);
+  assert.match(view, /\) : current \? \(\s*<CatalogConversation/);
+  assert.match(sidebar, /!listBusy && !!visibleGroups\.length && !listedGroups\.length/);
+  assert.match(sidebar, /me\.user\.role === 'parent' \? 'חשבון הורה · הסינון לא משנה הרשאות'/);
+  assert.match(state, /selectedRef\.current = activeSelected/);
+  assert.match(state, /if \(!listGeneration\.current\.isCurrent\(generation\)\) return/);
+  assert.match(state, /source\.onerror = \(\) => \{\s*setOnline\(false\);\s*listGeneration\.current\.invalidate\(\);\s*groupDataGeneration\.current\.invalidate\(\);\s*invalidateFilter\(\)/);
+  assert.match(state, /selectedRef\.current !== g \|\| generation !== requestGeneration\.current/);
+  assert.match(sidebar, /me\.user\.role === 'parent' && <ParentChatFilter/);
+  assert.match(readFileSync(new URL('../web/parent/Parent.tsx', import.meta.url), 'utf8'), /openChat=\{openChat\}/);
   const tabletPanel = readFileSync(new URL('../web/ChildTabletSetup.tsx', import.meta.url), 'utf8');
   assert.match(tabletPanel, /onClick=\{openChat\}/);
   assert.ok(!/disabled=\{[^}]*\}[^>]*onClick=\{openChat\}/.test(tabletPanel));
@@ -193,7 +193,7 @@ test('message-only refreshes preserve verified selection/draft lifetime; permiss
   assert.match(grant, /this\.notify\(f, g, 'revoked'\)/);
   const server = readFileSync(new URL('../src/server.ts', import.meta.url), 'utf8');
   assert.match(server, /type === 'revoked' \|\| type === 'reset' \|\| type === 'session'\) \{\s*emit\('refresh', \{\}\);/);
-  const source = readFileSync(new URL('../web/main.tsx', import.meta.url), 'utf8');
+  const source = readFileSync(new URL('../web/chat/useConversation.ts', import.meta.url), 'utf8');
   assert.match(source, /if \(isGroupDataRefresh\(\(event as MessageEvent\)\.data\)\) void refreshGroupData\(\);\s*else void refreshList\(\);/);
   const messageRefresh = source.slice(source.indexOf('const refreshGroupData'), source.indexOf('const refreshMessages'));
   assert.ok(!messageRefresh.includes('invalidateFilter'));

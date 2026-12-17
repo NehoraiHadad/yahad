@@ -1,13 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { GroupPicker } from '../web/GroupPicker.js';
+import { appStyles } from './helpers/web-styles.js';
 
 // Structural guards, not browser geometry/visual acceptance. In a long list,
 // absolute checkboxes must remain inside the list's overflow clipping chain.
-const css = readFileSync(new URL('../web/style.css', import.meta.url), 'utf8')
+const css = appStyles()
   .replace(/\/\*[\s\S]*?\*\//g, '');
 function rules(selector: string): string[] {
   return [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)]

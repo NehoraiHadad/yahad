@@ -13,35 +13,43 @@ import { familyProgress, type FamilyOverview } from '../web/FamilyProgress';
 // connection disclosure and the real guidance component's rendered output.
 // This is not browser geometry/focus QA.
 function parent(sample: { failed?: boolean; stale?: boolean; online?: boolean; loading?: boolean; state?: string; qr?: string | null; paused?: boolean; children?: FamilyOverview['children']; groups?: FamilyOverview['groups']; linked?: boolean; disconnect?: string } = {}) {
-  const source = readFileSync(new URL('../web/main.tsx', import.meta.url), 'utf8');
-  const file = ts.createSourceFile('main.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-  const declaration = file.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'Parent');
-  assert.ok(declaration);
+  const declare = (name: string) => {
+    const path = `../web/parent/${name}.tsx`;
+    const file = ts.createSourceFile(path, readFileSync(new URL(path, import.meta.url), 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    const declaration = file.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === name);
+    assert.ok(declaration);
+    return declaration;
+  };
+  const declarations = [declare('Parent'), declare('ConnectionCard')];
   const context: Record<string, any> = {};
   const tags = (node: ts.Node) => {
     if ((ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) && ts.isIdentifier(node.tagName) && /^[A-Z]/.test(node.tagName.text))
       context[node.tagName.text] = () => null;
     ts.forEachChild(node, tags);
   };
-  tags(declaration);
+  declarations.forEach(tags);
   let index = 0;
   const child = { id: 'a', name: 'Synthetic child', paused: !!sample.paused, accessRevision: sample.paused ? 1 : 0 };
   const data = sample.loading ? null : { state: sample.state || 'connected', children: sample.children ?? [child], groups: sample.groups ?? [], grants: [], linked: sample.linked, disconnect: sample.disconnect };
   const values: Record<number, unknown> = { 4: !!sample.failed || !!sample.stale, 5: !!sample.failed, 6: data, 7: sample.qr ?? null };
   const module = { exports: {} };
   Object.assign(context, {
-    module, exports: module.exports, require: createRequire(new URL('../web/main.tsx', import.meta.url)),
+    module, exports: module.exports, require: createRequire(new URL('../web/parent/Parent.tsx', import.meta.url)),
     useState(initial: any) { const i = index++; return [i in values ? values[i] : typeof initial === 'function' ? initial() : initial, () => {}]; },
     useRef: (value: unknown) => ({ current: value }), useEffect() {}, useCallback: (fn: unknown) => fn,
     useBrowserOnline: () => sample.online !== false, readChildSelection: () => 'a',
     familyProgress, location: { origin: 'http://localhost:3000' },
   });
-  const code = ts.transpileModule(declaration.getText(file) + '\nmodule.exports=Parent;', {
+  // The real connection card replaces its stub, so its output is inspected as part of Parent.
+  delete context.ConnectionCard;
+  const body = declarations.map(node => node.getText().replace(/^export /, '')).join('\n');
+  const code = ts.transpileModule(body + '\nmodule.exports={Parent,ConnectionCard};', {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
   }).outputText;
   vm.runInNewContext(code, context);
-  const tree = context.module.exports({ me: { user: { id: 'synthetic-parent' }, connector: 'mock' }, logout() {}, openChat() {}, onError() {} });
-  const nodes = (node: any): any[] => !node || typeof node !== 'object' ? [] : [node, ...[node.props?.children].flat(Infinity).flatMap(nodes)];
+  const { Parent, ConnectionCard } = context.module.exports;
+  const tree = Parent({ me: { user: { id: 'synthetic-parent' }, connector: 'mock' }, logout() {}, openChat() {}, onError() {} });
+  const nodes = (node: any): any[] => !node || typeof node !== 'object' ? [] : node.type === ConnectionCard ? nodes(ConnectionCard(node.props)) : [node, ...[node.props?.children].flat(Infinity).flatMap(nodes)];
   const all = nodes(tree), details = all.find(node => node.type === 'details' && node.props.className === 'parent-connection-details');
   const guidance = all.find(node => node.type === context.ConnectionGuidance);
   const summary = nodes(details).find(node => node.type === 'summary');

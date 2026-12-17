@@ -8,7 +8,7 @@ import { VOICE_MAX_BYTES, VOICE_MAX_SECONDS } from '../src/opus.ts';
 
 // Actual Composer hooks, with no browser, provider, disk persistence or real data.
 function harness(extra: Record<string, unknown> = {}) {
-  const source = readFileSync(new URL('../web/main.tsx', import.meta.url), 'utf8');
+  const source = readFileSync(new URL('../web/chat/Composer.tsx', import.meta.url), 'utf8');
   const start = source.indexOf('function Composer('), end = source.indexOf('  return (\n    <div className="composer-wrap"', start);
   assert.ok(end > start);
   const code = ts.transpileModule(`${source.slice(start, end)} return {text, setText, file, setFile, voice, setVoice, id, send, record, sendUncertain, checkSend}; }; Composer;`,
@@ -68,13 +68,14 @@ test('local attachments survive suspension; copied message edit content does not
 });
 
 test('Composer is a stable sibling outside the permission-gated message subtree and is hidden while suspended', () => {
-  const source = readFileSync(new URL('../web/main.tsx', import.meta.url), 'utf8');
-  const composer = source.indexOf('            <Composer');
-  assert.ok(composer > source.indexOf('          <ConversationVerification'));
+  const read = (file: string) => readFileSync(new URL('../web/' + file, import.meta.url), 'utf8');
+  const source = read('chat/ConversationView.tsx');
+  const composer = source.indexOf('          <Composer\n'), verification = source.indexOf('        <ConversationVerification ');
+  assert.ok(verification >= 0 && composer > verification);
   assert.match(source, /\{composerGroup && \(/);
-  assert.match(source, /<Chat\s+key=\{me.user.id\}/);
+  assert.match(read('app/App.tsx'), /<Chat\s+key=\{me.user.id\}/);
   assert.match(source, /enabled=\{!!activeSelected && online && me.connection === 'connected'\}/);
-  assert.match(source, /className="composer-wrap" hidden=\{suspended\}/);
+  assert.match(read('chat/Composer.tsx'), /className="composer-wrap" hidden=\{suspended\}/);
 });
 
 

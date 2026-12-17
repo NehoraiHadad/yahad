@@ -226,11 +226,12 @@ test('schema and local recovery/package contract agree; UI preserves mounted dra
   assert.match(recovery, /DATABASE_SCHEMA = 6/);
   const release = readFileSync(new URL('../scripts/release.mjs', import.meta.url), 'utf8');
   assert.match(release, /databaseSchema:DATABASE_SCHEMA/);
-  const main = readFileSync(new URL('../web/main.tsx', import.meta.url), 'utf8');
-  assert.match(main, /const verifyingSelection = usageSuspended \|\| !groupsVerified/);
-  assert.match(main, /suspended=\{!activeSelected\}/);
-  assert.match(main, /key=\{composerGroup.id\}/);
-  assert.match(main, /inert=\{usageSuspended\}/);
+  const read = (file: string) => readFileSync(new URL('../web/chat/' + file, import.meta.url), 'utf8');
+  const view = read('ConversationView.tsx');
+  assert.match(read('useConversation.ts'), /const verifyingSelection = usageSuspended \|\| !groupsVerified/);
+  assert.match(view, /suspended=\{!activeSelected\}/);
+  assert.match(view, /key=\{composerGroup.id\}/);
+  assert.match(read('Chat.tsx'), /inert=\{usageSuspended\}/);
   const hook = readFileSync(new URL('../web/useUsageBudget.ts', import.meta.url), 'utf8');
   assert.ok(!/localStorage|sessionStorage/.test(hook));
 });

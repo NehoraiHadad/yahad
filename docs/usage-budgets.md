@@ -38,7 +38,7 @@ Clock faults block child content while keeping startup, parent recovery, logout 
 - `GET /api/usage`, `POST /api/usage/open`, `POST /api/usage/heartbeat`: authenticated-child status, bounded server-issued tab admission and lease signals.
 - `GET/PUT /api/parent/usage/:child`, `POST /api/parent/usage/:child/bonus`, `PUT /api/parent/usage-timezone`: same-family parent management.
 - `/api/me`, activity, logout/password recovery and restricted SSE remain reachable. Suspended SSE omits group invalidations but retains ready/heartbeat/quota controls and session expiration.
-- `web/useUsageBudget.ts`, `web/UsageBudget.tsx`, `web/ChildUsageSettings.tsx`: client lifecycle, overlays and parent controls. `web/main.tsx` binds permission snapshots to the current lease activation while preserving the mounted Composer.
+- `web/useUsageBudget.ts`, `web/UsageBudget.tsx`, `web/ChildUsageSettings.tsx`: client lifecycle, overlays and parent controls. `web/chat/useConversation.ts` binds permission snapshots to the current lease activation while preserving the mounted Composer.
 
 Requests cover lists, messages, search, history, photos, media/ranges, sends/uploads, edits/deletes, reactions, read/viewed and typing. After asynchronous work, routes recheck before later side effects or disclosure. An already-started provider operation cannot be recalled when the budget changes; a signature-marker send that began while authorized may complete, but a later attachment send is blocked. Provider ingestion for the parent's retained history continues independently of child access.
 
