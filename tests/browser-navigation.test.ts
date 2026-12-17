@@ -41,7 +41,7 @@ test('actual App navigation restores history on popstate and clears stale errors
     pushState(s: unknown) { entries.splice(++position); entries[position] = s; },
     replaceState(s: unknown) { entries[position] = s; } };
   const App = vm.runInNewContext(code, {
-    readRoute, writeRoute, history,
+    readRoute, writeRoute, history, appHistory: history,
     useState(value: any) { const i = cursor++; if (!(i in slots)) slots[i] = value;
       return [slots[i], (v: any) => slots[i] = typeof v === 'function' ? v(slots[i]) : v]; },
     useCallback(fn: any) { return fn; },

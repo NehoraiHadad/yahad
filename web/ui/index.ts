@@ -18,4 +18,4 @@ export type { AvatarProps, ListRowProps } from './Display';
 export { useScheme, setSchemePreference, resolveScheme } from './scheme';
 export type { Scheme, SchemePreference } from './scheme';
 export { useCompact, useMediaQuery, useLayer, useUid, COMPACT_QUERY } from './hooks';
-export { placePopover, isTopLayer } from './layers';
+export { appHistory, placePopover, isTopLayer } from './layers';

@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { AlertCircle, MessageCircleHeart } from 'lucide-react';
-import { Button, EmptyState, Spinner, ToastProvider } from '../ui';
+import { appHistory, Button, EmptyState, Spinner, ToastProvider } from '../ui';
 import { api, ApiError, setCsrf, setViewerAccount, setViewerRole, shownError, type ShownError } from '../api';
 import { Login } from '../auth/Login';
 import { readRoute, writeRoute, type AppRoute } from '../browserNavigation';
@@ -20,7 +20,7 @@ export function App() {
   const [route, setRoute] = useState<AppRoute>({ mode: 'chat', group: null });
   const navigate = (next: AppRoute) => {
     if (!me) return;
-    writeRoute(history, next, me.user.id);
+    writeRoute(appHistory, next, me.user.id);
     setError(null);
     setRoute(next);
   };
@@ -49,7 +49,7 @@ export function App() {
       setMe(m);
       const next = readRoute(history.state, m.user.id, m.user.role) ||
         { mode: m.user.role === 'parent' ? 'parent' as const : 'chat' as const, group: null };
-      writeRoute(history, next, m.user.id, true);
+      writeRoute(appHistory, next, m.user.id, true);
       setRoute(next);
     } catch (e) {
       setMe(null); setViewerRole(undefined); setViewerAccount(undefined);

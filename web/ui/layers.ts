@@ -3,18 +3,38 @@
 
 type Layer = { id: number; close: () => void; history: boolean };
 const stack: Layer[] = [];
-let nextId = 1;
-let ignorePops = 0;
-// Layers opened while our own history.back() is still on its way push their entry after it lands.
-let deferred: Layer[] = [];
-const pushEntry = (l: Layer) =>
-  window.history.pushState({ ...(window.history.state ?? {}), [STATE_KEY]: l.id }, '');
-let installed = false;
 const STATE_KEY = 'yahadLayer';
+// Ids grow across reloads too: an entry left in history by an earlier page load is always
+// older than a layer opened now.
+let nextId = Date.now();
 
+// Closing a layer takes its entry back with history.back(), which lands later. Until then
+// every history write waits, so the traversal cannot undo it.
+let ownPops = 0;
+let waiting: (() => void)[] = [];
+const whenSettled = (write: () => void) => { if (ownPops) waiting.push(write); else write(); };
+const entryLayer = () => (window.history.state as Record<string, unknown> | null)?.[STATE_KEY];
+
+/** The history the app's routes write to. Plain pushState would copy an open layer's mark
+ * to the new page, and closing that layer would then go back from it. Here a new page takes
+ * the place of the open layer's entry, so closing the layer leaves the page alone. */
+export const appHistory: Pick<History, 'state' | 'pushState' | 'replaceState'> = {
+  get state() { return window.history.state; },
+  pushState(state, unused, url) {
+    whenSettled(() => {
+      const layer = stack.find((l) => l.id === entryLayer());
+      if (layer) layer.history = false;
+      window.history[layer ? 'replaceState' : 'pushState']({ ...state, [STATE_KEY]: undefined }, unused, url);
+    });
+  },
+  replaceState(state, unused, url) {
+    whenSettled(() => window.history.replaceState({ ...state, [STATE_KEY]: entryLayer() }, unused, url));
+  },
+};
+
+// Browsers call the window's popstate listeners in the order they were added (capture makes
+// no difference there), so this one is added on import, before any component's effect.
 function install() {
-  if (installed || typeof window === 'undefined') return;
-  installed = true;
   // Capture, so a layer closes before anything under it (a composer, a list) sees the key.
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape' || e.defaultPrevented || !stack.length) return;
@@ -23,8 +43,10 @@ function install() {
     stack[stack.length - 1].close();
   }, true);
   window.addEventListener('popstate', (e) => {
-    if (ignorePops > 0) {
-      if (--ignorePops === 0) { for (const l of deferred) if (stack.includes(l)) pushEntry(l); deferred = []; }
+    if (ownPops > 0) {
+      // Not navigation: the app's own popstate listeners (routes, error messages) must not see it.
+      e.stopImmediatePropagation();
+      if (--ownPops === 0) for (const write of waiting.splice(0)) whenSettled(write);
       return;
     }
     // Close every history-backed layer newer than the entry we are back on.
@@ -37,13 +59,15 @@ function install() {
     }
   });
 }
+if (typeof window !== 'undefined') install();
 
 /** Registers an open layer; returns its id. `history` adds a back-button entry. */
 export function openLayer(close: () => void, history = true): number {
-  install();
   const layer: Layer = { id: nextId++, close, history };
   stack.push(layer);
-  if (history) { if (ignorePops > 0) deferred.push(layer); else pushEntry(layer); }
+  if (history) whenSettled(() => {
+    if (stack.includes(layer)) window.history.pushState({ ...window.history.state, [STATE_KEY]: layer.id }, '');
+  });
   return layer.id;
 }
 
@@ -52,8 +76,8 @@ export function closeLayer(id: number) {
   const i = stack.findIndex((l) => l.id === id);
   if (i < 0) return;
   const [layer] = stack.splice(i, 1);
-  if (layer.history && (window.history.state as Record<string, unknown> | null)?.[STATE_KEY] === id) {
-    ignorePops++;
+  if (layer.history && entryLayer() === id) {
+    ownPops++;
     window.history.back();
   }
 }

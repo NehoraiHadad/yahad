@@ -3,52 +3,16 @@
  * Synthetic family, loopback only. Skips without Chromium (set CHROMIUM_PATH). */
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
-import { randomBytes } from 'node:crypto';
-import { createServer } from 'node:net';
-import { build } from 'vite';
-import { chromium, type Browser, type Page } from 'playwright-core';
-import { createApp } from '../src/server.ts';
-import type { Config } from '../src/config.ts';
+import type { Page } from 'playwright-core';
+import { browserApp, skip } from './helpers/browser-app.ts';
 
-const executablePath = [process.env.CHROMIUM_PATH, '/opt/pw-browsers/chromium', '/usr/bin/chromium', '/usr/bin/chromium-browser']
-  .find((p): p is string => !!p && existsSync(p));
-const skip = executablePath ? false : 'no Chromium (set CHROMIUM_PATH)';
 const group = '120363003@g.us';
-let browser: Browser, origin = '', sid = '', close = async () => {};
-
-before(async () => {
-  if (skip) return;
-  const dir = mkdtempSync(join(tmpdir(), 'yahad-composer-')), dist = join(dir, 'dist');
-  await build({ configFile: 'vite.config.ts', logLevel: 'silent', build: { outDir: dist, emptyOutDir: true } });
-  // The server fixes its accepted origin at creation, so the port is chosen first.
-  const port = await new Promise<number>(resolve => { const s = createServer().listen(0, '127.0.0.1', () => { const p = (s.address() as { port: number }).port; s.close(() => resolve(p)); }); });
-  origin = `http://127.0.0.1:${port}`;
-  const config: Config = { dataDir: join(dir, 'data'), masterKey: randomBytes(32), connector: 'mock', realAllowed: false, host: '127.0.0.1', port,
-    origin, secureCookie: false, maxMedia: 16 * 1024 ** 2, maxStorage: 64 * 1024 ** 2, childIdleMs: 900000, sessionMs: 3600000 };
-  const { app, store, service } = await createApp(config, { staticRoot: dist });
-  const password = randomBytes(24).toString('hex');
-  const family = await store.createFamily('Synthetic', { name: 'synthetic-parent', password }, { name: 'synthetic-child', password });
-  await service.connect(family.familyId);
-  await service.grant(family.familyId, family.childId, group, true);
-  await app.listen({ host: '127.0.0.1', port });
-  sid = store.createSession(store.user(store.one('SELECT * FROM users WHERE id=?', family.childId))).sid;
-  browser = await chromium.launch({ executablePath });
-  close = async () => { await browser.close(); await app.close(); rmSync(dir, { recursive: true, force: true }); };
-});
-after(() => close());
+let app: Awaited<ReturnType<typeof browserApp>> | undefined;
+before(async () => { if (!skip) app = await browserApp(group); });
+after(() => app?.close());
 
 async function openChat(viewport = { width: 390, height: 844 }, init?: string): Promise<Page> {
-  const context = await browser.newContext({ viewport });
-  await context.addCookies([{ name: 'sid', value: sid, url: origin }]);
-  const page = await context.newPage();
-  if (init) await page.addInitScript(init);
-  const errors: string[] = [];
-  page.on('pageerror', e => errors.push(String(e)));
-  (page as Page & { errors: string[] }).errors = errors;
-  await page.goto(origin + '/');
+  const page = await app!.open('child', viewport, init);
   await page.locator('aside button').filter({ hasText: 'יוצאות לטייל' }).first().click();
   await page.locator('.composer textarea').waitFor();
   return page;
@@ -81,7 +45,8 @@ test('pasting 2 images and dropping 1 PDF makes 3 tray items, each removable by 
   await page.waitForFunction(() => document.activeElement?.classList.contains('composer-tray__remove'));
   assert.match(await active(page), /composer-tray__remove/, 'focus stays in the tray');
   await page.keyboard.press('Space');
-  await page.waitForFunction(() => document.querySelectorAll('.composer-tray__item').length === 1);
+  await page.waitForFunction(() => document.querySelectorAll('.composer-tray__item').length === 1
+    && document.activeElement?.classList.contains('composer-tray__remove'));
   await page.keyboard.press('Enter');
   await page.waitForFunction(() => !document.querySelector('.composer-tray') && document.activeElement?.tagName === 'TEXTAREA');
   const small = await page.$$eval('.composer-wrap button', buttons => buttons.filter(b => (b as HTMLElement).offsetParent)
@@ -124,7 +89,7 @@ test('the on-screen keyboard lifts the composer and keeps the last message above
     const viewport = Object.assign(new EventTarget(), { height: innerHeight, width: innerWidth, offsetTop: 0, offsetLeft: 0, scale: 1 });
     Object.defineProperty(window, 'visualViewport', { get: () => viewport, configurable: true });
     window.fakeKeyboard = px => { viewport.height = innerHeight - px; viewport.dispatchEvent(new Event('resize')); };`);
-  await page.locator('.bubble').last().waitFor();
+  await page.locator('.cv-bubble').last().waitFor();
   await page.evaluate(() => { const v = document.querySelector('.message-viewport')!; v.scrollTop = v.scrollHeight; });
   await page.waitForTimeout(200);
   await page.evaluate(() => (window as unknown as { fakeKeyboard: (px: number) => void }).fakeKeyboard(320));
@@ -132,7 +97,7 @@ test('the on-screen keyboard lifts the composer and keeps the last message above
   const box = await page.evaluate(() => ({
     composerTop: document.querySelector('.composer-wrap')!.getBoundingClientRect().top,
     composerBottom: document.querySelector('.composer')!.getBoundingClientRect().bottom,
-    lastBottom: [...document.querySelectorAll('.bubble')].at(-1)!.getBoundingClientRect().bottom,
+    lastBottom: [...document.querySelectorAll('.cv-bubble')].at(-1)!.getBoundingClientRect().bottom,
     visible: visualViewport!.height,
   }));
   assert.ok(box.composerBottom <= box.visible, `composer ${box.composerBottom} is above the keyboard at ${box.visible}`);

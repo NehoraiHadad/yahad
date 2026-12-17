@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { appHistory } from '../ui/layers';
 
 /** The parent area keeps its place in the URL hash, so reload and back return to the same
  * screen and tab (docs/DESIGN.md §3 Tabs: `#/child/<id>/time`). The app-level history state
@@ -55,7 +56,7 @@ export function useParentRoute(): [ParentRoute, (next: ParentRoute, options?: { 
   }, []);
   const navigate = useCallback((next: ParentRoute, options: { replace?: boolean } = {}) => {
     const url = formatRoute(next);
-    if (url !== location.hash || options.replace) history[options.replace ? 'replaceState' : 'pushState'](history.state, '', url);
+    if (url !== location.hash || options.replace) appHistory[options.replace ? 'replaceState' : 'pushState'](appHistory.state, '', url);
     setRoute(next);
   }, []);
   return [route, navigate];
