@@ -1,262 +1,289 @@
+/* Composer (docs/DESIGN.md §3 Composer, §5.3). Tokens and logical properties only. */
 .composer-wrap {
   position: relative;
-  padding: 13px 30px 9px;
-  background: var(--bg);
-  border-top: 1px solid var(--border);
-  z-index: 5;
+  z-index: var(--z-sticky);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s2);
+  padding: var(--s2) var(--s3) calc(var(--s2) + var(--keyboard-inset, 0px) + env(safe-area-inset-bottom));
+  background: var(--surface);
+  border-block-start: 1px solid var(--line);
+  color: var(--ink);
 }
+.composer-wrap[hidden] { display: none; }
+.composer-fields {
+  display: contents;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-inline-size: 0;
+}
+/* 48px targets in the child's composer (§5.1). */
+.composer-wrap .y-icon-btn { inline-size: var(--target-child); block-size: var(--target-child); }
+
+/* ---------- The row: emoji, text, attach, then send or record ---------- */
 .composer {
   display: flex;
-  align-items: center;
-  gap: 5px;
-  border: 1px solid var(--border);
-  border-radius: 16px;
-  padding: 7px;
-  background: var(--surface);
-  min-height: 62px;
-  box-shadow: 0 3px 12px #3d573e04;
+  align-items: flex-end;
+  gap: var(--s1);
 }
-.composer textarea {
-  resize: none;
+.composer-box {
   flex: 1;
-  min-width: 0;
-  padding: 9px 8px;
-  font-size: 14px;
-  line-height: 1.5;
-  max-height: 130px;
-}
-.composer textarea::placeholder {
-  color: var(--muted);
-  font-size: 13px;
-}
-.send-button {
-  width: 43px;
-  height: 43px;
-  min-width: 43px;
-  background: var(--accent);
-  color: var(--surface);
-  border-radius: 13px;
+  min-inline-size: 0;
   display: flex;
-  justify-content: center;
+  align-items: flex-end;
+  gap: var(--s1);
+  min-block-size: var(--target-child);
+  padding: 0 var(--s1);
+  border-radius: calc(var(--target-child) / 2);
+  background: var(--sunken);
+}
+.composer-box:focus-within { box-shadow: 0 0 0 2px var(--accent); }
+.composer textarea {
+  flex: 1;
+  min-inline-size: 0;
+  /* 1 to 6 lines, then it scrolls. */
+  max-block-size: calc(6 * var(--fs-message) * var(--lh-message) + 2 * var(--s3) - 2px);
+  padding: calc(var(--s3) - 1px) var(--s2);
+  resize: none;
+  overflow-y: auto;
+  font: inherit;
+  font-size: var(--fs-message);
+  line-height: var(--lh-message);
+  color: var(--ink);
+}
+.composer textarea:focus-visible { outline: none; }
+.composer textarea::placeholder { color: var(--ink-2); opacity: 1; }
+.composer textarea:disabled { cursor: not-allowed; }
+.composer .send-button .y-spinner,
+.composer .mic-button .y-spinner { color: var(--on-accent); }
+/* Effects on: the plane nudges forward when pressed. */
+[data-effects='on'] .composer .send-button svg { transition: translate var(--t-fast) var(--ease); }
+[data-effects='on'] .composer .send-button:not([aria-disabled='true']):active svg { translate: 4px -3px; }
+[dir='rtl'] [data-effects='on'] .composer .send-button:not([aria-disabled='true']):active svg { translate: -4px -3px; }
+
+/* ---------- Reply and edit bars ---------- */
+.composer-bar {
+  display: flex;
   align-items: center;
+  gap: var(--s2);
 }
-.send-button svg {
-  transform: rotate(180deg);
-}
-.send-button svg.spin {
-  transform: none;
-}
-.mic-button {
+.composer-bar__icon {
+  display: inline-grid;
+  place-items: center;
+  inline-size: var(--target);
   color: var(--accent);
-  background: var(--accent-soft);
-  border-radius: 12px;
 }
-.composer-foot {
+.composer-bar__icon svg { inline-size: 20px; block-size: 20px; }
+.composer-quote {
+  flex: 1;
+  min-inline-size: 0;
+  display: grid;
+  padding: var(--s1) var(--s2);
+  border-inline-start: 3px solid var(--accent);
+  border-radius: var(--r-s);
+  background: var(--accent-soft);
+  font-size: var(--fs-small);
+  line-height: var(--lh-small);
+}
+.composer-quote b { color: var(--accent-strong); font-weight: 600; }
+.composer-quote span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--ink-2);
+}
+
+/* ---------- Attachment tray ---------- */
+.composer-tray {
+  display: flex;
+  gap: var(--s2);
+  margin: 0;
+  padding: var(--s1) 0;
+  list-style: none;
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+}
+.composer-tray__item {
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  block-size: 72px;
+  max-inline-size: 260px;
+  padding-inline: var(--s3) 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+  background: var(--sunken);
+  font-size: var(--fs-small);
+  line-height: var(--lh-small);
+}
+.composer-tray__item > svg { flex: none; inline-size: 24px; block-size: 24px; color: var(--ink-2); }
+.composer-tray__text { display: grid; min-inline-size: 0; }
+.composer-tray__name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.composer-tray__text small {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--ink-2);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+}
+.composer-tray__text small svg { inline-size: 14px; block-size: 14px; }
+.composer-tray__item.is-error { border-color: var(--danger); background: var(--danger-soft); }
+.composer-tray__item.is-error small { color: var(--danger); font-weight: 500; }
+.composer-tray__item.is-unsure { border-color: var(--warning); background: var(--warning-soft); }
+.composer-tray__item.is-unsure small { color: var(--warning); font-weight: 500; }
+.composer-tray__item.is-thumb { inline-size: 72px; padding: 0; overflow: hidden; }
+.composer-tray__item.is-thumb img,
+.composer-tray__ph { inline-size: 100%; block-size: 100%; object-fit: cover; }
+.composer-tray__ph { display: block; background: var(--sunken); }
+.composer-wrap .composer-tray__remove { flex: none; inline-size: var(--target); block-size: var(--target); }
+/* On a thumbnail: a 24px dark circle in the corner, with the 44px target around it. */
+.composer-wrap .is-thumb .composer-tray__remove {
+  position: absolute;
+  inset-block-start: -6px;
+  inset-inline-end: -6px;
+  background: none;
+}
+.is-thumb .composer-tray__remove::before {
+  content: '';
+  position: absolute;
+  inset: 10px;
+  border-radius: var(--r-full);
+  background: var(--ink);
+  opacity: 0.72;
+}
+.is-thumb .composer-tray__remove svg { position: relative; inline-size: 16px; block-size: 16px; color: var(--paper); }
+.is-thumb .composer-tray__remove:focus-visible { outline-offset: -6px; }
+
+/* ---------- Recorded voice, notes ---------- */
+.composer-voice {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  padding-inline-start: var(--s3);
+  border-radius: var(--r-m);
+  background: var(--sunken);
+}
+.composer-voice > svg { inline-size: 20px; block-size: 20px; color: var(--accent); }
+.composer-voice audio { flex: 1; min-inline-size: 0; block-size: 40px; }
+.composer-note {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 9px;
-  color: var(--muted);
-  padding: 8px 4px 0;
+  gap: var(--s2);
+  margin: 0;
+  color: var(--ink-2);
+  font-size: var(--fs-small);
+  line-height: var(--lh-small);
 }
-.composer-foot > span:last-child {
-  display: flex;
-  gap: 4px;
-  align-items: center;
+.composer-note--missing { padding: var(--s1) var(--s3); border-radius: var(--r-m); background: var(--warning-soft); color: var(--warning); }
+.composer-limits {
+  margin: 0;
+  padding: var(--s1) var(--s3) var(--s2);
+  color: var(--ink-2);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
 }
-.reply-preview {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  border-right: 3px solid var(--accent);
-  background: var(--accent-soft);
-  border-radius: 7px;
-  padding: 7px 12px;
-  font-size: 12px;
-  margin-bottom: 10px;
-}
-.reply-preview > div {
-  flex: 1;
-  min-width: 0;
-}
-.reply-preview > div > b {
-  font-size: 11px;
-  color: var(--accent);
-  display: block;
-}
-.reply-preview > div > span {
-  display: block;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  overflow: hidden;
-  font-size: 12px;
-}
-.reply-preview .icon-button {
-  margin-right: auto;
-}
-.attachment-preview {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 8px;
-  background: var(--hover);
-  border-radius: 10px;
-  margin-bottom: 10px;
-  font-size: 12px;
-}
-.attachment-preview > span {
-  color: var(--muted);
-  font-size: 10px;
-  margin-right: auto;
-}
-.attachment-preview > .icon-button {
-  margin-right: auto;
-}
-.attachment-preview audio {
-  height: 36px;
-  max-width: 75%;
-}
-.composer-popover {
-  position: absolute;
-  bottom: 110px;
-  right: 30px;
-  border: 1px solid var(--border);
-  background: var(--surface);
-  border-radius: 16px;
-  padding: 14px;
-  box-shadow: 0 10px 40px #233e2521;
-  max-width: calc(100% - 50px);
-}
-.emojis {
-  display: grid;
-  grid-template-columns: repeat(5, 1fr);
-  gap: 4px;
-}
-.emojis button {
-  font-size: 25px;
-  padding: 5px;
-  border-radius: 8px;
-  min-height: 44px;
-  min-width: 44px;
-}
-.emojis button:hover {
-  background: var(--hover);
-}
-.attach-menu {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-}
-.attach-menu button {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 12px;
-  font-size: 13px;
-  border-radius: 8px;
-}
-.attach-menu button:hover {
-  background: var(--hover);
-}
-.attach-menu small {
-  font-size: 10px;
-  color: var(--muted);
-  padding: 4px 12px;
-}
-.recording {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex: 1;
-  padding: 0 9px;
-  font-size: 12px;
-}
-.recording-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: #cb6972;
-  animation: pulse 1s infinite;
-}
-.recording b {
-  font-size: 13px;
-  min-width: 35px;
-}
-.waveform {
-  color: var(--accent);
-  letter-spacing: 3px;
-  margin: auto;
-  font-size: 20px;
-}
-.stop-record {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  border-radius: 9px;
-  background: var(--accent);
-  color: var(--surface);
-  padding: 10px 13px;
-}
-@media (max-width: 1000px) {
-  .composer-wrap {
-    padding: 12px 20px 9px;
-  }
-}
-@media (max-width: 650px) {
-  .composer-wrap {
-    padding: 9px 10px max(7px, env(safe-area-inset-bottom));
-  }
-  .composer {
-    padding: 5px;
-    gap: 0;
-    min-height: 58px;
-  }
-  .composer > .icon-button {
-    width: 37px;
-    min-width: 37px;
-  }
-  .composer textarea {
-    font-size: 16px;
-    padding: 8px 5px;
-  }
-  .composer textarea::placeholder {
-    font-size: 13px;
-  }
-  .composer-foot {
-    font-size: 8px;
-  }
-  .send-button {
-    width: 40px;
-    height: 40px;
-    min-width: 40px;
-  }
-  .composer-popover {
-    right: 12px;
-    bottom: 100px;
-  }
-  .waveform {
-    font-size: 16px;
-    letter-spacing: 1px;
-  }
-  .recording {
-    gap: 7px;
-    padding: 0 3px;
-  }
-  .recording .icon-button {
-    min-width: 30px;
-    width: 30px;
-  }
-  .recording .stop-record {
-    padding: 9px 10px;
-    font-size: 11px;
-  }
-  .recording b {
-    min-width: 31px;
-  }
-}
-.playful .send-button:not(:disabled):active svg { transform:translate(-4px,-3px); }
-.playful .send-button svg { transition:transform 160ms ease-out; }
 
-.send-resolution { padding: .65rem; border: 1px solid var(--border); border-radius: .75rem; }
-.send-resolution p { margin: 0 0 .5rem; }
-.send-resolution button { margin-inline-end: .5rem; margin-block: .2rem; }
+/* ---------- Recording ---------- */
+.composer-recording {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  min-block-size: var(--target-child);
+  padding-inline-start: var(--s1);
+  border-radius: calc(var(--target-child) / 2);
+  background: var(--sunken);
+}
+.composer-recording__dot {
+  inline-size: 10px;
+  block-size: 10px;
+  border-radius: var(--r-full);
+  background: var(--danger);
+  animation: composer-pulse 1.2s ease-in-out infinite;
+}
+.composer-recording__time {
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+}
+.composer-recording__time.is-near { color: var(--warning); }
+.composer-recording__max { color: var(--ink-2); font-weight: 400; }
+.composer-recording__bars {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s1);
+  block-size: 24px;
+}
+.composer-recording__bars i {
+  inline-size: 4px;
+  block-size: 100%;
+  border-radius: var(--r-full);
+  background: var(--accent);
+  transform: scaleY(0.3);
+  animation: composer-level 0.9s ease-in-out infinite alternate;
+}
+.composer-recording__bars i:nth-child(2) { animation-delay: -0.3s; }
+.composer-recording__bars i:nth-child(3) { animation-delay: -0.6s; }
+.composer-recording__bars i:nth-child(4) { animation-delay: -0.15s; }
+.composer-recording__bars i:nth-child(5) { animation-delay: -0.45s; }
+@keyframes composer-pulse { 50% { opacity: 0.35; } }
+@keyframes composer-level { to { transform: scaleY(1); } }
+
+/* ---------- Uncertain send ---------- */
+.composer-uncertain { flex-wrap: wrap; }
+.composer-uncertain .y-banner__action { flex-basis: 100%; }
+.composer-uncertain__actions { display: flex; flex-wrap: wrap; gap: var(--s2); }
+
+/* ---------- Hint row ---------- */
+.composer-hint kbd { font: inherit; font-weight: 500; }
+.composer-hint {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--s3);
+  min-block-size: var(--lh-caption);
+  padding-inline: var(--s3);
+  color: var(--ink-2);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+}
+
+/* ---------- Drop zone over the conversation ---------- */
+.composer-drop {
+  position: absolute;
+  inset: var(--s2);
+  z-index: var(--z-popover);
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: var(--s2);
+  border: 2px dashed var(--accent);
+  border-radius: var(--r-l);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  font-size: var(--fs-title);
+  line-height: var(--lh-title);
+  font-weight: 600;
+  pointer-events: none;
+}
+.composer-drop svg { inline-size: 32px; block-size: 32px; }
+
+/* Key hints only with a keyboard at 600px and up; no hint row on short landscape phones. */
+@media (max-width: 599.98px), (hover: none) and (pointer: coarse) {
+  .composer-hint__keys { display: none; }
+  .composer-hint:has(> span:first-child:empty) { display: none; }
+}
+@media (max-height: 559.98px) {
+  .composer-hint { display: none; }
+}
+@media (min-width: 600px) {
+  .composer-wrap { padding-inline: var(--s4); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .composer-recording__bars i { animation: none; transform: scaleY(0.6); }
+}

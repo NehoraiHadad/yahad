@@ -1,4 +1,4 @@
-import data from 'unicode-emoji-json/data-by-group.json';
+import { emojiGroups } from './emojiData';
 import { emojiVariants } from './emojiVariants';
 export { emojiVariants } from './emojiVariants';
 
@@ -23,10 +23,16 @@ const hebrewKeywords: [RegExp, string][] = [
   [/flag/, 'דגל'], [/israel/, 'ישראל'], [/family|child|boy|girl|baby/, 'משפחה ילד ילדה תינוק'],
   [/check|tick/, 'אישור וי'], [/fire/, 'אש'], [/gift/, 'מתנה'], [/sleep/, 'שינה לילה'],
 ];
-export const emojiCatalog = data.flatMap(group => group.emojis.map(entry => ({
-  ...entry, category: group.slug,
-  search: `${entry.emoji} ${entry.name} ${entry.slug.replaceAll('_', ' ')} ${emojiCategories.find(c => c[0] === group.slug)?.[1] || ''} ${hebrewKeywords.filter(([re]) => re.test(entry.name)).map(([, words]) => words).join(' ')}`.toLowerCase(),
-})));
+export type EmojiEntry = { emoji: string; name: string; category: string; search: string };
+/** Every base emoji, in Unicode order. The data is generated (scripts/generate-emoji-data.mjs) to keep the picker chunk small. */
+export const emojiCatalog: EmojiEntry[] = emojiGroups.flatMap(([category, lines]) => {
+  const label = emojiCategories.find(c => c[0] === category)?.[1] || '';
+  return lines.split('\n').map(line => {
+    const [emoji, name] = line.split('\t');
+    return { emoji, name, category,
+      search: `${emoji} ${name} ${label} ${hebrewKeywords.filter(([re]) => re.test(name)).map(([, words]) => words).join(' ')}`.toLowerCase() };
+  });
+});
 export const emojiByNative = new Map(emojiCatalog.map(entry => [entry.emoji, entry]));
 for (const [base, variants] of Object.entries(emojiVariants)) {
   const entry = emojiByNative.get(base);

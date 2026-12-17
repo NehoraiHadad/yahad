@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { emojiCategories, searchEmoji, emojiVariants } from './emojiCatalog';
+import { X } from 'lucide-react';
 import { useDialogFocus } from './useDialogFocus';
 
 export type PickerSticker = { id: string; url: string; label: string };
@@ -27,13 +28,20 @@ export function EmojiStickerPicker({ onEmoji, onClose, recentEmojis = [], onUplo
   useEffect(() => { if (variantBase) variantRef.current?.querySelector<HTMLButtonElement>('button[data-variant]')?.focus(); }, [variantBase]);
   const closeVariants = () => { setVariantBase(null); variantOpener.current?.focus(); };
   useDialogFocus(ref, true);
+  // The lazy loader's placeholder hands focus back to its opener as it unmounts; take it back.
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      if (ref.current && !ref.current.contains(document.activeElement)) ref.current.querySelector<HTMLElement>('input')?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, []);
   const matches = useMemo(() => searchEmoji(query, category, recentEmojis), [query, category, recentEmojis]);
   const stickerMatches = stickers.filter(s => (!favoritesOnly || favoriteStickerIds.includes(s.id)) && s.label.toLowerCase().includes(query.trim().toLowerCase()));
   const changeCategory = (value: string) => { setCategory(value); setVariantBase(null); setLimit(80); };
   return <div className="emoji-picker-shade" onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}>
-    <div className="emoji-picker" ref={ref} role="dialog" aria-modal="true" aria-label="אימוג׳י ומדבקות" dir="rtl" onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); if (variantBase) closeVariants(); else onClose(); } }}>
-      <header><strong>מוסיפים קצת רגש</strong><button type="button" onClick={onClose} aria-label="סגירת בורר אימוג׳י ומדבקות">✕</button></header>
-      <div className="emoji-picker-tabs" aria-label="סוג תוכן">
+    <div className="emoji-picker" ref={ref} role="dialog" aria-modal="true" aria-labelledby="emoji-picker-title" onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); if (variantBase) closeVariants(); else onClose(); } }}>
+      <header><strong id="emoji-picker-title">אימוג׳י ומדבקות</strong><button type="button" className="y-icon-btn" onClick={onClose} aria-label="סגירת בורר אימוג׳י ומדבקות"><X aria-hidden="true" /></button></header>
+      <div className="emoji-picker-tabs" role="group" aria-label="סוג תוכן">
         <button type="button" aria-pressed={tab === 'emoji'} onClick={() => { setTab('emoji'); setQuery(''); }}>😀 אימוג׳י</button>
         {(onUploadSticker || onSticker) && <button type="button" aria-pressed={tab === 'stickers'} onClick={() => { setTab('stickers'); setQuery(''); }}>▧ מדבקות</button>}
       </div>
@@ -45,8 +53,8 @@ export function EmojiStickerPicker({ onEmoji, onClose, recentEmojis = [], onUplo
           <option value="all">כל האימוג׳י</option><option value="recent">🕘 בשימוש לאחרונה</option>
           {emojiCategories.map(([id, label, icon]) => <option key={id} value={id}>{icon} {label}</option>)}
         </select></label>
-        <small className="emoji-picker-count" role="status">{matches.length ? `${matches.length} אימוג׳י` : category === 'recent' ? 'האימוג׳י שתבחרו יופיעו כאן במהלך השיחה.' : 'לא נמצאו תוצאות. נסו מילה אחרת או קטגוריה אחרת.'}</small>
-        {variantBase && <section ref={variantRef} className="emoji-picker-variants" aria-label="בחירת גוון עור"><div>בחירת גוון עור <button type="button" onClick={closeVariants} aria-label="סגירת בחירת גוון">✕</button></div><div className="emoji-picker-grid">{[variantBase, ...emojiVariants[variantBase]].map((emoji, index) => <button type="button" data-variant key={emoji} aria-label={index === 0 ? 'ללא גוון עור מותאם' : `גוון עור ${emoji}`} onClick={() => onEmoji(emoji)}>{emoji}</button>)}</div></section>}
+        <p className="emoji-picker-count" role="status">{matches.length ? `${matches.length} אימוג׳י` : category === 'recent' ? 'האימוג׳י שתבחרו יופיעו כאן במהלך השיחה.' : 'לא נמצאו תוצאות. נסו מילה אחרת או קטגוריה אחרת.'}</p>
+        {variantBase && <section ref={variantRef} className="emoji-picker-variants" aria-label="בחירת גוון עור"><div>בחירת גוון עור <button type="button" className="y-icon-btn" onClick={closeVariants} aria-label="סגירת בחירת גוון"><X aria-hidden="true" /></button></div><div className="emoji-picker-grid">{[variantBase, ...emojiVariants[variantBase]].map((emoji, index) => <button type="button" data-variant key={emoji} aria-label={index === 0 ? 'ללא גוון עור מותאם' : `גוון עור ${emoji}`} onClick={() => onEmoji(emoji)}>{emoji}</button>)}</div></section>}
         <div className="emoji-picker-scroll"><div className="emoji-picker-grid">
           {matches.slice(0, limit).map(entry => <button type="button" key={entry.emoji} title={entry.name} aria-label={entry.name + (emojiVariants[entry.emoji] ? ' — בחירת גוון עור' : '')} onClick={event => { if (emojiVariants[entry.emoji]) { variantOpener.current = event.currentTarget; setVariantBase(entry.emoji); } else onEmoji(entry.emoji); }}>{entry.emoji}</button>)}
         </div>{matches.length > limit && <button type="button" className="emoji-picker-more" onClick={() => setLimit(value => value + 80)}>הצגת אימוג׳י נוספים</button>}</div>

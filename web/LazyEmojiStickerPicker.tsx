@@ -5,10 +5,12 @@ type Props = React.ComponentProps<typeof EmojiStickerPicker>;
 function PickerStatus({ error, onClose, onRetry }: { error?: boolean; onClose: () => void; onRetry?: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
   useDialogFocus(ref, true);
-  return <div className="emoji-picker-shade"><div className="emoji-picker" ref={ref} role="dialog" aria-modal="true" aria-label="אימוג׳י ומדבקות" dir="rtl" onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); onClose(); } }}>
+  return <div className="emoji-picker-shade"><div className="emoji-picker" ref={ref} role="dialog" aria-modal="true" aria-label="אימוג׳י ומדבקות" onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); onClose(); } }}>
     <p role="status">{error ? 'בורר האימוג׳י לא נטען. אפשר לנסות שוב.' : 'טוענים את האימוג׳י והמדבקות…'}</p>
-    {error && <button type="button" onClick={onRetry}>ניסיון נוסף</button>}
-    <button type="button" onClick={onClose}>סגירה</button>
+    <div className="emoji-picker-status">
+      {error && <button type="button" onClick={onRetry}>ניסיון נוסף</button>}
+      <button type="button" onClick={onClose}>סגירה</button>
+    </div>
   </div></div>;
 }
 class PickerBoundary extends Component<{ children: React.ReactNode; onClose: () => void; onRetry: () => void }, { failed: boolean }> {

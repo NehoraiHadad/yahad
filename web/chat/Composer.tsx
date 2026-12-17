@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Check, LoaderCircle, LockKeyhole, Mic, Paperclip, Pencil, Reply, Send, Smile, Square, Sticker, Trash2, X } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { Check, FileText, Mic, Paperclip, Pencil, SendHorizontal, Smile, Square, Sticker, Trash2, Upload, X } from 'lucide-react';
 import type { Capabilities } from '../../src/connectors/types';
 import { VOICE_MAX_BYTES, VOICE_MAX_SECONDS } from '../../src/opus';
 import type { PublicMessage } from '../../src/service';
@@ -10,11 +11,20 @@ import { insertEmoji, rememberEmoji } from '../emojiSelection';
 import { LazyEmojiStickerPicker as EmojiStickerPicker } from '../LazyEmojiStickerPicker';
 import { attachmentPreviewKind, makePreview } from '../mediaPreview';
 import { loadStickerFile } from '../stickerFile';
-import { LegacyIconButton as IconButton } from '../ui/legacy';
+import { Banner, Button, Dialog, IconButton, Menu, Spinner } from '../ui';
 import { VOICE_CONSTRAINTS, VOICE_RECORDER_OPTIONS, VOICE_SUPPORT_MESSAGE, finishVoice, voiceSupport } from '../voiceRecording';
+import { beginSend, keepAttachments, markPending, noteSend, onSendSettled, readDraft, sendInFlight, settleSend, takeAttachments, writeDraft,
+  type Draft, type DraftFile, type SendOutcome, type SendPart } from './drafts';
 
 /** A finished recording: the Ogg Opus message to send and the recorder's WebM to listen back to. */
 type Voice = { ogg: Blob; recording: Blob };
+/** One file in the tray. `error` marks a file that cannot be sent, with the reason. */
+export type TrayItem = { key: string; file: File; sticker: boolean; clientId: string; error?: string };
+/** What stays with a chat in memory when the composer unmounts (files cannot be stored). */
+type Kept = { items: TrayItem[]; voice: Voice | null; uncertain?: SendPart; note?: string };
+/** At most this many files are sent from one tray. */
+export const TRAY_LIMIT = 10;
+
 export function Composer({
   group,
   messages,
@@ -31,6 +41,9 @@ export function Composer({
   onSent,
   onError,
   onBusyChange,
+  userId,
+  onRestoreReply,
+  viewport,
 }: {
   group: string;
   messages: PublicMessage[];
@@ -47,55 +60,102 @@ export function Composer({
   onSent: () => void;
   onBusyChange: (busy: boolean) => void;
   onError: (error: unknown) => void;
+  /** The signed-in account. Without it the draft lives only as long as this composer. */
+  userId?: string;
+  /** Puts a restored draft's reply target back (useConversation's setReply). Without it the reply is not restored. */
+  onRestoreReply?: (message: PublicMessage) => void;
+  /** The message list, kept at its end when the on-screen keyboard opens. Default: the conversation's .message-viewport. */
+  viewport?: React.RefObject<HTMLElement | null>;
 }) {
-  const [text, setText] = useState(''),
-    [busy, setBusy] = useState(false),
-    [sendUncertain, setSendUncertain] = useState(false),
+  const saved = useRef<Draft | null | undefined>(undefined), kept = useRef<Kept | null | undefined>(undefined);
+  if (saved.current === undefined) saved.current = userId ? readDraft(userId, group) : null;
+  if (kept.current === undefined) kept.current = userId ? takeAttachments<Kept>(userId, group) : null;
+  // A send of this chat still running (the child left and came back): nothing is sendable until it settles.
+  const flight = sendInFlight(userId, group);
+  // A send whose outcome is unknown: from this page (with what it carried) or, after a reload, only its id.
+  const restored: SendPart | null = flight ? null : kept.current?.uncertain
+    ?? (saved.current?.pending ? { clientId: saved.current.pending, part: '', carriesText: true } : null);
+  const [text, setText] = useState(saved.current?.text ?? ''),
+    [busy, setBusy] = useState(!!flight),
+    [sendUncertain, setSendUncertain] = useState(!!restored),
     [emojiOpen, setEmojiOpen] = useState(false),
     [recentEmojis, setRecentEmojis] = useState<string[]>([]),
     [favoriteStickerIds, setFavoriteStickerIds] = useState<string[]>([]),
     [attachOpen, setAttachOpen] = useState(false),
-    [file, setFile] = useState<File | null>(null),
-    [sticker, setSticker] = useState(false),
+    [items, setItems] = useState<TrayItem[]>(kept.current?.items ?? []),
     [recording, setRecording] = useState(false),
     [recordPending, setRecordPending] = useState(false),
-    [voice, setVoice] = useState<Voice | null>(null),
+    [voice, setVoice] = useState<Voice | null>(kept.current?.voice ?? null),
     [seconds, setSeconds] = useState(0),
     [preview, setPreview] = useState(''),
-    [stickerPreview, setStickerPreview] = useState('');
+    [progress, setProgress] = useState<{ sent: number; total: number } | null>(null),
+    [queueNote, setQueueNote] = useState(kept.current?.note ?? ''),
+    [missing, setMissing] = useState<DraftFile[]>(kept.current ? [] : saved.current?.files ?? []),
+    [dropTarget, setDropTarget] = useState<HTMLElement | null>(null),
+    [dragging, setDragging] = useState(false),
+    [confirmResend, setConfirmResend] = useState(false),
+    [resendTick, setResendTick] = useState(0),
+    [keyboard, setKeyboard] = useState(0);
   const input = useRef<HTMLTextAreaElement>(null),
     fileInput = useRef<HTMLInputElement>(null),
+    wrap = useRef<HTMLDivElement>(null),
+    attachButton = useRef<HTMLButtonElement>(null),
+    tray = useRef<HTMLUListElement>(null),
     fileIsSticker = useRef(false),
     recorder = useRef<MediaRecorder | null>(null),
     mediaStream = useRef<MediaStream | null>(null),
     chunks = useRef<Blob[]>([]),
-    id = useRef(newId()),
-    lastAttempt = useRef<{ id: string; text: string; replyId?: string; file: File | null; voice: Voice | null; sticker: boolean } | null>(null),
+    // The identity of the message that carries the text: the text itself, or the first file with its caption.
+    id = useRef(restored?.carriesText ? restored.clientId : newId()),
+    lastAttempt = useRef<{ id: string; text: string; replyId?: string; first: string | null; voice: Voice | null } | null>(null),
     typingAt = useRef(0),
     mounted = useRef(true),
     cancelRecord = useRef(false),
     stickerRequest = useRef<AbortController | null>(null),
     submitting = useRef(false),
-    uncertain = useRef(false),
+    uncertain = useRef(!!restored),
+    // The message whose outcome is unknown, and what it carried.
+    unsure = useRef<SendPart | null>(restored),
+    // A send started by an earlier composer of this chat, still waiting for its answer.
+    waiting = useRef(!!flight),
     copiedEdit = useRef(false),
+    beforeEdit = useRef(''),
+    replyRestore = useRef(saved.current?.replyId),
+    latest = useRef<Kept>({ items, voice }),
+    followRef = useRef<(part: SendPart, outcome: SendOutcome, note?: string) => void>(() => {}),
+    addFilesRef = useRef<(files: File[], sticker?: boolean) => void>(() => {}),
     available = useRef(enabled && !suspended);
   available.current = enabled && !suspended && !sendUncertain;
+  latest.current = { items, voice, note: items.length && queueNote ? queueNote : undefined };
   const { burst, celebrate } = useChatCelebration(effects, flair, group);
   const path = '/groups/' + encodeURIComponent(group);
+  const limitMb = Math.round(maxMedia / 1024 ** 2);
+  // Sizes are isolated left-to-right (U+2066…U+2069) so "16 MB" never reads "MB 16" in Hebrew.
+  const sizeLabel = (bytes: number) => '\u2066' + (bytes < 1024 ** 2 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 ** 2).toFixed(1)} MB`) + '\u2069';
+  const limitLabel = `\u2066${limitMb} MB\u2069`;
+  const pending = (clientId: string | null) => { if (userId) markPending(userId, group, clientId); };
   useEffect(() => {
     mounted.current = true;
+    if (waiting.current) onBusyChange(true);
+    // Every settled send of this chat, from this composer or one that has gone, changes the state the same way.
+    const stop = onSendSettled(userId, group, (part, outcome, note) => followRef.current(part, outcome, note));
     return () => {
+      stop();
       mounted.current = false;
       onBusyChange(false);
       stickerRequest.current?.abort();
       cancelRecord.current = true;
       recorder.current?.state === 'recording' && recorder.current.stop();
       mediaStream.current?.getTracks().forEach((t) => t.stop());
+      // Files cannot be stored; they stay with this chat while the page is open.
+      const keep = { ...latest.current, uncertain: unsure.current ?? undefined };
+      if (userId) keepAttachments(userId, group, keep.items.length || keep.voice || keep.uncertain ? keep : null);
     };
   }, []);
   useEffect(() => {
     if (suspended) {
-      if (editing || copiedEdit.current) setText(''); // Never retain copied message content through permission checks.
+      // Never retain copied message content through permission checks.
+      if (editing || copiedEdit.current) { copiedEdit.current = false; setText(beforeEdit.current); if (editing) clearEditing(); }
       stopRecording();
       setEmojiOpen(false); setAttachOpen(false);
     }
@@ -103,26 +163,28 @@ export function Composer({
   useEffect(() => {
     if (uncertain.current) return;
     if (editing) {
+      if (!copiedEdit.current) beforeEdit.current = text;
       copiedEdit.current = true;
       setText(
         editing.authorLabel && editing.text.startsWith(editing.authorLabel + ': ')
           ? editing.text.slice(editing.authorLabel.length + 2)
           : editing.text,
       );
-      setFile(null);
-      setSticker(false);
-      setVoice(null);
       input.current?.focus();
     } else if (copiedEdit.current) {
       copiedEdit.current = false;
-      setText('');
+      setText(beforeEdit.current);
     }
   }, [editing]);
   useEffect(() => {
-    if (reply) input.current?.focus();
+    if (reply) { replyRestore.current = undefined; input.current?.focus(); }
   }, [reply]);
   useEffect(() => {
-    if (!text && input.current) input.current.style.height = 'auto';
+    // Grow with the text: 1 to 6 lines, then scroll (the cap is max-block-size in composer.css).
+    const el = input.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    if (text) el.style.height = el.scrollHeight + 'px';
   }, [text]);
   useEffect(() => {
     if (!recording) return;
@@ -144,12 +206,118 @@ export function Composer({
     setPreview(url);
     return () => URL.revokeObjectURL(url);
   }, [voice]);
-  useEffect(() => {
-    if (!file || !sticker) { setStickerPreview(''); return; }
-    const url = URL.createObjectURL(file); setStickerPreview(url);
-    return () => URL.revokeObjectURL(url);
-  }, [file, sticker]);
   useEffect(() => { stickerRequest.current?.abort(); }, [enabled, editing, caps.sticker]);
+  useEffect(() => {
+    // The draft on this device: never while an edit has copied a sent message into the box.
+    if (!userId || editing || copiedEdit.current) return;
+    writeDraft(userId, group, {
+      text,
+      replyId: reply?.id ?? replyRestore.current,
+      files: [...items.filter(i => !i.error).map(i => ({ name: i.file.name, size: i.file.size })), ...missing],
+    });
+  }, [text, items, missing, reply, editing]);
+  useEffect(() => {
+    // Put a restored reply target back once its message is loaded; forget it if it is not there.
+    const want = replyRestore.current, mine = messages.filter(m => m.groupId === group);
+    if (!want || reply || !mine.length) return;
+    const original = mine.find(m => m.id === want && !m.deleted);
+    if (original && onRestoreReply) { onRestoreReply(original); return; }
+    if (!original) replyRestore.current = undefined;
+  }, [messages]);
+  useEffect(() => {
+    if (resendTick) void send();
+  }, [resendTick]);
+  useEffect(() => {
+    // The on-screen keyboard: lift the composer above it (when the browser does not shrink the
+    // page itself). Whatever makes the message list shorter (the keyboard, the tray, a reply bar,
+    // more lines) keeps the list's bottom edge in place, so the last message stays in view.
+    const vv = typeof window === 'undefined' ? undefined : window.visualViewport;
+    const section = wrap.current?.closest<HTMLElement>('.conversation');
+    if (!section || typeof ResizeObserver === 'undefined') return;
+    const list = () => viewport?.current ?? section.querySelector<HTMLElement>('.message-viewport');
+    let last: HTMLElement | null = null, lastHeight = 0, fromEnd = 0;
+    const anchor = () => {
+      const v = list();
+      if (!v) return;
+      // Keep the distance from the end, which survives the browser clamping scrollTop.
+      if (v === last && v.clientHeight !== lastHeight) v.scrollTop = v.scrollHeight - v.clientHeight - fromEnd;
+      last = v; lastHeight = v.clientHeight; fromEnd = Math.max(0, v.scrollHeight - v.scrollTop - v.clientHeight);
+    };
+    const update = () => {
+      if (vv) setKeyboard(vv.scale > 1.01 ? 0 : Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop)));
+    };
+    const observer = new ResizeObserver(anchor);
+    observer.observe(section);
+    if (wrap.current) observer.observe(wrap.current, { box: 'border-box' });
+    section.addEventListener('scroll', anchor, { capture: true, passive: true });
+    vv?.addEventListener('resize', update);
+    vv?.addEventListener('scroll', update);
+    anchor(); update();
+    return () => {
+      observer.disconnect();
+      section.removeEventListener('scroll', anchor, { capture: true });
+      vv?.removeEventListener('resize', update);
+      vv?.removeEventListener('scroll', update);
+    };
+  }, []);
+  useEffect(() => {
+    // Files dragged over the conversation: a drop zone over the whole pane.
+    const section = wrap.current?.closest<HTMLElement>('.conversation');
+    if (!section) return;
+    setDropTarget(section);
+    let depth = 0;
+    const files = (e: DragEvent) => !!e.dataTransfer && [...e.dataTransfer.types].includes('Files');
+    const enter = (e: DragEvent) => { if (!files(e)) return; e.preventDefault(); depth++; setDragging(true); };
+    const over = (e: DragEvent) => { if (!files(e)) return; e.preventDefault(); e.dataTransfer!.dropEffect = 'copy'; };
+    const leave = (e: DragEvent) => { if (!files(e)) return; depth = Math.max(0, depth - 1); if (!depth) setDragging(false); };
+    const drop = (e: DragEvent) => {
+      if (!files(e)) return;
+      e.preventDefault(); depth = 0; setDragging(false);
+      addFilesRef.current([...e.dataTransfer!.files]);
+    };
+    section.addEventListener('dragenter', enter);
+    section.addEventListener('dragover', over);
+    section.addEventListener('dragleave', leave);
+    section.addEventListener('drop', drop);
+    return () => {
+      section.removeEventListener('dragenter', enter);
+      section.removeEventListener('dragover', over);
+      section.removeEventListener('dragleave', leave);
+      section.removeEventListener('drop', drop);
+    };
+  }, []);
+  const canAttach = !!(caps.image || caps.video || caps.document);
+  /** Adds files to the tray. Files that cannot be sent stay in it with the reason, so nothing vanishes unexplained. */
+  const addFiles = (files: File[], sticker = false) => {
+    if (!files.length) return;
+    if (!available.current || submitting.current || waiting.current || editing) return;
+    if (voice || recording) { onError('אפשר לשלוח את ההקלטה או למחוק אותה, ואז לצרף קבצים.'); return; }
+    const room = TRAY_LIMIT - items.length;
+    if (room <= 0) { onError(`אפשר לצרף עד ${TRAY_LIMIT} קבצים בכל פעם.`); return; }
+    if (files.length > room) onError(`אפשר לצרף עד ${TRAY_LIMIT} קבצים בכל פעם. צירפנו את ${room} הראשונים.`);
+    const added = files.slice(0, room).map((file): TrayItem => {
+      const kind = file.type.startsWith('image/') ? 'image' : file.type.startsWith('video/') ? 'video' : 'document';
+      const error = file.size > maxMedia ? `גדול מ־${limitLabel}`
+        : !file.size ? 'הקובץ ריק'
+        : sticker ? (caps.sticker ? undefined : 'אי אפשר לשלוח מדבקות כאן')
+        : !caps[kind] && !(kind !== 'document' && caps.document) ? 'אי אפשר לשלוח קובץ כזה כאן' : undefined;
+      return { key: newId(), file, sticker, clientId: newId(), error };
+    });
+    setItems(previous => [...previous, ...added]);
+    setQueueNote('');
+    id.current = newId();
+  };
+  addFilesRef.current = addFiles;
+  const removeItem = (key: string) => {
+    const at = items.findIndex(i => i.key === key);
+    setItems(previous => previous.filter(i => i.key !== key));
+    id.current = newId();
+    // Keyboard users stay in the tray: focus the next file, or the text box when it is empty.
+    requestAnimationFrame(() => {
+      const buttons = tray.current?.querySelectorAll<HTMLButtonElement>('.composer-tray__remove');
+      (buttons?.[Math.min(at, buttons.length - 1)] ?? input.current)?.focus();
+    });
+  };
   const availableStickers = [...new Map(messages.filter(m => m.groupId === group && m.kind === 'sticker' && !m.deleted && m.mediaId)
     .map(m => [m.mediaId!, { id: m.mediaId!, url: `/api/groups/${encodeURIComponent(group)}/media/${encodeURIComponent(m.mediaId!)}`, label: m.text || `מדבקה מאת ${m.sender}` }])).values()];
   const chooseSticker = async (mediaId: string) => {
@@ -157,83 +325,160 @@ export function Composer({
     const controller = new AbortController();
     stickerRequest.current?.abort(); stickerRequest.current = controller;
     setEmojiOpen(false); setBusy(true); onBusyChange(true);
+    let chosen: File | null = null;
     try {
-      const chosen = await loadStickerFile(availableStickers.find(s => s.id === mediaId)!, maxMedia, controller.signal);
-      if (!mounted.current || controller.signal.aborted) return;
-      setFile(chosen); setVoice(null); setSticker(true); id.current = newId();
+      chosen = await loadStickerFile(availableStickers.find(s => s.id === mediaId)!, maxMedia, controller.signal);
     } catch (e) {
       if (mounted.current && !controller.signal.aborted) onError(e);
     } finally { if (mounted.current && stickerRequest.current === controller) { setBusy(false); onBusyChange(false); } }
+    if (chosen && mounted.current && !controller.signal.aborted) addFiles([chosen], true);
   };
-  const clearDraft = () => {
-    setText(''); setFile(null); setVoice(null); setSticker(false);
-    uncertain.current = false; setSendUncertain(false); lastAttempt.current = null; id.current = newId();
+  /** After a send, files that could not be sent stay in the tray with their reason. */
+  const clearDraft = (keepRejected = false) => {
+    setText(''); setItems(previous => keepRejected ? previous.filter(i => i.error) : []); setVoice(null); setMissing([]); setQueueNote('');
+    replyRestore.current = undefined;
+    uncertain.current = false; unsure.current = null;
+    setSendUncertain(false); lastAttempt.current = null; id.current = newId();
+    pending(null);
+  };
+  /** The state follows a settled message (drafts.settleSend has already updated the stored draft). */
+  const follow = (part: SendPart, outcome: SendOutcome, note?: string) => {
+    if (!mounted.current) return;
+    // What an unmount right now would keep, before React renders the change.
+    const sentPart = outcome === 'sent' ? part.part : null, l = latest.current;
+    latest.current = { items: l.items.filter(i => i.key !== sentPart), voice: sentPart === 'voice' ? null : l.voice, note: note ?? l.note };
+    if (note !== undefined) setQueueNote(note);
+    if (outcome === 'unknown') {
+      uncertain.current = true; unsure.current = part;
+      setSendUncertain(true); setEmojiOpen(false); setAttachOpen(false);
+    } else if (unsure.current?.clientId === part.clientId) {
+      uncertain.current = false; unsure.current = null; setSendUncertain(false);
+    }
+    if (outcome === 'sent') {
+      setItems(previous => previous.filter(i => i.key !== part.part));
+      if (part.part === 'voice') setVoice(null);
+      if (part.carriesText) {
+        setText(''); clearReply(); replyRestore.current = undefined; id.current = newId(); lastAttempt.current = null;
+      }
+      if (!part.part) setMissing([]);
+    }
+    if (waiting.current) {
+      // The send belonged to a composer that has gone: this one only learns how it ended.
+      waiting.current = false; setBusy(false); onBusyChange(uncertain.current);
+      if (outcome === 'sent') onSent();
+    }
+  };
+  followRef.current = follow;
+  /** The uncertain message arrived, or the child gave it up: it leaves the draft. */
+  const settleUncertain = () => {
+    if (unsure.current) settleSend(userId, group, unsure.current, 'sent', '');
   };
   const checkSend = async () => {
     if (!uncertain.current || submitting.current || busy || !enabled || suspended) return;
     submitting.current = true; setBusy(true); onBusyChange(true);
     try {
-      const result = await api<{ state: string }>(`${path}/outgoing/${encodeURIComponent(id.current)}`);
-      if (!mounted.current) return;
-      if (result.state === 'confirmed') { clearDraft(); celebrate(); onSent(); }
-      else if (result.state === 'failed') { uncertain.current = false; setSendUncertain(false); }
+      const checking = unsure.current!;
+      const result = await api<{ state: string }>(`${path}/outgoing/${encodeURIComponent(checking.clientId)}`);
+      // Settled even if the child has left the chat, so the draft never offers it again.
+      if (result.state === 'confirmed') { settleSend(userId, group, checking, 'sent', ''); if (mounted.current) { celebrate(); onSent(); } }
+      else if (result.state === 'failed') settleSend(userId, group, checking, 'not_sent');
       // Missing records cannot prove non-submission (for example after forgetting
       // a conversation). Neither an absent record nor an unknown result retries.
     } catch (e) { if (mounted.current) onError(e); }
     finally { submitting.current = false; if (mounted.current) { setBusy(false); onBusyChange(uncertain.current); } }
   };
+  /** Only from the confirmation dialog: the child accepts that the message may arrive twice. */
+  const resendAnyway = () => {
+    if (!uncertain.current || submitting.current) return;
+    const part = unsure.current?.part ?? '';
+    setConfirmResend(false);
+    uncertain.current = false; unsure.current = null;
+    setSendUncertain(false); pending(null);
+    // A new identity: the server would refuse to submit the old one again while its outcome is unknown.
+    id.current = newId(); lastAttempt.current = null;
+    if (part && part !== 'text' && part !== 'voice') setItems(previous => previous.map(i => i.key === part ? { ...i, clientId: newId() } : i));
+    setResendTick(n => n + 1);
+  };
   const send = async (e?: React.FormEvent) => {
     e?.preventDefault();
-    if (submitting.current || uncertain.current || busy || !available.current || recording || (!text.trim() && !file && !voice)) return;
-    if (!editing) {
-      const previous = lastAttempt.current, draft = { text, replyId: reply?.id, file, voice, sticker };
-      // Every payload change gets a new identity after proven non-submission,
-      // including quote/attachment dismissal and replacement recordings.
-      if (previous?.id === id.current && (previous.text !== text || previous.replyId !== draft.replyId ||
-        previous.file !== file || previous.voice !== voice || previous.sticker !== sticker)) id.current = newId();
-      lastAttempt.current = { id: id.current, ...draft };
-    }
-    submitting.current = true; setBusy(true); onBusyChange(true);
-    // Only a request that left the browser can have an unknown outcome.
-    let requested = false;
-    try {
-      if (editing) {
-        requested = true;
+    const ready = items.filter(i => !i.error);
+    if (submitting.current || waiting.current || uncertain.current || busy || !available.current || recording || (!text.trim() && !ready.length && !voice)) return;
+    if (editing) {
+      submitting.current = true; setBusy(true); onBusyChange(true);
+      try {
         await api(`${path}/messages/${encodeURIComponent(editing.id)}`, 'PATCH', { text });
-      } else if (file || voice) {
-        const form = new FormData();
-        form.set('clientId', id.current);
-        form.set('text', text);
-        if (reply) form.set('replyId', reply.id);
-        if (sticker) form.set('sticker', 'true');
-        if (voice) {
-          form.set('voice', 'true');
-          form.set('file', voice.ogg, 'voice.ogg');
-        } else {
-          form.set('file', file!, file!.name);
-          const kind = sticker || caps.providerPreviews ? undefined : await attachmentPreviewKind(file!);
-          if (kind) form.set('preview', await makePreview(file!, kind), 'preview.jpg');
+        if (mounted.current) onSent(); // Clearing the edit restores the draft that was there before it.
+      } catch (error) { if (mounted.current) onError(error); }
+      finally { submitting.current = false; if (mounted.current) { setBusy(false); onBusyChange(false); } }
+      return;
+    }
+    const first = voice ? null : ready[0]?.key ?? null;
+    const previous = lastAttempt.current, draft = { text, replyId: reply?.id, first, voice };
+    // Every payload change gets a new identity after proven non-submission,
+    // including quote/attachment dismissal and replacement recordings.
+    if (previous?.id === id.current && (previous.text !== text || previous.replyId !== draft.replyId ||
+      previous.first !== first || previous.voice !== voice)) id.current = newId();
+    lastAttempt.current = { id: id.current, ...draft };
+    // One message for text or a recording; otherwise one per file, the text going with the first.
+    const queue: (TrayItem | 'text' | 'voice')[] = voice ? ['voice'] : ready.length ? ready : ['text'];
+    submitting.current = true; setBusy(true); onBusyChange(true);
+    let sent = 0, current: SendPart | null = null;
+    // Leaving the chat stops the queue after the message in flight; the rest wait in the tray.
+    const left = () => `נשלחו ${sent} מתוך ${queue.length}. השאר מחכים כאן.`;
+    try {
+      for (const next of queue) {
+        const carriesText = sent === 0;
+        const part: SendPart = {
+          clientId: carriesText ? id.current : (next as TrayItem).clientId,
+          part: typeof next === 'string' ? next : next.key, carriesText,
+          ...(typeof next === 'string' ? {} : { file: { name: next.file.name, size: next.file.size } }),
+        };
+        if (queue.length > 1) setProgress({ sent, total: queue.length });
+        let route = '/messages', body: unknown = { clientId: part.clientId, text, replyId: reply?.id };
+        if (next !== 'text') {
+          const form = new FormData();
+          form.set('clientId', part.clientId);
+          form.set('text', carriesText ? text : '');
+          if (carriesText && reply) form.set('replyId', reply.id);
+          if (next === 'voice') {
+            form.set('voice', 'true');
+            form.set('file', voice!.ogg, 'voice.ogg');
+          } else {
+            if (next.sticker) form.set('sticker', 'true');
+            form.set('file', next.file, next.file.name);
+            const kind = next.sticker || caps.providerPreviews ? undefined : await attachmentPreviewKind(next.file);
+            if (kind) form.set('preview', await makePreview(next.file, kind), 'preview.jpg');
+          }
+          route = '/media'; body = form;
         }
-        requested = true;
-        await api(path + '/media', 'POST', form);
-      } else {
-        requested = true;
-        await api(path + '/messages', 'POST', { clientId: id.current, text, replyId: reply?.id });
+        if (!mounted.current) { if (sent) noteSend(userId, group, left()); return; }
+        // Only a request that left the browser can have an unknown outcome.
+        current = part;
+        beginSend(userId, group, part);
+        await api(path + route, 'POST', body);
+        current = null; sent++;
+        const more = sent < queue.length;
+        settleSend(userId, group, part, 'sent', !mounted.current && more ? left() : undefined);
+        if (!mounted.current) return;
       }
-      if (!mounted.current) return;
-      clearDraft();
-      if (!editing) celebrate();
+      clearDraft(true);
+      celebrate();
       onSent();
     } catch (e) {
+      const unknown = !!current && (e as { sendOutcome?: string }).sendOutcome !== 'not_submitted';
+      const note = queue.length < 2 ? undefined : sent
+        ? `נשלחו ${sent} מתוך ${queue.length}. ${unknown ? 'לא ברור אם הבא בתור נשלח.' : 'השאר מחכים כאן.'}`
+        : unknown ? '' : 'שום קובץ עוד לא נשלח. הקבצים מחכים כאן.';
+      // Settled whether or not the child is still in this chat.
+      if (current) settleSend(userId, group, current, unknown ? 'unknown' : 'not_sent', note);
+      else if (note !== undefined && mounted.current) setQueueNote(note);
       if (mounted.current) {
-        if (!editing && requested && (e as { sendOutcome?: string }).sendOutcome !== 'not_submitted') {
-          uncertain.current = true; setSendUncertain(true); setEmojiOpen(false); setAttachOpen(false);
-        }
+        if (sent) onSent();
         onError(e);
       }
     } finally {
       submitting.current = false;
-      if (mounted.current) { setBusy(false); onBusyChange(uncertain.current); }
+      if (mounted.current) { setProgress(null); setBusy(false); onBusyChange(uncertain.current); }
     }
   };
   const stopRecording = () => {
@@ -242,7 +487,7 @@ export function Composer({
     setRecording(false);
   };
   const record = async () => {
-    if (!available.current || submitting.current || uncertain.current || recordPending) return;
+    if (!available.current || submitting.current || waiting.current || uncertain.current || recordPending) return;
     const support = voiceSupport(window);
     if (support !== 'supported') {
       onError(VOICE_SUPPORT_MESSAGE[support]);
@@ -295,239 +540,275 @@ export function Composer({
       );
     } finally { if (mounted.current) setRecordPending(false); }
   };
+  const ready = items.filter(i => !i.error);
+  const hasPayload = !!text.trim() || !!ready.length || !!voice;
+  const unsurePart = unsure.current?.part ?? '';
+  const canResend = unsurePart === 'text' ? !!text.trim()
+    : unsurePart === 'voice' ? !!voice
+    : !!unsurePart && items.some(i => i.key === unsurePart);
+  const clock = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  const draftShown = !!userId && !editing && (!!text.trim() || !!items.length);
+  const pickFiles = (sticker: boolean) => {
+    fileIsSticker.current = sticker;
+    const el = fileInput.current;
+    if (!el) return;
+    el.accept = sticker ? '.webp,image/webp' : '*/*';
+    el.multiple = !sticker;
+    el.click();
+  };
   return (
-    <div className="composer-wrap" hidden={suspended}>
+    <div className="composer-wrap" hidden={suspended} ref={wrap} data-keyboard={keyboard ? 'open' : undefined}
+      style={keyboard ? ({ '--keyboard-inset': keyboard + 'px' } as React.CSSProperties) : undefined}>
       <ChatCelebration burst={burst} />
-      <fieldset disabled={sendUncertain} style={{ display: 'contents' }}>
-      {reply && !editing && (
-        <div className="reply-preview">
-          <Reply size={18} />
-          <div>
-            <b>בתשובה ל־{reply.sender}</b>
-            <span>{reply.text || 'קובץ מצורף'}</span>
+      {dragging && dropTarget && createPortal(
+        <div className="composer-drop" aria-hidden="true"><Upload /><span>שחררו כאן כדי לצרף</span></div>, dropTarget)}
+      <fieldset disabled={sendUncertain} className="composer-fields">
+        {editing ? (
+          <div className="composer-bar">
+            <span className="composer-bar__icon" aria-hidden="true"><Pencil /></span>
+            <div className="composer-quote">
+              <b>עריכת הודעה</b>
+              <span>השינוי יופיע אצל כולם בשיחה.</span>
+            </div>
+            <IconButton label="ביטול העריכה" disabled={busy} onClick={clearEditing}><X /></IconButton>
           </div>
-          <IconButton label="ביטול מענה" disabled={busy} onClick={clearReply}>
-            <X size={17} />
-          </IconButton>
-        </div>
-      )}
-      {editing && (
-        <div className="reply-preview">
-          <Pencil size={18} />
-          <b>עריכת הודעה</b>
-          <IconButton
-            label="ביטול עריכה"
-            disabled={busy}
-            onClick={() => {
-              clearEditing();
-              setText('');
-            }}
-          >
-            <X size={17} />
-          </IconButton>
-        </div>
-      )}
-      {file && (
-        <div className="attachment-preview">
-          {stickerPreview ? <img src={stickerPreview} alt="תצוגה מקדימה של המדבקה לפני שליחה" width={72} height={72} style={{ objectFit: 'contain' }} /> : <Paperclip size={18} />}
-          {file.name}
-          <span>{(file.size / 1024 ** 2).toFixed(1)} MB</span>
-          <IconButton label="הסרת קובץ" disabled={busy} onClick={() => { setFile(null); setSticker(false); }}>
-            <X size={17} />
-          </IconButton>
-        </div>
-      )}
-      {voice && (
-        <div className="attachment-preview">
-          <Mic size={18} />
-          <audio controls src={preview} />
-          <IconButton label="מחיקת הקלטה" disabled={busy} onClick={() => setVoice(null)}>
-            <Trash2 size={18} />
-          </IconButton>
-        </div>
-      )}
-      {emojiOpen && <EmojiStickerPicker recentEmojis={recentEmojis}
-        favoriteStickerIds={favoriteStickerIds}
-        onFavoriteStickerToggle={id => setFavoriteStickerIds(previous => previous.includes(id) ? previous.filter(value => value !== id) : [...previous, id].slice(-100))}
-        onClose={() => setEmojiOpen(false)}
-        onEmoji={emoji => {
-          if (!enabled || busy || voice) return;
-          const inserted = insertEmoji(text, emoji, input.current?.selectionStart ?? null, input.current?.selectionEnd ?? null);
-          if (inserted.text.length > 12000) return;
-          setText(inserted.text); setRecentEmojis(previous => rememberEmoji(previous, emoji));
-          id.current = newId(); setEmojiOpen(false);
-          requestAnimationFrame(() => { input.current?.focus(); input.current?.setSelectionRange(inserted.caret, inserted.caret); });
-        }}
-        stickers={!editing && caps.sticker ? availableStickers : []}
-        onSticker={!editing && caps.sticker ? item => void chooseSticker(item.id) : undefined}
-        onUploadSticker={!editing && caps.sticker ? () => {
-          if (!enabled || busy) return;
-          fileIsSticker.current = true; if (fileInput.current) fileInput.current.accept = '.webp';
-          fileInput.current?.click(); setEmojiOpen(false);
-        } : undefined} />}
-      {attachOpen && (
-        <div className="composer-popover attach-menu">
-          {(caps.image || caps.video || caps.document) && (
-            <button
-              onClick={() => {
-                fileIsSticker.current = false;
-                if (fileInput.current) fileInput.current.accept = '*/*';
-                fileInput.current?.click();
-                setAttachOpen(false);
-              }}
-            >
-              <Paperclip size={19} />
-              תמונה, סרטון או מסמך
-            </button>
-          )}
-          {caps.sticker && (
-            <button
-              onClick={() => {
-                fileIsSticker.current = true;
-                if (fileInput.current) fileInput.current.accept = '.webp';
-                fileInput.current?.click();
-                setAttachOpen(false);
-              }}
-            >
-              <Sticker size={19} />
-              מדבקה מקובץ WebP
-            </button>
-          )}
-          <small>עד {Math.round(maxMedia / 1024 ** 2)} MB לקובץ</small>
-        </div>
-      )}
-      <input
-        type="file"
-        hidden
-        ref={fileInput}
-        accept="*/*"
-        onChange={(e) => {
-          const f = e.target.files?.[0];
-          if (f) {
-            if (f.size > maxMedia) onError('הקובץ גדול מהמותר. בחרו קובץ קטן יותר.');
-            else {
-              setFile(f);
-              setSticker(fileIsSticker.current);
-              setVoice(null);
-              id.current = newId();
-            }
-          }
-          e.target.value = '';
-          e.target.accept = '*/*';
-        }}
-      />
-      <form className="composer" onSubmit={send}>
-        {recording ? (
-          <div className="recording">
-            <span className="recording-dot" />
-            מקליטים{' '}
-            <b dir="ltr">
-              {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')}
-            </b>
-            <span className="waveform">▂ ▆ ▃ █ ▅ ▂ ▇ ▃</span>
-            <IconButton
-              label="ביטול הקלטה"
-              onClick={() => {
-                cancelRecord.current = true;
-                stopRecording();
-              }}
-            >
-              <Trash2 size={20} />
-            </IconButton>
-            <button type="button" className="stop-record" onClick={stopRecording}>
-              <Square size={15} />
-              סיום
-            </button>
+        ) : reply && (
+          <div className="composer-bar">
+            <div className="composer-quote">
+              <b>תשובה ל־{reply.sender}</b>
+              <span>{reply.text || 'קובץ מצורף'}</span>
+            </div>
+            <IconButton label="ביטול התשובה" disabled={busy} onClick={() => { replyRestore.current = undefined; clearReply(); }}><X /></IconButton>
           </div>
-        ) : (
-          <>
-            <IconButton
-              label="אימוג׳ים"
-              disabled={!enabled || busy}
-              onClick={() => {
-                setEmojiOpen(!emojiOpen);
-                setAttachOpen(false);
-              }}
-            >
-              <Smile size={23} />
-            </IconButton>
-            <textarea
-              ref={input}
-              aria-label={editing ? 'עריכת ההודעה' : 'כתיבת הודעה'}
-              dir="auto"
-              rows={1}
-              placeholder={enabled ? 'משהו קטן לשתף…' : 'ממתינים לחיבור…'}
-              maxLength={12000}
-              disabled={!enabled || busy || !!voice}
-              value={text}
-              onChange={(e) => {
-                setText(e.target.value);
-                id.current = newId();
-                e.target.style.height = 'auto';
-                e.target.style.height = Math.min(130, e.target.scrollHeight) + 'px';
-                if (caps.typing && Date.now() - typingAt.current > 4000) {
-                  typingAt.current = Date.now();
-                  void api(path + '/typing', 'POST', { active: !!e.target.value }).catch(() => {});
-                }
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                  e.preventDefault();
-                  void send();
-                }
-              }}
-            />
-            {!editing && (caps.image || caps.video || caps.document || caps.sticker) && (
+        )}
+        {!editing && missing.length > 0 && (
+          <div className="composer-note composer-note--missing">
+            <span>הקבצים לא נשמרים אחרי רענון. צריך לצרף שוב: {missing.map(f => f.name).join(', ')}</span>
+            <Button variant="quiet" onClick={() => setMissing([])}>הבנתי</Button>
+          </div>
+        )}
+        {!editing && items.length > 0 && (
+          <ul className="composer-tray" ref={tray} aria-label={`קבצים מצורפים: ${items.length}`}>
+            {items.map(item => <TrayEntry key={item.key} item={item} unsure={sendUncertain && unsurePart === item.key} sizeLabel={sizeLabel} disabled={busy} onRemove={() => removeItem(item.key)} />)}
+          </ul>
+        )}
+        {!editing && voice && !recording && (
+          <div className="composer-voice">
+            <Mic aria-hidden="true" />
+            <audio controls src={preview} aria-label="הקלטה לפני שליחה" />
+            <IconButton label="מחיקת ההקלטה" disabled={busy} onClick={() => setVoice(null)}><Trash2 /></IconButton>
+          </div>
+        )}
+        {waiting.current && busy && <p className="composer-note" role="status">ההודעה הקודמת עוד בדרך. אפשר יהיה לשלוח כשנדע שהגיעה.</p>}
+        {progress && <p className="composer-note" role="status">שולחים {progress.sent + 1} מתוך {progress.total}…</p>}
+        {queueNote && !progress && <p className="composer-note" role="status">{queueNote}</p>}
+        {emojiOpen && <EmojiStickerPicker recentEmojis={recentEmojis}
+          favoriteStickerIds={favoriteStickerIds}
+          onFavoriteStickerToggle={id => setFavoriteStickerIds(previous => previous.includes(id) ? previous.filter(value => value !== id) : [...previous, id].slice(-100))}
+          onClose={() => setEmojiOpen(false)}
+          onEmoji={emoji => {
+            if (!enabled || busy || voice) return;
+            const inserted = insertEmoji(text, emoji, input.current?.selectionStart ?? null, input.current?.selectionEnd ?? null);
+            if (inserted.text.length > 12000) return;
+            setText(inserted.text); setRecentEmojis(previous => rememberEmoji(previous, emoji));
+            id.current = newId(); setEmojiOpen(false);
+            requestAnimationFrame(() => { input.current?.focus(); input.current?.setSelectionRange(inserted.caret, inserted.caret); });
+          }}
+          stickers={!editing && caps.sticker ? availableStickers : []}
+          onSticker={!editing && caps.sticker ? item => void chooseSticker(item.id) : undefined}
+          onUploadSticker={!editing && caps.sticker ? () => {
+            if (!enabled || busy) return;
+            setEmojiOpen(false); pickFiles(true);
+          } : undefined} />}
+        <Menu open={attachOpen} onClose={() => setAttachOpen(false)} anchor={attachButton} label="צירוף"
+          header={<p className="composer-limits">עד {limitLabel} לקובץ, עד {TRAY_LIMIT} קבצים בכל פעם. הודעה קולית עד {Math.round(VOICE_MAX_SECONDS / 60)} דקות.</p>}
+          items={[
+            ...(canAttach ? [{ id: 'files', label: 'תמונות, סרטונים או מסמכים', icon: <Paperclip />, onSelect: () => pickFiles(false) }] : []),
+            ...(caps.sticker ? [{ id: 'sticker', label: 'מדבקה מקובץ WebP', icon: <Sticker />, onSelect: () => pickFiles(true) }] : []),
+          ]} />
+        <input
+          type="file"
+          hidden
+          ref={fileInput}
+          accept="*/*"
+          multiple
+          onChange={(e) => {
+            const files = [...(e.target.files ?? [])];
+            addFiles(fileIsSticker.current ? files.slice(0, 1) : files, fileIsSticker.current);
+            e.target.value = '';
+            e.target.accept = '*/*';
+            e.target.multiple = true;
+            requestAnimationFrame(() => input.current?.focus());
+          }}
+        />
+        <form className="composer" onSubmit={send}>
+          {recording ? (
+            <div className="composer-recording" role="group" aria-label="הקלטה">
               <IconButton
-                label="צירוף קובץ"
-                disabled={!enabled || busy || !!voice}
+                label="ביטול ההקלטה"
                 onClick={() => {
-                  setAttachOpen(!attachOpen);
-                  setEmojiOpen(false);
+                  cancelRecord.current = true;
+                  stopRecording();
                 }}
               >
-                <Paperclip size={22} />
+                <Trash2 />
               </IconButton>
-            )}
-            {text.trim() || file || voice || editing ? (
-              <button
-                className="send-button"
-                aria-label={editing ? 'שמירת עריכה' : 'שליחת הודעה'}
-                disabled={busy || !enabled}
-              >
-                {busy ? (
-                  <LoaderCircle className="spin" size={21} />
-                ) : editing ? (
-                  <Check size={23} />
-                ) : (
-                  <Send size={21} />
+              <span className="composer-recording__dot" aria-hidden="true" />
+              <span className={'composer-recording__time' + (seconds >= VOICE_MAX_SECONDS - 10 ? ' is-near' : '')}>
+                <span className="sr-only">מקליטים, </span>
+                <bdi dir="ltr">{clock(seconds)}</bdi>
+                <span className="composer-recording__max"> / <bdi dir="ltr">{clock(VOICE_MAX_SECONDS)}</bdi></span>
+              </span>
+              <span className="composer-recording__bars" aria-hidden="true"><i /><i /><i /><i /><i /></span>
+              <IconButton variant="filled" label="סיום ההקלטה" onClick={stopRecording}><Square /></IconButton>
+            </div>
+          ) : (
+            <>
+              <div className="composer-box">
+                <IconButton
+                  label="אימוג׳י ומדבקות"
+                  disabled={!enabled || busy}
+                  pressed={emojiOpen}
+                  onClick={() => {
+                    setEmojiOpen(!emojiOpen);
+                    setAttachOpen(false);
+                  }}
+                >
+                  <Smile />
+                </IconButton>
+                <textarea
+                  ref={input}
+                  aria-label={editing ? 'עריכת ההודעה' : 'כתיבת הודעה'}
+                  dir="auto"
+                  rows={1}
+                  placeholder={enabled ? 'הודעה' : 'ממתינים לחיבור…'}
+                  maxLength={12000}
+                  disabled={!enabled || busy || !!voice}
+                  value={text}
+                  enterKeyHint={coarsePointer() ? 'enter' : 'send'}
+                  onChange={(e) => {
+                    setText(e.target.value);
+                    id.current = newId();
+                    if (caps.typing && Date.now() - typingAt.current > 4000) {
+                      typingAt.current = Date.now();
+                      void api(path + '/typing', 'POST', { active: !!e.target.value }).catch(() => {});
+                    }
+                  }}
+                  onPaste={(e) => {
+                    // A pasted image joins the tray; pasted text (even with a picture of it) stays text.
+                    const files = [...e.clipboardData.files];
+                    if (!files.length || e.clipboardData.getData('text/plain').trim() || editing) return;
+                    e.preventDefault();
+                    addFiles(files);
+                  }}
+                  onKeyDown={(e) => {
+                    // Keyboards: Enter sends and Shift+Enter is a new line. Touch: Enter is a new line.
+                    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && !coarsePointer()) {
+                      e.preventDefault();
+                      void send();
+                    }
+                  }}
+                />
+                {!editing && (canAttach || caps.sticker) && (
+                  <IconButton
+                    ref={attachButton}
+                    label="צירוף קבצים"
+                    aria-haspopup="menu"
+                    aria-expanded={attachOpen}
+                    disabled={!enabled || busy || !!voice}
+                    onClick={() => {
+                      setAttachOpen(!attachOpen);
+                      setEmojiOpen(false);
+                    }}
+                  >
+                    <Paperclip />
+                  </IconButton>
                 )}
-              </button>
-            ) : caps.audio ? (
-              <IconButton
-                className="mic-button"
-                label="הקלטת הודעה קולית"
-                disabled={!enabled || busy}
-                onClick={() => void record()}
-              >
-                <Mic size={23} />
-              </IconButton>
-            ) : null}
-          </>
-        )}
-      </form>
+              </div>
+              {hasPayload || editing || !caps.audio ? (
+                <IconButton
+                  type="submit"
+                  variant="filled"
+                  className="send-button"
+                  label={editing ? 'שמירת העריכה' : ready.length > 1 ? `שליחת ${ready.length} קבצים` : 'שליחה'}
+                  disabled={busy || !enabled || !hasPayload}
+                >
+                  {busy ? <Spinner /> : editing ? <Check /> : <SendHorizontal className="flip" />}
+                </IconButton>
+              ) : (
+                <IconButton
+                  variant="filled"
+                  className="mic-button"
+                  label={recordPending ? 'מבקשים גישה למיקרופון' : `הקלטת הודעה קולית, עד ${Math.round(VOICE_MAX_SECONDS / 60)} דקות`}
+                  disabled={!enabled || busy || recordPending}
+                  onClick={() => void record()}
+                >
+                  {recordPending ? <Spinner /> : <Mic />}
+                </IconButton>
+              )}
+            </>
+          )}
+        </form>
       </fieldset>
-      {sendUncertain && <div className="send-resolution" role="status">
-        <p>ייתכן שההודעה נשלחה. הטיוטה נשמרה, ולא נשלח אותה שוב בלי אישור שלא הוגשה.</p>
-        <button type="button" disabled={busy || !enabled} onClick={() => void checkSend()}>בדיקת מצב השליחה</button>
-        <button type="button" disabled={busy} onClick={() => { clearDraft(); clearReply(); clearEditing(); onBusyChange(false); }}>סגירת הטיוטה בלי לשלוח שוב</button>
-      </div>}
-      <div className="composer-foot">
-        <span>אפשר פשוט להיות בקשר.</span>
-        <span>
-          <LockKeyhole size={10} /> נועלים כשיוצאים
-        </span>
+      {sendUncertain && (
+        <Banner tone="warning" live="polite" className="composer-uncertain" title="לא ברור אם ההודעה נשלחה"
+          action={<div className="composer-uncertain__actions">
+            <Button variant="secondary" loading={busy} disabled={!enabled} onClick={() => void checkSend()}>לבדוק שוב</Button>
+            {canResend && <Button variant="quiet" disabled={busy || !enabled} onClick={() => setConfirmResend(true)}>שליחה מחדש בכל זאת</Button>}
+            <Button variant="quiet" disabled={busy} onClick={() => { settleUncertain(); clearEditing(); onBusyChange(false); }}>סגירה בלי לשלוח שוב</Button>
+          </div>}>
+          ייתכן שהיא כבר הגיעה. הטיוטה שמורה, והיא לא תישלח שוב בלי אישור שלך.
+        </Banner>
+      )}
+      <Dialog open={confirmResend} onClose={() => setConfirmResend(false)} title="לשלוח שוב בכל זאת?"
+        actions={<>
+          <Button onClick={() => setConfirmResend(false)}>ביטול</Button>
+          <Button variant="primary" onClick={resendAnyway}>שליחה מחדש</Button>
+        </>}>
+        <ul>
+          <li>אם ההודעה כבר הגיעה, היא תופיע בשיחה פעמיים.</li>
+          <li>אפשר קודם ללחוץ על ״לבדוק שוב״.</li>
+        </ul>
+      </Dialog>
+      <div className="composer-hint">
+        <span>{draftShown ? 'הטיוטה נשמרת לשיחה הזו' : ''}</span>
+        <span className="composer-hint__keys"><bdi><kbd>Enter</kbd></bdi> שולח, <bdi><kbd>Shift+Enter</kbd></bdi> שורה חדשה</span>
       </div>
     </div>
+  );
+}
+
+/** Touch screens: Enter adds a line, and the hint about keys is not shown. */
+function coarsePointer() {
+  return typeof matchMedia === 'function' && matchMedia('(hover: none) and (pointer: coarse)').matches;
+}
+
+/** One tray file: a 72px thumbnail for images, a chip with name and size otherwise, or the reason it cannot be sent. */
+function TrayEntry({ item, unsure, sizeLabel, disabled, onRemove }: { item: TrayItem; unsure: boolean; sizeLabel: (bytes: number) => string; disabled: boolean; onRemove: () => void }) {
+  const [thumb, setThumb] = useState('');
+  // A file that may already have arrived is never shown as an ordinary file waiting to go.
+  const image = !item.error && !unsure && /^image\/(png|jpeg|webp|gif)$/.test(item.file.type);
+  useEffect(() => {
+    if (!image) return;
+    const url = URL.createObjectURL(item.file);
+    setThumb(url);
+    return () => URL.revokeObjectURL(url);
+  }, [item.file, image]);
+  const name = item.sticker ? 'מדבקה' : item.file.name;
+  return (
+    <li className={'composer-tray__item' + (image ? ' is-thumb' : '') + (item.error ? ' is-error' : '') + (unsure ? ' is-unsure' : '')}>
+      {image ? (
+        thumb ? <img src={thumb} alt={name} /> : <span className="composer-tray__ph" aria-hidden="true" />
+      ) : (
+        <>
+          <FileText aria-hidden="true" />
+          <span className="composer-tray__text">
+            <span className="composer-tray__name"><bdi>{name}</bdi></span>
+            <small>{item.error ? <><X aria-hidden="true" /> {item.error}</> : unsure ? 'לא ברור אם נשלח' : sizeLabel(item.file.size)}</small>
+          </span>
+        </>
+      )}
+      <IconButton className="composer-tray__remove" label={`הסרת ${name}`} disabled={disabled} onClick={onRemove}><X /></IconButton>
+    </li>
   );
 }
