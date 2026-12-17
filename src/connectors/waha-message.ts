@@ -4,10 +4,10 @@ import { restrictedContent } from './message-retention.js';
 import { reactionTime } from './message-updates.js';
 import { normalizeInteractive } from './interactive-content.js';
 import { normalizeSharedContent } from './shared-content.js';
-import type { Incoming } from './types.js';
+import type { Incoming, Mention } from './types.js';
 
 export const providerId = (id: string) => id.replace(/@s\.whatsapp\.net$/, '@c.us');
-const localId = (id: string) => id.replace(/@c\.us$/, '@s.whatsapp.net');
+export const localId = (id: string) => id.replace(/@c\.us$/, '@s.whatsapp.net');
 const content = z.record(z.string(), z.unknown());
 export const envelope = z.object({
   id: z.string(),
@@ -18,7 +18,7 @@ export const envelope = z.object({
   participant: z.string().nullish(),
   ack: z.number().nullish(),
   replyTo: z.object({ id: z.string().nullish() }).nullish(),
-  media: z.object({ url: z.string().nullish() }).nullish(),
+  media: z.object({ url: z.string().nullish(), error: z.unknown().optional() }).nullish(),
   _data: z.object({
     Info: z.object({ ID: z.string().min(1).max(180), Chat: z.string(), PushName: z.string().nullish(),
       Sender: z.string().nullish(), SenderAlt: z.string().nullish(), IsFromMe: z.boolean().optional() }),
@@ -45,6 +45,27 @@ function unwrap(body: Envelope['_data']['Message']) {
     body = inner.data.message;
   }
   return body;
+}
+/** whatsmeow encodes uint64 as a JSON number; protojson would use a string. */
+const length = z.union([z.number().int().nonnegative(), z.string().regex(/^[0-9]{1,15}$/).transform(Number)]);
+/** The size the sender declared for the file, if any. */
+export function declaredSize(row: Envelope) {
+  const body = unwrap(row._data.Message);
+  for (const [field] of mediaTypes) {
+    const file = z.object({ fileLength: length }).safeParse(body[field + 'Message']);
+    if (file.success) return file.data.fileLength;
+  }
+}
+/** Accounts mentioned in a message. GOWS keeps whatsmeow's Go JSON names
+ * (`stanzaID`, `remoteJID`, `mentionedJID`), not protobuf's `mentionedJid`. */
+export function mentionedIds(row: Envelope) {
+  const body = unwrap(row._data.Message);
+  const ids = new Set<string>();
+  for (const value of Object.values(body)) {
+    const context = z.object({ contextInfo: z.object({ mentionedJID: z.array(z.string()) }) }).safeParse(value);
+    if (context.success) for (const id of context.data.contextInfo.mentionedJID.slice(0, 32)) ids.add(id);
+  }
+  return [...ids].map((id) => bareId(localId(id))!).filter((id) => conversationKind(id) === 'direct');
 }
 const mediaTypes = [['image', 'image'], ['video', 'video'], ['ptv', 'video'], ['document', 'document'],
   ['audio', 'audio'], ['sticker', 'sticker']] as const;
@@ -169,9 +190,37 @@ export function messageChange(value: unknown): { message: Incoming; author: Enve
     emoji: reaction.data.text || '', time: reactionTime(reaction.data.senderTimestampMS, time) } } };
 }
 /** One person may appear under a phone number or a LID, with or without a device suffix. */
-const bareId = (id?: string | null) => id?.replace(/(?:\.\d+)?(?::\d+)?@/, '@') || undefined;
+export const bareId = (id?: string | null) => id?.replace(/(?:\.\d+)?(?::\d+)?@/, '@') || undefined;
 export function sameAuthor(a: Envelope['_data']['Info'], b: Envelope['_data']['Info']) {
   if (a.IsFromMe && b.IsFromMe) return true;
   const ids = [bareId(a.Sender), bareId(a.SenderAlt)].filter(Boolean);
   return ids.includes(bareId(b.Sender)) || ids.includes(bareId(b.SenderAlt) ?? '');
+}
+
+/** A display name fit to replace a mention: never a number, so a mention cannot
+ * reveal a phone number that the text did not already contain. */
+export function displayName(name?: string | null) {
+  const clean = name?.replace(/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').trim().slice(0, 64);
+  if (!clean || /^[+\d\s().-]*$/.test(clean) || clean.includes('@')) return;
+  return clean;
+}
+/** Replace `@<user>` tokens of mentioned accounts with `@<name>`; unknown ones stay as written. */
+export function resolveMentions(text: string, ids: string[], name: (id: string) => string | undefined) {
+  const names = new Map<string, string>();
+  for (const id of ids) {
+    const user = id.split('@')[0], found = displayName(name(id));
+    if (found && /^[0-9]+$/.test(user) && !names.has(user)) names.set(user, found);
+  }
+  if (!names.size) return { text };
+  const mentions: Mention[] = [];
+  let out = '', last = 0;
+  for (const match of text.matchAll(/@([0-9]{1,32})(?![0-9])/g)) {
+    const shown = names.get(match[1]);
+    if (!shown) continue;
+    out += text.slice(last, match.index);
+    mentions.push({ start: out.length, length: shown.length + 1, name: shown });
+    out += '@' + shown;
+    last = match.index + match[0].length;
+  }
+  return mentions.length ? { text: out + text.slice(last), mentions } : { text };
 }

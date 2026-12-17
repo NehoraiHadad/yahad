@@ -37,7 +37,12 @@ export interface ChatGroup {
   id: string;
   title: string;
 }
+/** A resolved mention in `text`: `text.slice(start, start + length)` is `@` + name. */
+export interface Mention { start: number; length: number; name: string }
+/** Result of looking up one phone number; nothing is sent to that person. */
+export type DirectLookup = { exists: false } | { exists: true; id: string; title: string };
 export interface Incoming {
+  mentions?: Mention[];
   pollContext?: PollContext;
   pollVote?: EncryptedPollVote;
   restricted?: boolean;
@@ -171,6 +176,8 @@ export interface Connector {
   history(group: string, oldest: StoredMessage | undefined): Promise<string | void | { processed: number }>;
   historyAnchor?(group: string, message: StoredMessage): boolean;
   approved?(group: string): Promise<void>;
+  /** Canonical private chat for a phone number (digits, optional +). Does not add it to the catalog. */
+  lookupDirect?(phone: string): Promise<DirectLookup>;
 }
 export interface HistoryNotice {
   batchId?: string;

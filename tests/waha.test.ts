@@ -504,3 +504,322 @@ test('ticks follow every group member, private receipts follow either identity, 
   assert.equal(photo.statusCode, 404);
   assert.deepEqual(f.data.actions.at(-1), { method: 'PICTURE', target: allowed });
 });
+
+// ---- Private chats, names, mentions and media (unit level, synthetic provider only) ----
+import Fastify from 'fastify';
+import { WahaConnector } from '../src/connectors/waha.js';
+import { WahaApi, controlTimeout, mediaDownloadTimeout, sendTimeout } from '../src/connectors/waha-api.js';
+import { WahaDirectory, directoryLimits } from '../src/connectors/waha-directory.js';
+import { displayName, resolveMentions } from '../src/connectors/waha-message.js';
+import { MediaUnavailable } from '../src/connectors/media-failure.js';
+import { SendNotSubmittedError } from '../src/send-outcome.js';
+import type { ConnectorHooks, Incoming, StoredMessage } from '../src/connectors/types.js';
+
+type Call = { path: string; method: string; body?: unknown; timeout?: number };
+function fakeApi(answer: (path: string, method: string, body?: unknown) => unknown) {
+  const calls: Call[] = [];
+  const api = {
+    calls,
+    messages: (g: string) => 'default/chats/' + g + '/messages',
+    async json(path: string, method = 'GET', body?: unknown, timeout?: number) {
+      calls.push({ path, method, body, timeout });
+      const value = await answer(path, method, body);
+      if (value instanceof Error) throw value;
+      return value;
+    },
+  };
+  return api;
+}
+const chatList = (rows: object[]) => (path: string) => {
+  const offset = Number(/offset=(\d+)/.exec(path)?.[1] ?? 0), limit = Number(/limit=(\d+)/.exec(path)?.[1] ?? 0);
+  return rows.slice(offset, offset + limit);
+};
+function fakeHooks(known: Set<string> = new Set()) {
+  const auth = new Map<string, string>();
+  const stored = new Map<string, StoredMessage>();
+  const log = { incoming: [] as Incoming[], updates: [] as { g: string; id: string; patch: Partial<StoredMessage> }[],
+    direct: [] as { id: string; title: string }[][], authSets: [] as [string, string | null][] };
+  const hooks: ConnectorHooks = {
+    allowed: (g) => known.has(g),
+    incoming: async (m) => { log.incoming.push(m); },
+    state: () => {},
+    update: (g, id, patch) => {
+      log.updates.push({ g, id, patch });
+      const m = stored.get(g + '/' + id);
+      if (m) stored.set(g + '/' + id, { ...m, ...patch });
+    },
+    typing: () => {},
+    authGet: (k) => auth.get(k),
+    authSet: (k, v) => { log.authSets.push([k, v]); if (v === null) auth.delete(k); else auth.set(k, v); },
+    authBatch: () => {},
+    getMessage: (g, id) => stored.get(g + '/' + id),
+    discoverDirect: (chats) => { log.direct.push(chats); for (const c of chats) known.add(c.id); },
+    maxMedia: 1000,
+  };
+  return { hooks, auth, stored, log, known };
+}
+function connectorWith(api: object, h: ReturnType<typeof fakeHooks>) {
+  const c = new WahaConnector(h.hooks, { url: 'http://127.0.0.1:9', apiKey: 'k' }, () => []);
+  const inner = c as unknown as { api: object; state: string; self: string[]; directory: WahaDirectory };
+  inner.api = api;
+  inner.directory = new WahaDirectory(api as WahaApi, (id) => h.hooks.allowed(id));
+  inner.state = 'connected';
+  inner.self = ['11@c.us', '900@lid'];
+  return c as unknown as Pick<WahaConnector, 'send' | 'stop' | 'wake' | 'lookupDirect'> & {
+    admit(row: unknown, history?: boolean): Promise<void>; catchUp(): Promise<void>; applyChanges(): Promise<void>;
+  };
+}
+
+test('private chats come from the provider list, named address book, push name, then number, without duplicates', async () => {
+  const known = new Set(['555@lid']);
+  const rows = [
+    { id: '120363001@g.us', name: 'A group' },
+    { id: '972500000001@c.us', name: '972500000001', conversationTimestamp: 1700000000 },
+    { id: '201@lid', name: 'Chat name only' },
+    { id: '972500000002@c.us', name: null },
+    { id: '555@lid', name: null },
+    { id: '777@lid', name: null },
+    { id: '972500000077@c.us', name: null },
+    { id: 'status@broadcast', name: 'Status' },
+  ];
+  const api = fakeApi((path) => {
+    if (path.startsWith('default/chats?')) return chatList(rows)(path);
+    if (path === 'default/lids/' + encodeURIComponent('201@lid')) return { lid: '201@lid', pn: null };
+    if (path === 'default/lids/' + encodeURIComponent('555@lid')) return { lid: '555@lid', pn: '972500000005@c.us' };
+    if (path === 'default/lids/' + encodeURIComponent('777@lid')) return { lid: '777@lid', pn: '972500000077@c.us' };
+    if (path.startsWith('contacts/all?')) return [
+      { id: '972500000001@c.us', name: 'Grandma', pushname: 'Savta' },
+      { id: '972500000002@c.us', name: null, pushname: 'Push only' },
+      { id: '972500000009@c.us', name: 'No chat with me', pushname: null },
+    ];
+    return new Error('unexpected ' + path);
+  });
+  const dir = new WahaDirectory(api as unknown as WahaApi, (id) => known.has(id));
+  const found = await dir.discover();
+  for (const c of found) known.add(c.id);
+  assert.deepEqual(found.map((c) => [c.id, c.title]), [
+    ['972500000001@s.whatsapp.net', 'Grandma'],
+    ['201@lid', 'Chat name only'],
+    ['972500000002@s.whatsapp.net', 'Push only'],
+    // Granted under its LID: the id never changes even though its number is now known.
+    ['555@lid', '+972500000005'],
+    // The same person listed under both identities is offered once, by number.
+    ['972500000077@s.whatsapp.net', '+972500000077'],
+  ]);
+  assert.equal(found[0].lastMessageTime, 1700000000_000);
+  assert.ok(!JSON.stringify(found).includes('No chat with me'));
+  assert.ok(api.calls.every((c) => c.method === 'GET' && !/overview|picture/.test(c.path)));
+  // The next minute reads one page only, offers nothing unchanged, and does not reload contacts.
+  api.calls.length = 0;
+  assert.deepEqual(await dir.discover(), []);
+  assert.deepEqual(api.calls.map((c) => c.path.split('?')[0]), ['default/chats']);
+});
+
+test('a catalog pass is bounded however many chats and LIDs the account has', async () => {
+  const rows = Array.from({ length: 5000 }, (_, n) => ({ id: (1000 + n) + '@lid', name: 'Person ' + n }));
+  const api = fakeApi((path) => path.startsWith('default/chats?') ? chatList(rows)(path)
+    : path.startsWith('default/lids/') ? { lid: null, pn: null } : []);
+  const dir = new WahaDirectory(api as unknown as WahaApi, () => false);
+  const found = await dir.discover();
+  assert.equal(found.length, directoryLimits.fullPages * directoryLimits.page);
+  assert.equal(api.calls.filter((c) => c.path.startsWith('default/chats?')).length, directoryLimits.fullPages);
+  assert.equal(api.calls.filter((c) => c.path.startsWith('default/lids/')).length, directoryLimits.lidLookups);
+  assert.ok(api.calls.filter((c) => c.path.startsWith('contacts/all')).length <= directoryLimits.contactPages);
+});
+
+test('messages under the other identity of a known private chat stay in that chat', async () => {
+  const h = fakeHooks(new Set(['972500000003@s.whatsapp.net']));
+  const c = connectorWith(fakeApi(() => []), h);
+  const row = message('dm1', 'Hello', '333@lid');
+  Object.assign(row._data.Info, { Sender: '333@lid', SenderAlt: '972500000003@s.whatsapp.net', PushName: 'Friend' });
+  await c.admit(row);
+  assert.equal(h.log.direct.length, 0);
+  assert.equal(h.log.incoming[0]?.groupId, '972500000003@s.whatsapp.net');
+  // An unknown person is offered once, by push name, under the identity the message used.
+  const other = message('dm2', 'Hi', '444@lid');
+  Object.assign(other._data.Info, { Sender: '444@lid', PushName: 'New friend' });
+  await c.admit(other);
+  assert.deepEqual(h.log.direct[0], [{ id: '444@lid', title: 'New friend', kind: 'direct' }]);
+});
+
+test('a phone number lookup returns the canonical chat and sends nothing', async () => {
+  const known = new Set<string>();
+  const api = fakeApi((path) => {
+    const phone = /phone=(\d+)/.exec(path)?.[1];
+    if (phone === '972500000004') return { numberExists: true, chatId: '972500000004@c.us', pn: '972500000004@c.us' };
+    if (phone === '972500000006') return { numberExists: true, chatId: '606@lid', pn: '972500000006@c.us' };
+    if (phone === '972500000008') return { numberExists: false, chatId: null };
+    return new Error('WAHA HTTP 503');
+  });
+  const h = fakeHooks(known);
+  const c = connectorWith(api, h);
+  assert.deepEqual(await c.lookupDirect('+972 50-000-0004'),
+    { exists: true, id: '972500000004@s.whatsapp.net', title: '+972500000004' });
+  assert.deepEqual(await c.lookupDirect('972500000008'), { exists: false });
+  // A chat the family already holds under the LID keeps that id.
+  known.add('606@lid');
+  assert.equal((await c.lookupDirect('972500000006')).exists && (await c.lookupDirect('972500000006') as { id: string }).id, '606@lid');
+  await assert.rejects(c.lookupDirect('12'), /Invalid phone/);
+  await assert.rejects(c.lookupDirect('972500000004; DROP'), /Invalid phone/);
+  await assert.rejects(c.lookupDirect('972500000010'), /503/);
+  assert.ok(api.calls.every((x) => x.method === 'GET' && x.path.startsWith('contacts/check-exists?session=default&phone=')));
+  // The lookup alone adds nothing to the catalog.
+  assert.equal(h.log.direct.length, 0);
+  (c as unknown as { state: string }).state = 'reconnecting';
+  await assert.rejects(c.lookupDirect('972500000004'), /not connected/);
+});
+
+test('mentions show names from contacts and push names, never a number the text did not hold', async () => {
+  assert.deepEqual(resolveMentions('hi @123 and @1234', ['123@lid'], () => 'Dana'),
+    { text: 'hi @Dana and @1234', mentions: [{ start: 3, length: 5, name: 'Dana' }] });
+  assert.deepEqual(resolveMentions('hi @123', ['123@lid'], () => '+972 50 000'), { text: 'hi @123' });
+  assert.equal(displayName('\u202eEvil\u202c'), 'Evil');
+  assert.equal(displayName('a@b'), undefined);
+  const contacts: Record<string, object> = {
+    '972500000000@s.whatsapp.net': { id: '972500000000@c.us', name: 'Aunt', pushname: 'A' },
+    '55@lid': new Error('WAHA HTTP 404'),
+  };
+  const api = Object.assign(fakeApi((path) => {
+    const id = decodeURIComponent(/contactId=([^&]+)/.exec(path)?.[1] ?? '');
+    return contacts[id] ?? { id, name: null, pushname: null };
+  }), { participants: async () => [{ id: '123@lid', phoneNumber: '972500000000@c.us' }, { id: '55@lid' }] });
+  const h = fakeHooks(new Set([allowed]));
+  const c = connectorWith(api, h);
+  const text = 'Ask @123 and @55 and @900, not @777';
+  const row = message('m1', text, allowed, now(), { extendedTextMessage: { text,
+    contextInfo: { mentionedJID: ['123@lid', '55@lid', '900@lid', '777@lid', '88@lid'] } } });
+  await c.admit(row);
+  const got = h.log.incoming[0];
+  // 123@lid is the participant whose number has an address-book name; ourselves and unknowns keep the token.
+  assert.equal(got.text, 'Ask @Aunt and @55 and @900, not @777');
+  assert.deepEqual(got.mentions, [{ start: 4, length: 5, name: 'Aunt' }]);
+  assert.doesNotMatch(got.text, /972/);
+  // Unknown names are remembered: a second message makes no new lookup.
+  const lookups = api.calls.length;
+  await c.admit(message('m2', text, allowed, now(), { extendedTextMessage: { text, contextInfo: { mentionedJID: ['55@lid'] } } }));
+  assert.equal(api.calls.length, lookups);
+  // A mention resolved from a push name seen on an earlier message.
+  const seen = message('m3', 'Yo', allowed);
+  Object.assign(seen._data.Info, { Sender: '88@lid', PushName: 'Noa' });
+  await c.admit(seen);
+  await c.admit(message('m4', 'cc @88', allowed, now(), { extendedTextMessage: { text: 'cc @88', contextInfo: { mentionedJID: ['88@lid'] } } }));
+  assert.equal(h.log.incoming.at(-1)?.text, 'cc @Noa');
+});
+
+test('the cursor is written only when it advances; receipts for one message are written once per pass', async () => {
+  const rows = [message('c1', 'One', allowed, 1700000000)];
+  const api = Object.assign(fakeApi((path) => path.startsWith('default/chats/all/messages') ? rows : []),
+    { participants: async () => Array.from({ length: 300 }, (_, n) => ({ id: (5000 + n) + '@lid' })) });
+  const h = fakeHooks(new Set([allowed]));
+  const c = connectorWith(api, h);
+  h.auth.set('waha:cursor', '1700000000');
+  await c.catchUp();
+  await c.catchUp();
+  assert.equal(h.log.authSets.filter(([k]) => k === 'waha:cursor').length, 0);
+  rows.push(message('c2', 'Two', allowed, 1700000100));
+  await c.catchUp();
+  assert.deepEqual(h.log.authSets.filter(([k]) => k === 'waha:cursor'), [['waha:cursor', '1700000100']]);
+
+  h.stored.set(allowed + '/mine', { id: 'mine', groupId: allowed, fromMe: true, sender: 'אני', time: 1, kind: 'text',
+    text: 'x', status: 'sent', reactions: {} });
+  for (let n = 0; n < 300; n++)
+    c.wake({ event: 'message.ack.group', payload: { id: 'true_' + allowed + '_mine_x', fromMe: true, ack: 3,
+      _data: { Chat: allowed, Sender: (5000 + n) + '@lid' } } });
+  await c.applyChanges();
+  await c.stop();
+  assert.equal(h.log.updates.length, 1);
+  assert.equal(h.log.updates[0].patch.status, 'read');
+  assert.equal(Object.keys(h.log.updates[0].patch.groupReceipts!).length, 300);
+});
+
+test('a timed-out send stays unknown and is not retried; media sends get a size-based limit', async () => {
+  assert.equal(controlTimeout, 8000);
+  assert.ok(mediaDownloadTimeout > controlTimeout);
+  assert.ok(sendTimeout(16 << 20) > sendTimeout(10_000) && sendTimeout(10_000) > controlTimeout);
+  assert.equal(sendTimeout(1 << 30), 600_000);
+  const timeout = Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' });
+  const api = fakeApi(() => timeout);
+  const h = fakeHooks(new Set([allowed]));
+  const c = connectorWith(api, h);
+  const error = await c.send({ groupId: allowed, id: 'S1', text: 'hi', kind: 'image', bytes: Buffer.alloc(200_000), mime: 'image/jpeg' })
+    .then(() => undefined, (e: unknown) => e);
+  assert.ok(error instanceof Error && !(error instanceof SendNotSubmittedError));
+  assert.equal(api.calls.length, 1);
+  assert.equal(api.calls[0].timeout, sendTimeout(200_000));
+  await c.send({ groupId: allowed, id: 'S2', text: 'hi', kind: 'text' }).catch(() => undefined);
+  assert.equal(api.calls[1].timeout, undefined);
+  await c.stop();
+  // The real client gives up at its limit rather than waiting on a provider that never answers.
+  const silent = Fastify();
+  silent.post('/api/sendText', () => new Promise(() => {}));
+  const url = await silent.listen({ host: '127.0.0.1', port: 0 });
+  try {
+    await assert.rejects(new WahaApi({ url, apiKey: 'k' }).json('sendText', 'POST', {}, 200), /timeout|abort/i);
+  } finally {
+    silent.server.closeAllConnections();
+    await silent.close();
+  }
+});
+
+test('media too large or proven gone is permanent; any other failure stays transient', async () => {
+  const provider = Fastify();
+  let media: Record<string, unknown> = {};
+  let file = Buffer.alloc(10);
+  const big = message('big', '', allowed, now(), { imageMessage: { mimetype: 'image/jpeg', fileLength: 5_000_000 } });
+  const small = message('small', '', allowed, now(), { imageMessage: { mimetype: 'image/jpeg', fileLength: '10' } });
+  let downloads = 0;
+  provider.get('/api/default/chats/:chat/messages/:id', async () => { downloads++; return { ...small, media }; });
+  provider.get('/api/files/default/small.jpg', async () => file);
+  const url = await provider.listen({ host: '127.0.0.1', port: 0 });
+  try {
+    const api = new WahaApi({ url, apiKey: 'k' });
+    const reason = (e: unknown) => e instanceof MediaUnavailable ? e.reason : 'transient';
+    const fetchOf = (row: typeof small, max = 1000) => api.media(envelope.parse(row), max).then(() => 'ok', reason);
+    assert.equal(await fetchOf(big), 'too-large');
+    assert.equal(downloads, 0);
+    media = { url: null, error: { code: 5, nonRetriable: true, details: 'x' } };
+    assert.equal(await fetchOf(small), 'gone');
+    for (const error of [{ code: 14 }, { code: 5 }, { code: 7, nonRetriable: true }, undefined]) {
+      media = { url: null, error };
+      assert.equal(await fetchOf(small), 'transient');
+    }
+    media = { url: url + '/api/files/default/small.jpg' };
+    assert.equal(await fetchOf(small), 'ok');
+    // A file larger than its declaration is cut off as it arrives.
+    file = Buffer.alloc(2000);
+    assert.equal(await fetchOf(small), 'too-large');
+  } finally {
+    await provider.close();
+  }
+});
+function now() { return Math.floor(Date.now() / 1000); }
+
+test('a quiet private chat appears for the parent by name, and for a child only once granted', async (t) => {
+  const f = await fixture();
+  t.after(() => f.close());
+  f.data.chats.push({ id: '972500000011@c.us', name: null, conversationTimestamp: 1700000000 }, { id: '311@lid', name: null });
+  f.data.contacts.push({ id: '972500000011@c.us', name: 'Grandpa', pushname: 'G' }, { id: '972500000012@c.us', name: 'Only a contact' });
+  f.data.lids['311@lid'] = '972500000013@c.us';
+  const call = (who: typeof f.parent, method: 'GET' | 'PUT' | 'POST', path: string, payload?: object) =>
+    f.app.inject({ url: '/api/' + path, method, payload,
+      headers: { cookie: 'sid=' + who.sid, origin: f.config.origin, 'x-csrf-token': who.csrf } });
+  await call(f.parent, 'POST', 'parent/connect');
+  const catalog = async () => (await call(f.parent, 'GET', 'parent/overview')).json().groups as { id: string; title: string; kind: string }[];
+  await until(async () => (await catalog()).some((c) => c.kind === 'direct'));
+  const direct = (await catalog()).filter((c) => c.kind === 'direct').map((c) => [c.id, c.title]).sort();
+  // A new chat listed under a LID whose number is known is offered under the number.
+  assert.deepEqual(direct, [['972500000011@s.whatsapp.net', 'Grandpa'], ['972500000013@s.whatsapp.net', '+972500000013']]);
+  // A later message under that LID joins the same chat instead of creating a second one.
+  const lidRow = message('viaLid', 'Via LID', '311@lid');
+  Object.assign(lidRow._data.Info, { Sender: '311@lid' });
+  f.data.rows.push(lidRow);
+  await f.hook();
+  await until(() => !!f.store.getMessage(f.family.familyId, '972500000013@s.whatsapp.net', 'viaLid'));
+  assert.ok(!(await catalog()).some((c) => c.id === '311@lid'));
+  assert.deepEqual((await call(f.child, 'GET', 'groups')).json(), []);
+  assert.equal((await call(f.parent, 'PUT', 'parent/grant', { childId: f.family.childId, groupId: '972500000011@s.whatsapp.net', allowed: true })).statusCode, 200);
+  const visible = (await call(f.child, 'GET', 'groups')).json() as { id: string; title: string }[];
+  assert.deepEqual(visible.map((c) => [c.id, c.title]), [['972500000011@s.whatsapp.net', 'Grandpa']]);
+  assert.ok(f.data.listed.filter((x) => x === 'contacts').length <= 10);
+  assert.ok(!f.data.actions.some((a) => a.method === 'PICTURE'));
+});
