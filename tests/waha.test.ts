@@ -825,14 +825,20 @@ test('a quiet private chat appears for the parent by name, and for a child only 
 test('a deletion never waits in the change queue, and the queue stays bounded', async () => {
   const h = fakeHooks(new Set([allowed]));
   const c = connectorWith(fakeApi(() => []), h);
-  for (let n = 0; n < 1500; n++)
-    c.wake({ event: 'message.revoked', payload: { ...message('r' + n, '', allowed), revokedMessageId: 'gone' + n } });
+  const revoke = (id: string) => c.wake({ event: 'message.revoked', payload: { ...message('r' + id, '', allowed), revokedMessageId: id } });
+  for (let n = 0; n < 1500; n++) {
+    h.stored.set(allowed + '/gone' + n, { id: 'gone' + n, groupId: allowed, fromMe: false, sender: 'x', time: 1, kind: 'text', text: 'x', status: 'sent', reactions: {} });
+    revoke('gone' + n);
+  }
   await delay(0);
   assert.equal(h.log.incoming.filter((m: any) => m.deleted).length, 1500, 'applied without a pass, before any account check');
   assert.equal((c as any).changes.length, 0);
-  // A private chat not recognized yet waits, behind everything else that is given up first.
-  const unknown = '99999@lid';
-  c.wake({ event: 'message.revoked', payload: { ...message('u', '', unknown), revokedMessageId: 'private' } });
+  // One for a message that has not arrived writes nothing before the account is checked, and
+  // is given up last. Under another account's session it is not even kept.
+  (c as any).state = 'conflict'; revoke('foreign');
+  assert.equal((c as any).changes.length, 0);
+  (c as any).state = 'reconnecting'; revoke('unseen');
+  assert.equal(h.log.incoming.length, 1500);
   for (let n = 0; n < 1500; n++)
     c.wake({ event: 'message.ack.group', payload: { id: 'true_' + allowed + '_mine_x', fromMe: true, ack: 3, _data: { Chat: allowed, Sender: n + '@lid' } } });
   assert.equal((c as any).changes.length, 1000);

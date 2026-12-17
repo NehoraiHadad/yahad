@@ -161,11 +161,12 @@ export class WahaConnector implements Connector {
     // Most receipts concern chats that were never granted, or our own reading.
     if (!receipt && receiptEvents.some((name) => name === (event as { event?: unknown } | undefined)?.event)) return;
     if (receipt && !receipt.chats.some((g) => this.hooks.allowed(g))) return;
-    if (change?.message.deleted && this.hooks.allowed(this.directory.knownAs(change.message.groupId) ?? change.message.groupId)) {
-      // Needs nothing from the provider, and is stored even before its original arrives. At once,
-      // so neither an outage nor a full queue can lose it: nothing would announce it again.
+    if (change?.message.deleted && this.stored(change.message)) {
+      // The very message it names is here, so this needs neither the provider nor an account
+      // check. At once, so neither an outage nor a full queue can lose it: nothing would announce
+      // it again. One whose original has not arrived waits for the account check like the rest.
       void this.applyChange(change).catch(() => this.hold({ kind: 'deletion', apply: () => this.applyChange(change), attempts: 0 }));
-    } else if (change || receipt) {
+    } else if ((change || receipt) && this.state !== 'conflict') {
       const kind = !change ? 'receipt' : change.message.deleted ? 'deletion' : change.message.edited ? 'edit' : 'reaction';
       this.hold({ kind, apply: () => change ? this.applyChange(change) : this.applyReceipt(receipt!), attempts: 0 });
     }
@@ -176,8 +177,12 @@ export class WahaConnector implements Connector {
       this.schedule(100);
     }
   }
+  private stored({ groupId, id }: { groupId: string; id: string }) {
+    const g = this.directory.knownAs(groupId) ?? groupId;
+    return this.hooks.allowed(g) && !!this.hooks.getMessage(g, id);
+  }
   /** Queues a change for the next pass. A full queue gives up its oldest receipt first, then
-   * reactions, edits, and last a deletion (here only for a private chat not yet recognized). */
+   * reactions, edits, and last a deletion (here only of a message that has not arrived). */
   private hold(change: QueuedChange) {
     this.changes.push(change);
     if (this.changes.length <= 1000) return;
