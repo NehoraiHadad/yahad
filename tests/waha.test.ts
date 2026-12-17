@@ -823,3 +823,25 @@ test('a quiet private chat appears for the parent by name, and for a child only 
   assert.ok(f.data.listed.filter((x) => x === 'contacts').length <= 10);
   assert.ok(!f.data.actions.some((a) => a.method === 'PICTURE'));
 });
+
+test('a full change queue gives up receipts, never a deletion', async () => {
+  const h = fakeHooks(new Set([allowed]));
+  const c = connectorWith(fakeApi(() => []), h);
+  h.stored.set(allowed + '/gone', { id: 'gone', groupId: allowed, fromMe: false, sender: 'x', time: 1, kind: 'text', text: 'secret', status: 'sent', reactions: {} });
+  c.wake({ event: 'message.revoked', payload: { ...message('r1', '', allowed), revokedMessageId: 'gone' } });
+  for (let n = 0; n < 1500; n++)
+    c.wake({ event: 'message.ack.group', payload: { id: 'true_' + allowed + '_mine_x', fromMe: true, ack: 3, _data: { Chat: allowed, Sender: n + '@lid' } } });
+  assert.ok((c as any).changes.length <= 1000);
+  await c.applyChanges(); await c.stop();
+  assert.ok(h.log.incoming.some((m: any) => m.id === 'gone' && m.deleted));
+});
+
+test('a reaction is stopped when access ends while the original is looked up', async () => {
+  const api = fakeApi(() => ({}));
+  (api as any).message = async () => ({ id: 'false_' + allowed + '_m1' });
+  const c = connectorWith(api, fakeHooks(new Set([allowed])));
+  (c as any).state = 'connected';
+  await assert.rejects((c as any).react(allowed, { id: 'm1' } as any, '💚', () => { throw new Error('revoked'); }), /revoked/);
+  assert.equal(api.calls.filter((x: any) => x.path === 'reaction').length, 0);
+  await c.stop();
+});

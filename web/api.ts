@@ -55,6 +55,10 @@ async function request(path: string, method: string, body: unknown, headers: Rec
     method,
     headers: {
       ...(method === 'GET' ? {} : { 'X-CSRF-Token': csrf }),
+      // The account this page shows. Another window may have signed in as someone else and
+      // replaced the shared cookie: the server then refuses instead of answering for them.
+      // /me is how the page learns who is signed in now.
+      ...(viewerId && path !== '/me' ? { 'X-Yahad-Account': viewerId } : {}),
       ...(body && !form ? { 'Content-Type': 'application/json' } : {}),
       ...headers,
     },
@@ -101,6 +105,7 @@ export async function api<T = any>(path: string, method = 'GET', body?: unknown,
     } catch {}
     if (ref !== undefined && !refPattern.test(ref)) ref = undefined;
     if (res.status === 401 && path !== '/login') window.dispatchEvent(new Event('session-expired'));
+    if (error === 'ACCOUNT_CHANGED') window.dispatchEvent(new Event('session-changed'));
     if (error.startsWith('USAGE_') && path !== '/usage/heartbeat') window.dispatchEvent(new Event('usage-required'));
     throw new ApiError(errorText(error, viewerRole), res.status, error, sendOutcome, ref);
   }

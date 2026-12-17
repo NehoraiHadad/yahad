@@ -170,7 +170,8 @@ export interface Connector {
   groups(): Promise<ChatGroup[]>;
   groupPhoto?(group: string): Promise<import("../group-photos.js").GroupPhoto | undefined>;
   send(message: Outgoing): Promise<Incoming>;
-  react(group: string, message: StoredMessage, emoji: string): Promise<void>;
+  /** `beforeSend` runs immediately before provider submission and throws to stop it. */
+  react(group: string, message: StoredMessage, emoji: string, beforeSend?: () => void): Promise<void>;
   edit(group: string, message: StoredMessage, text: string): Promise<void>;
   delete(group: string, message: StoredMessage): Promise<void>;
   presence(group: string, active: boolean): Promise<void>;

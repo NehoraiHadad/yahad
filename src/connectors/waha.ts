@@ -97,6 +97,7 @@ export async function stageWaha(config: WahaConfig, binding: string, phone: stri
   return { account };
 }
 
+type QueuedChange = { kind: 'deletion' | 'edit' | 'reaction' | 'receipt'; apply: () => Promise<boolean>; attempts: number };
 export class WahaConnector implements Connector {
   readonly capabilities = {
     reply: true,
@@ -123,7 +124,7 @@ export class WahaConnector implements Connector {
   private running?: Promise<void>;
   private again = false;
   /** Held until an account check succeeds: REST cannot supply a missed deletion later. */
-  private changes: { apply: () => Promise<boolean>; attempts: number }[] = [];
+  private changes: QueuedChange[] = [];
   private self: (string | undefined)[] = [];
   private members = new Map<string, { at: number; participants: Awaited<ReturnType<WahaApi['participants']>> }>();
   private binding = '';
@@ -161,14 +162,23 @@ export class WahaConnector implements Connector {
     if (!receipt && receiptEvents.some((name) => name === (event as { event?: unknown } | undefined)?.event)) return;
     if (receipt && !receipt.chats.some((g) => this.hooks.allowed(g))) return;
     if (change || receipt) {
-      this.changes.push({ apply: () => change ? this.applyChange(change) : this.applyReceipt(receipt!), attempts: 0 });
-      if (this.changes.length > 1000) this.changes.shift();
+      const kind = !change ? 'receipt' : change.message.deleted ? 'deletion' : change.message.edited ? 'edit' : 'reaction';
+      this.changes.push({ kind, apply: () => change ? this.applyChange(change) : this.applyReceipt(receipt!), attempts: 0 });
+      if (this.changes.length > 1000) this.dropLeastImportant();
     }
     if (this.again) return;
     if (this.running) this.again = true;
     else {
       this.again = true;
       this.schedule(100);
+    }
+  }
+  /** A full queue gives up its oldest receipt first, then reactions, then edits. A deletion
+   * always stays: nothing would announce it again, and the message would remain readable. */
+  private dropLeastImportant() {
+    for (const kind of ['receipt', 'reaction', 'edit'] as const) {
+      const at = this.changes.findIndex((item) => item.kind === kind);
+      if (at >= 0) { this.changes.splice(at, 1); return; }
     }
   }
   private schedule(ms: number) {
@@ -332,7 +342,7 @@ export class WahaConnector implements Connector {
         if (this.stopped) return;
         const done = await item.apply().catch(() => false);
         // The provider may list an original a moment after announcing its edit.
-        if (!done && ++item.attempts < 5) this.changes.push(item);
+        if (!done && (++item.attempts < 5 || item.kind === 'deletion')) this.changes.push(item);
       }
     } finally {
       const pending = this.receipts;
@@ -506,11 +516,12 @@ export class WahaConnector implements Connector {
     if (!m.fromMe || m.groupId !== g) throw new Error('Not our message');
     return this.api.messages(g) + '/' + encodeURIComponent('true_' + providerId(g) + '_' + m.id);
   }
-  async react(g: string, m: StoredMessage, emoji: string) {
+  async react(g: string, m: StoredMessage, emoji: string, beforeSend?: () => void) {
     this.requireConnected();
     // In a group, the provider needs the original sender, which only its full message ID carries.
     const { id } = await this.original(g, m.id);
     this.requireConnected();
+    beforeSend?.();
     await this.api.json('reaction', 'PUT', { session: 'default', messageId: id, reaction: emoji });
     const time = Date.now();
     await this.hooks.incoming({ id: m.id, groupId: g, fromMe: true, sender: 'אני', time, kind: 'text', text: '',

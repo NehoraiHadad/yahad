@@ -29,6 +29,7 @@ import type {
   StoredMessage,
   Capabilities,
 } from './connectors/types.js';
+const deliveryRank = (status: StoredMessage['status'] | undefined) => ['sent', 'delivered', 'read'].indexOf(status ?? 'unknown');
 export class AppError extends Error {
   /** `cause` is kept for the diagnostics report as a class name and storage kind only. */
   constructor(
@@ -529,7 +530,8 @@ export class ChatService {
       existing.status !== 'failed' &&
       !(existing.status === 'unknown' && confirmedSend(input.status)) &&
       (!input.fromMe || !!existing.raw || readOnlyKind(existing.kind) ||
-        (this.store.config.connector === 'waha' && existing.status === input.status));
+        // A page of history repeats "sent" after receipts have raised the stored status.
+        (this.store.config.connector === 'waha' && deliveryRank(existing.status) >= deliveryRank(input.status)));
     if (unchangedOtherwise && !repairMissingMedia && !upgradeUnsupported)
       return;
     // Only the media itself would change: a failed attempt writes its outcome, not the message.
@@ -574,9 +576,7 @@ export class ChatService {
           ? input.text.slice(0, 65536) + '\n[ההודעה קוצרה בגלל מגבלת גודל]'
           : input.text,
       status:
-        previous &&
-        ['sent', 'delivered', 'read'].indexOf(previous.status) >
-          ['sent', 'delivered', 'read'].indexOf(input.status || 'unknown')
+        previous && deliveryRank(previous.status) > deliveryRank(input.status)
           ? previous.status
           : input.status || 'unknown',
       groupReceipts: previous?.groupReceipts,

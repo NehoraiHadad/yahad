@@ -153,7 +153,8 @@ export class MockConnector implements Connector {
       status: 'sent',
     };
   }
-  async react(g: string, m: StoredMessage, emoji: string) {
+  async react(g: string, m: StoredMessage, emoji: string, beforeSend?: () => void) {
+    beforeSend?.();
     await this.hooks.incoming({
       id: randomUUID(),
       groupId: g,

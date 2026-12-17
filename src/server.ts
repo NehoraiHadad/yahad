@@ -164,6 +164,8 @@ export async function createApp(
     if (req.url === '/api/login' || req.url === '/api/setup' || req.url === '/api/setup/status') return;
     const s = store.session(req.cookies.sid || '');
     if (!s) throw new AppError(401, 'SIGN_IN_REQUIRED');
+    const account = req.headers['x-yahad-account'];
+    if (account !== undefined && account !== s.user.id) throw new AppError(409, 'ACCOUNT_CHANGED');
     req.session = s;
     if (!['GET', 'HEAD'].includes(req.method)) {
       // The origin is already accepted here; a token mismatch means this page holds the
@@ -748,7 +750,11 @@ export async function createApp(
         .object({ emoji: z.string().max(64).refine(validReaction) })
         .parse(req.body);
       rateSend(s);
-      await service.connector(s.user.familyId).react(g, m, emoji);
+      // The connector may wait before it submits; access is checked again at that moment.
+      await service.connector(s.user.familyId).react(g, m, emoji, () => {
+        current(s, g);
+        requireOriginal(s, getMessage(s, g, m.id));
+      });
       return { ok: true };
     },
   );

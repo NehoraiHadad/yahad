@@ -673,8 +673,10 @@ export class BaileysConnector implements Connector {
       }
     }
   }
-  async react(g: string, m: StoredMessage, emoji: string) {
-    await this.require().sendMessage(g, { react: { text: emoji, key: this.key(m) } });
+  async react(g: string, m: StoredMessage, emoji: string, beforeSend?: () => void) {
+    const socket = this.require();
+    beforeSend?.();
+    await socket.sendMessage(g, { react: { text: emoji, key: this.key(m) } });
   }
   async edit(g: string, m: StoredMessage, text: string) {
     await this.require().sendMessage(g, { text, edit: this.key(m), linkPreview: null });
