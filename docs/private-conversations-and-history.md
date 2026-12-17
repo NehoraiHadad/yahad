@@ -7,9 +7,19 @@ one-to-one chats as well as current groups. The legacy table and API names
 
 Only authenticated connector chat/history/message events discover direct chats.
 Contacts alone do not create chats. Broadcast/status/newsletter and device JIDs
-are excluded. Numeric phone and LID identities remain separate unless the
-provider supplies the same conversation ID; this change does not guess identity
-links or merge messages/grants across IDs.
+are excluded. Baileys keeps numeric phone and LID identities separate unless the
+provider supplies the same conversation ID.
+
+With WAHA, the provider's own chat list also discovers quiet one-to-one chats
+(bounded paging, no profile pictures), named from the address book, then the
+push name, then the phone number. A LID is linked to a phone number only when
+WAHA says so (its LID mapping, a message's Sender/SenderAlt, or group
+participants). The identity a family already knows is always kept, so a granted
+chat's ID never changes; a message under the other identity is stored in that
+chat. A new chat is offered under its phone number when it is known. Existing
+duplicate entries are not merged. A parent can also look up one number
+(`lookupDirect`, connector only for now) to get the canonical chat ID before any
+message exists; nothing is sent to that person and nothing is granted.
 
 Parents can access the known same-family catalog. Children start with no access
 to new chats and need explicit grants. Existing authorization, encryption,
