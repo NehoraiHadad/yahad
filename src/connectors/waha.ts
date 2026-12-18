@@ -446,12 +446,14 @@ export class WahaConnector implements Connector {
     return this.self.some((x) => !!x && bareId(localId(x)) === id);
   }
   /** Group members who can be mentioned, named from the directory. Members known only by a
-   * number are left out: a suggestion must never show one. The account itself is not listed. */
-  async members(g: string): Promise<ChatMember[]> {
+   * number are left out: a suggestion must never show one. The account itself is not listed.
+   * Suggestions may use a recent copy of the membership; a send asks for it `fresh`, so no one
+   * who has left the group can be mentioned. */
+  async members(g: string, fresh = false): Promise<ChatMember[]> {
     this.requireConnected();
     if (conversationKind(g) !== 'group') throw new Error('Not a group');
     const people: string[] = [];
-    for (const p of await this.participants(g)) {
+    for (const p of await this.participants(g, fresh)) {
       const id = bareId(localId(p.id)), phone = p.phoneNumber ? bareId(localId(p.phoneNumber)) : undefined;
       if (!id || conversationKind(id) !== 'direct') continue;
       if (phone) this.directory.link(id, phone);
@@ -541,9 +543,9 @@ export class WahaConnector implements Connector {
       return this.api.message(other, id);
     }
   }
-  private async participants(g: string) {
+  private async participants(g: string, fresh = false) {
     const known = this.participantCache.get(g);
-    if (known && Date.now() - known.at < 300_000) return known.participants;
+    if (!fresh && known && Date.now() - known.at < 300_000) return known.participants;
     const participants = await this.api.participants(g);
     this.participantCache.set(g, { at: Date.now(), participants });
     return participants;

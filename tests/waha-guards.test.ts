@@ -86,3 +86,25 @@ test('a session config update that fails is tried again after a wait, and never 
   await delay(300);
   assert.equal(f.data.updates.length, 1);
 });
+
+test('a mention is checked against the group as WAHA lists it at the send, not a recent copy', async (t) => {
+  const f = await fixture();
+  t.after(() => f.close());
+  f.data.contacts.push({ id: '972500000000@c.us', name: 'Aunt Dana' });
+  assert.equal((await request(f, f.parent, 'parent/connect', 'POST')).statusCode, 200);
+  await until(() => f.data.pulls > 0);
+  assert.equal((await request(f, f.parent, 'parent/grant', 'PUT', { childId: f.family.childId, groupId: allowed, allowed: true })).statusCode, 200);
+  const { members } = (await request(f, f.child, 'groups/' + allowed + '/members')).json() as { members: { token: string; name: string }[] };
+  assert.equal(members.length, 1);
+  const at = '@' + members[0].name, send = () => request(f, f.child, 'groups/' + allowed + '/messages', 'POST',
+    { clientId: crypto.randomUUID(), text: at + ' hi', mentions: [{ token: members[0].token, start: 0, length: at.length }] });
+  // While a member, the mention is sent.
+  assert.equal((await send()).statusCode, 200);
+  assert.equal(f.data.outbox.length, 1);
+  // The member leaves the group: a moment later they can no longer be mentioned.
+  f.data.participants = f.data.participants.filter((p) => p.id !== '123@lid');
+  const refused = await send();
+  assert.equal(refused.statusCode, 400);
+  assert.equal(refused.json().error, 'INVALID_MENTION');
+  assert.equal(f.data.outbox.length, 1);
+});

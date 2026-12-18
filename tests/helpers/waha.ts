@@ -63,6 +63,12 @@ export async function fixture(upgrade = false) {
     pageHold: null as Promise<void> | null,
     /** How many coming session updates (PUT) fail with 500. */
     updateFails: 0,
+    /** Every group's members, as GOWS lists them. */
+    participants: [
+      { id: '900@lid', pn: '11@c.us', role: 'admin' },
+      { id: '123@lid', pn: '972500000000@c.us', role: 'participant' },
+      { id: '55@lid', pn: '', role: 'participant' },
+    ],
     session: undefined as unknown,
     /** Synthetic private chats, contacts and LID pairs for the provider's lists. */
     chats: [] as { id: string; name?: string | null; conversationTimestamp?: number }[],
@@ -157,11 +163,7 @@ export async function fixture(upgrade = false) {
     const offset = Number(req.query.offset), limit = Number(req.query.limit);
     return data.contacts.slice(offset, offset + limit);
   });
-  provider.get('/api/default/groups/:id/participants/v2', async () => [
-    { id: '900@lid', pn: '11@c.us', role: 'admin' },
-    { id: '123@lid', pn: '972500000000@c.us', role: 'participant' },
-    { id: '55@lid', pn: '', role: 'participant' },
-  ]);
+  provider.get('/api/default/groups/:id/participants/v2', async () => data.participants);
   provider.get<{ Params: { chat: string } }>('/api/default/chats/:chat/picture', async (req) => {
     data.actions.push({ method: 'PICTURE', target: req.params.chat });
     return { url: data.picture };

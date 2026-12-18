@@ -206,8 +206,9 @@ export interface Connector {
   approved?(group: string): Promise<void>;
   /** Canonical private chat for a phone number (digits, optional +). Does not add it to the catalog. */
   lookupDirect?(phone: string): Promise<DirectLookup>;
-  /** Members of a group who can be mentioned, by display name only; never the account itself. */
-  members?(group: string): Promise<ChatMember[]>;
+  /** Members of a group who can be mentioned, by display name only; never the account itself.
+   * `fresh` reads the membership from the provider now (a send), not from a recent copy. */
+  members?(group: string, fresh?: boolean): Promise<ChatMember[]>;
   /** Forward a stored message of `from` to `to` under the new message `id`. `beforeSend` runs
    * immediately before provider submission and throws to stop it. A SendNotSubmittedError,
    * whenever thrown, proves that the provider did not send anything. */

@@ -555,15 +555,16 @@ export async function createApp(
   /** An opaque, per-chat reference to a member: it names no number and works only in this chat. */
   const memberToken = (f: string, g: string, id: string) =>
     createHmac('sha256', store.groupKey(f, g)).update('mention\n' + id).digest('base64url').slice(0, 22);
-  /** Who may be mentioned in a group the account may use, by token. */
-  const mentionMembers = async (s: Session, g: string) => {
+  /** Who may be mentioned in a group the account may use, by token. A send asks `fresh`:
+   * its mentions are checked against the membership as the provider reports it now. */
+  const mentionMembers = async (s: Session, g: string, fresh = false) => {
     group(s, g);
     capable(s, 'mentions');
     const c = service.connector(s.user.familyId);
     if (conversationKind(g) !== 'group' || !c.members) throw new AppError(400, 'INVALID_MENTION');
     if (service.states.get(s.user.familyId)?.state !== 'connected') throw new AppError(409, 'NOT_CONNECTED');
     let members;
-    try { members = await c.members(g); }
+    try { members = await c.members(g, fresh); }
     catch (error) { throw new AppError(502, 'MEMBERS_UNAVAILABLE', { cause: error }); }
     current(s, g);
     const f = s.user.familyId, byToken = new Map<string, { id: string; name: string; token: string }>();
@@ -769,7 +770,7 @@ export async function createApp(
   app.post<{ Params: { g: string } }>('/api/groups/:g/messages', async req => {
     const data = sendSchema.parse(req.body);
     // Members are read before the send starts: nothing awaits between its duplicate check and its pending row.
-    const members = data.mentions?.length ? await mentionMembers(req.session, req.params.g) : undefined;
+    const members = data.mentions?.length ? await mentionMembers(req.session, req.params.g, true) : undefined;
     return send(req.session, req.params.g, data, undefined, undefined, reportSend(req, req.params.g, data.clientId), undefined, members);
   });
   app.post<{ Params: { g: string } }>('/api/groups/:g/polls', async req => {
@@ -846,7 +847,7 @@ export async function createApp(
         if (!preview) throw new AppError(400, 'PREVIEW_REQUIRED');
         if (!validJpegPreview(preview)) throw new AppError(400, 'INVALID_PREVIEW');
       } else if (preview) throw new AppError(400, 'PREVIEW_UNEXPECTED');
-      const members = data.mentions?.length ? await mentionMembers(s, g) : undefined;
+      const members = data.mentions?.length ? await mentionMembers(s, g, true) : undefined;
       current(s, g);
       return await send(s, g, data, { bytes, mime, filename, kind, jpegThumbnail: preview }, fingerprint, report, reservation, members);
     } finally {
