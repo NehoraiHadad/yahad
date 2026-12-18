@@ -53,6 +53,10 @@ export async function fixture(upgrade = false) {
     contacts: [] as { id: string; name?: string | null; pushname?: string | null }[],
     lids: {} as Record<string, string>,
     listed: [] as string[],
+    /** A chat's own message pages (read receipts look up full IDs here). */
+    chatRows: {} as Record<string, ReturnType<typeof message>[]>,
+    /** Session config updates (PUT /api/sessions/default). */
+    updates: [] as unknown[],
     rows: [
       message('one', 'First'),
       message('one', 'First'),
@@ -112,7 +116,15 @@ export async function fixture(upgrade = false) {
   provider.get<{ Params: { chat: string }; Querystring: Record<string, string> }>(
     '/api/default/chats/:chat/messages',
     async (req) => {
-      if (req.params.chat !== 'all') return [message('old', 'Older message', allowed, now - 500)];
+      if (req.params.chat !== 'all') {
+        const own = data.chatRows[req.params.chat];
+        if (!own) return [message('old', 'Older message', allowed, now - 500)];
+        data.actions.push({ method: 'PAGE', target: req.params.chat, body: req.query });
+        const gte = Number(req.query['filter.timestamp.gte'] ?? 0), lte = Number(req.query['filter.timestamp.lte'] ?? Infinity);
+        const offset = Number(req.query.offset ?? 0);
+        return own.filter((row) => row.timestamp >= gte && row.timestamp <= lte)
+          .sort((a, b) => a.timestamp - b.timestamp).slice(offset, offset + Number(req.query.limit));
+      }
       data.pulls++;
       const offset = Number(req.query.offset);
       return data.rows.slice(offset, offset + Number(req.query.limit));
@@ -151,6 +163,20 @@ export async function fixture(upgrade = false) {
         return {};
       },
     });
+  provider.put('/api/sessions/default', async (req) => {
+    data.updates.push(req.body);
+    Object.assign(data.session as object, { config: (req.body as { config: unknown }).config });
+    return data.session;
+  });
+  for (const route of ['sendSeen', 'startTyping', 'stopTyping'])
+    provider.post('/api/' + route, async (req, reply) => {
+      data.actions.push({ method: route, target: (req.body as { chatId: string }).chatId, body: req.body });
+      return route === 'sendSeen' ? reply.code(200).send() : { result: true };
+    });
+  provider.post<{ Params: { chat: string } }>('/api/default/presence/:chat/subscribe', async (req) => {
+    data.actions.push({ method: 'SUBSCRIBE', target: req.params.chat });
+    return {};
+  });
   provider.put('/api/reaction', async (req) => {
     data.actions.push({ method: 'REACT', target: (req.body as { messageId: string }).messageId, body: req.body });
     return {};

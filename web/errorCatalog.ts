@@ -106,6 +106,8 @@ export const errorCatalog: Record<string, CatalogEntry> = {
     text: 'מחיקת שיחות קודמת לא הושלמה. בדקו את המצב ואשרו בנפרד את השלמת המחיקה לפני חיבור מחדש.' },
   HISTORY_WAIT: { category: 'TRANSIENT', retry: true, text: 'יש בקשות היסטוריה פעילות או שבוצעו לאחרונה. המתינו מעט לפני בקשה נוספת.' },
   UNSUPPORTED: { category: 'USER_ACTION', retry: false, text: 'הפעולה אינה נתמכת בחיבור הנוכחי.' },
+  SHARING_OFF: { category: 'USER_ACTION', retry: false, text: 'ההורה כיבה את האפשרות הזאת בהגדרות של החשבון שלך.',
+    parent: 'האפשרות הזאת כבויה לילד או לילדה בהגדרות "מה אחרים רואים".' },
 
   // Messages
   SEND_RATE_LIMIT: { category: 'TRANSIENT', retry: true,

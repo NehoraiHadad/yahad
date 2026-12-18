@@ -224,3 +224,28 @@ export function resolveMentions(text: string, ids: string[], name: (id: string) 
   }
   return mentions.length ? { text: out + text.slice(last), mentions } : { text };
 }
+
+/** Typing in a chat (GOWS `presence.update`: whatsmeow ChatPresence, and Presence for
+ * online/offline). One event names one chat and, from GOWS, one participant. */
+export const presenceEvents = ['presence.update'] as const;
+const presenceEvent = z.object({ event: z.literal('presence.update'), payload: z.object({
+  id: z.string().min(1).max(180),
+  presences: z.array(z.object({ participant: z.string().max(180).nullish(), lastKnownPresence: z.string().nullish() })).max(256).nullish(),
+}) });
+/** `active` is true while a participant types or records, false once they pause or go
+ * offline. "online" says nothing about typing and is left out. */
+export function chatPresence(value: unknown): { chat: string; updates: { participant: string; active: boolean }[] } | undefined {
+  const parsed = presenceEvent.safeParse(value);
+  if (!parsed.success) return;
+  const chat = bareId(localId(parsed.data.payload.id));
+  if (!chat || !conversationKind(chat)) return;
+  const updates: { participant: string; active: boolean }[] = [];
+  for (const p of parsed.data.payload.presences ?? []) {
+    const participant = bareId(localId(p.participant ?? ''));
+    const state = p.lastKnownPresence;
+    if (!participant || conversationKind(participant) !== 'direct') continue;
+    if (state === 'typing' || state === 'recording') updates.push({ participant, active: true });
+    else if (state === 'paused' || state === 'offline') updates.push({ participant, active: false });
+  }
+  return { chat, updates };
+}
