@@ -133,7 +133,7 @@ test('a confirmed send clears the stored draft; a known failure clears only the 
   let sending = state.send(); h.requests[0].reject(Object.assign(new Error('no'), { sendOutcome: 'not_submitted' })); await sending;
   const stored = readDraft('account-a', 'synthetic-group')!;
   assert.deepEqual(stored, { text: 'one', sendId: stored.sendId, updated: stored.updated });
-  assert.notEqual(stored.sendId, h.requests[0].body.clientId, 'the failed identity is not offered again');
+  assert.equal(stored.sendId, h.requests[0].body.clientId, 'a retry of the same draft is the same message');
   state = h.flush(); sending = state.send(); h.requests[1].resolve({}); await sending;
   h.flush(); assert.equal(readDraft('account-a', 'synthetic-group'), null);
 });

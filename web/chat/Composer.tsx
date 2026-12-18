@@ -13,7 +13,7 @@ import { attachmentPreviewKind, makePreview } from '../mediaPreview';
 import { loadStickerFile } from '../stickerFile';
 import { Banner, Button, Dialog, IconButton, Menu, Spinner } from '../ui';
 import { VOICE_CONSTRAINTS, VOICE_RECORDER_OPTIONS, VOICE_SUPPORT_MESSAGE, finishVoice, voiceSupport } from '../voiceRecording';
-import { beginSend, draftChangedElsewhere, keepAttachments, markDraftSeen, markPending, noteSend, onDraftChangedElsewhere, onSendSettled, readDraft, sendInFlight, settleSend, shownSendId, takeAttachments, writeDraft,
+import { beginSend, draftChangedElsewhere, keepAttachments, markDraftSeen, markPending, noteSend, onDraftChangedElsewhere, onSendSettled, readDraft, renewSendId, sendInFlight, settleSend, shownSendId, takeAttachments, writeDraft,
   type Draft, type DraftFile, type SendOutcome, type SendPart } from './drafts';
 
 /** A finished recording: the Ogg Opus message to send and the recorder's WebM to listen back to. */
@@ -454,10 +454,14 @@ export function Composer({
     // same message, which the server submits once (drafts.ts renews it on every change and settled send).
     const shared = userId ? shownSendId(userId, group) : undefined;
     if (shared) id.current = shared;
-    // Otherwise every payload change gets a new identity after proven non-submission,
-    // including quote/attachment dismissal and replacement recordings.
-    else if (previous?.id === id.current && (previous.text !== text || previous.replyId !== draft.replyId ||
-      previous.first !== first || previous.voice !== voice)) id.current = newId();
+    // Every payload change gets a new identity after proven non-submission, including quote/attachment
+    // dismissal and replacement recordings. A stored draft's own changes renew it already; what only this
+    // tab holds (a recording, the file that carries the text) renews it here, for every tab.
+    if (previous?.id === id.current && (previous.text !== text || previous.replyId !== draft.replyId ||
+      previous.first !== first || previous.voice !== voice)) {
+      id.current = newId();
+      if (shared) renewSendId(userId!, group, id.current);
+    }
     lastAttempt.current = { id: id.current, ...draft };
     // One message for text or a recording; otherwise one per file, the text going with the first.
     const queue: (TrayItem | 'text' | 'voice')[] = voice ? ['voice'] : ready.length ? ready : ['text'];
@@ -511,15 +515,16 @@ export function Composer({
       celebrate();
       onSent();
     } catch (e) {
-      // SEND_ID_CONFLICT is refused before any submission: the identity was another payload's (e.g. the
-      // same draft sent from another tab without this tab's attachment), so this one was not sent.
-      const unknown = !!current && (e as { sendOutcome?: string }).sendOutcome !== 'not_submitted' &&
-        (e as { code?: string }).code !== 'SEND_ID_CONFLICT';
+      // SEND_ID_CONFLICT is refused before any submission: the identity is another payload's (e.g. the
+      // same draft sent from another tab with an attachment this tab lacks). This request was not sent,
+      // and the identity's outcome stays that send's.
+      const refused = !!current && (e as { code?: string }).code === 'SEND_ID_CONFLICT';
+      const unknown = !!current && !refused && (e as { sendOutcome?: string }).sendOutcome !== 'not_submitted';
       const note = queue.length < 2 ? undefined : sent
         ? `נשלחו ${sent} מתוך ${queue.length}. ${unknown ? 'לא ברור אם הבא בתור נשלח.' : 'השאר מחכים כאן.'}`
         : unknown ? '' : 'שום קובץ עוד לא נשלח. הקבצים מחכים כאן.';
       // Settled whether or not the child is still in this chat.
-      if (current) settleSend(userId, group, current, unknown ? 'unknown' : 'not_sent', note);
+      if (current) settleSend(userId, group, current, refused ? 'refused' : unknown ? 'unknown' : 'not_sent', note);
       else if (note !== undefined && mounted.current) setQueueNote(note);
       if (mounted.current) {
         if (sent) onSent();
