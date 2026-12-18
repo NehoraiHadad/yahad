@@ -51,6 +51,9 @@ export interface ChatMember { id: string; name: string }
 export type DirectLookup = { exists: false } | { exists: true; id: string; title: string };
 export interface Incoming {
   mentions?: Mention[];
+  /** The provider's message names accounts (mentionedJID), resolved or not. Kept as it arrived:
+   * such a message is never forwarded, whatever its text reads after an edit. */
+  mentioned?: true;
   /** The provider marks the message as forwarded. */
   forwarded?: boolean;
   pollContext?: PollContext;
@@ -85,6 +88,8 @@ export interface Incoming {
 export interface StoredMessage {
   /** Ranges into `text`; kept only while each still reads `@name` (see fitMentions). */
   mentions?: Mention[];
+  /** The message carried mentions when sent or received (see Incoming.mentioned). */
+  mentioned?: true;
   /** The provider marks the message as forwarded (ours included). */
   forwarded?: boolean;
   pollState?: PollState;

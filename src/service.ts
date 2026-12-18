@@ -7,6 +7,7 @@ import { confirmedSend } from './send-outcome.js';
 import { conversationKind } from './conversation-id.js';
 import { applyReactions, queueReaction, pendingReactions, clearPendingReactions } from './message-reactions.js';
 import { messageActions } from './message-actions.js';
+import { neutralMentions } from './mentions.js';
 import { rawAtOriginalTime, boundedEditTime } from './message-edits.js';
 import { temporaryMessageText, restrictedStoredMessage, restrictedPlaceholder } from './connectors/message-retention.js';
 import { pollDisplay, invalidPollText } from './poll-display.js';
@@ -579,6 +580,7 @@ export class ChatService {
         !previous?newPollState(input.pollContext,input.text,input.poll?.options):undefined:undefined,
       unsupportedReason: input.unsupportedReason,
       mentions: input.kind === 'unsupported' ? undefined : input.mentions,
+      mentioned: input.kind === 'unsupported' ? undefined : input.mentioned || previous?.mentioned || undefined,
       forwarded: input.kind === 'unsupported' ? undefined : input.forwarded || previous?.forwarded || undefined,
       text:
         input.text.length > 65536
@@ -713,7 +715,7 @@ export class ChatService {
   }
   public(f: string, m: StoredMessage): PublicMessage {
     if(!m.deleted && restrictedStoredMessage(m))m=restrictedPlaceholder(m);
-    const { raw, replyId, reactions, reactionTimes, editTime, originalTimeKnown, poll, pollState, sendRequestHash, sendAcknowledged, groupReceipts, ...safe } = m;
+    const { raw, replyId, reactions, reactionTimes, editTime, originalTimeKnown, poll, pollState, sendRequestHash, sendAcknowledged, groupReceipts, mentioned, ...safe } = m;
     const display=!m.deleted && !m.restricted && m.kind==='poll'?pollDisplay(m.text,poll?.options):undefined;
     const target = replyId ? this.store.getMessage(f, m.groupId, replyId) : undefined;
     const aggregated = new Map<string, { emoji: string; count: number; mine: boolean }>();
@@ -725,6 +727,8 @@ export class ChatService {
     }
     return {
       ...safe,
+      // A mention never shows a number, whenever and however the row was stored.
+      ...neutralMentions(m.text, m.mentions),
       ...((m.kind==='contact'||m.kind==='location'||m.kind==='interactive')&&!m.deleted&&!m.restricted&&!sharedText(m.text)?
         {kind:'unsupported' as const,text:'פרטי ההודעה אינם זמינים לתצוגה.',unsupportedReason:'content-variant' as const}:{}),
       ...(m.clientId ? { retrySafe: m.status === 'failed' && m.retrySafe === true,
@@ -738,7 +742,7 @@ export class ChatService {
         ? {
             reply: {
               id: replyId,
-              text: target && !target.deleted && !target.restricted ? target.text.slice(0,100) || 'קובץ מצורף' : 'ההודעה המקורית אינה זמינה',
+              text: target && !target.deleted && !target.restricted ? neutralMentions(target.text).text.slice(0,100) || 'קובץ מצורף' : 'ההודעה המקורית אינה זמינה',
               sender: target && !target.deleted && !target.restricted ? target.sender : '',
               available: !!target && !target.deleted && !target.restricted,
             },

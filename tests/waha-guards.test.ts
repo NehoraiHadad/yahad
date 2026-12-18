@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
-import { fixture, message, allowed } from './helpers/waha.js';
+import { fixture, message, allowed, hidden } from './helpers/waha.js';
+import { neutralMentions, unnamedMention } from '../src/mentions.js';
 
 async function until(predicate: () => boolean | Promise<boolean>) {
   for (let i = 0; i < 100; i++) {
@@ -107,4 +108,60 @@ test('a mention is checked against the group as WAHA lists it at the send, not a
   assert.equal(refused.statusCode, 400);
   assert.equal(refused.json().error, 'INVALID_MENTION');
   assert.equal(f.data.outbox.length, 1);
+});
+
+test('a wire-form mention outside the named ranges reads as a neutral name, and named ranges move with it', () => {
+  const named = { start: 0, length: 4, name: 'Dan' };
+  const shown = neutralMentions('@Dan @972500000077 and @123456789012345 at @12 o\'clock', [named, ]);
+  assert.equal(shown.text, `@Dan @${unnamedMention} and @${unnamedMention} at @12 o'clock`);
+  assert.deepEqual(shown.mentions, [named,
+    { start: 5, length: unnamedMention.length + 1, name: unnamedMention },
+    { start: 5 + unnamedMention.length + 1 + 5, length: unnamedMention.length + 1, name: unnamedMention }]);
+  for (const m of shown.mentions!) assert.equal(shown.text.slice(m.start, m.start + m.length), '@' + m.name);
+  // A named range after a token moves by the difference; one that starts with digits is left alone.
+  const after = neutralMentions('@972500000077 hi @123456 Dan', [{ start: 17, length: 11, name: '123456 Dan' }]);
+  assert.equal(after.text, `@${unnamedMention} hi @123456 Dan`);
+  assert.deepEqual(after.mentions!.map((m) => after.text.slice(m.start, m.start + m.length)), ['@' + unnamedMention, '@123456 Dan']);
+  assert.deepEqual(neutralMentions('no numbers here'), { text: 'no numbers here', mentions: undefined });
+});
+
+test('an unresolved received mention, or one stored before this release, never shows its number and is not forwarded', async (t) => {
+  const f = await connected();
+  t.after(() => f.close());
+  const digits = /9725000000\d\d/;
+  type Row = { id: string; text: string; mentions?: { start: number; length: number; name: string }[]; actions: { forward: boolean } };
+  const list = async () => (await request(f, f.child, 'groups/' + allowed + '/messages')).json().messages as Row[];
+  // Nobody knows this account's name: WAHA has no contact and no push name for it.
+  const text = 'hi @972500000077 look';
+  f.data.rows.push(message('unnamed', text, allowed, Math.floor(Date.now() / 1000), { extendedTextMessage: { text,
+    contextInfo: { mentionedJID: ['972500000077@s.whatsapp.net'] } } }));
+  await f.hook();
+  await until(async () => (await list()).some((m) => m.id === 'unnamed'));
+  // A row stored by an earlier release, with the number as plain text and no mention list.
+  f.store.putMessage(f.family.familyId, { id: 'legacy', groupId: allowed, sender: 'Synthetic', fromMe: false, time: Date.now(),
+    kind: 'text', text: 'call @972500000078 now', status: 'sent', reactions: {} });
+  const rows = await list();
+  const unnamed = rows.find((m) => m.id === 'unnamed')!, legacy = rows.find((m) => m.id === 'legacy')!;
+  assert.equal(unnamed.text, `hi @${unnamedMention} look`);
+  assert.deepEqual(unnamed.mentions, [{ start: 3, length: unnamedMention.length + 1, name: unnamedMention }]);
+  assert.equal(legacy.text, `call @${unnamedMention} now`);
+  assert.doesNotMatch(JSON.stringify(rows), digits);
+  // A search cannot find the number behind either.
+  const found = await request(f, f.child, 'groups/' + allowed + '/search?q=972500000');
+  assert.equal(found.statusCode, 200);
+  assert.deepEqual(found.json().messages, []);
+  // Neither can be forwarded, and the menu does not offer it.
+  assert.equal((await request(f, f.parent, 'parent/grant', 'PUT', { childId: f.family.childId, groupId: hidden, allowed: true })).statusCode, 200);
+  for (const row of [unnamed, legacy]) {
+    assert.equal(row.actions.forward, false, row.id);
+    const r = await request(f, f.child, 'groups/' + allowed + '/messages/' + row.id + '/forward', 'POST', { to: hidden, clientId: crypto.randomUUID() });
+    assert.equal(r.statusCode, 409, row.id);
+    assert.equal(r.json().error, 'FORWARD_UNAVAILABLE');
+  }
+  // Even once the provider edits the text so that it no longer reads as a mention.
+  f.store.putMessage(f.family.familyId, { ...f.store.getMessage(f.family.familyId, allowed, 'unnamed')!, text: 'plain', mentions: undefined, edited: true });
+  const edited = (await list()).find((m) => m.id === 'unnamed')!;
+  assert.equal(edited.text, 'plain');
+  assert.equal(edited.actions.forward, false);
+  assert.equal(f.data.outbox.length, 0);
 });

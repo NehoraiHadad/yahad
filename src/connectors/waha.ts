@@ -426,10 +426,11 @@ export class WahaConnector implements Connector {
     if (this.stopped) return;
     await this.hooks.incoming(msg);
   }
-  /** Show mentioned people by name. Unknown ones keep the text exactly as sent. */
-  private async mentions(row: Envelope, msg: { text: string; mentions?: { start: number; length: number; name: string }[] }, g: string) {
+  /** Show mentioned people by name; one without a usable name reads as a neutral word. */
+  private async mentions(row: Envelope, msg: Pick<Incoming, 'text' | 'mentions' | 'mentioned'>, g: string) {
     const ids = mentionedIds(row);
     if (!ids.length) return;
+    msg.mentioned = true;
     if (conversationKind(g) === 'group') {
       // A participant listed under a LID also names its phone number, and vice versa.
       const members = await this.participants(g).catch(() => []);

@@ -5,6 +5,7 @@ import { reactionTime } from './message-updates.js';
 import { normalizeInteractive } from './interactive-content.js';
 import { normalizeSharedContent } from './shared-content.js';
 import type { Incoming, Mention } from './types.js';
+import { unnamedMention } from '../mentions.js';
 import type { ProviderPollVote } from '../polls/types.js';
 
 export const providerId = (id: string) => id.replace(/@s\.whatsapp\.net$/, '@c.us');
@@ -267,13 +268,14 @@ export function wireMentions(text: string, mentions: { start: number; length: nu
 }
 /** How a mention of the family's own account reads: the account is "me" to whoever uses it. */
 export const selfMentionName = 'אני';
-/** Replace `@<user>` tokens of mentioned accounts with `@<name>`; unknown ones stay as written.
- * The account itself (`self`) reads `@אני` and is flagged, so its number never shows. */
+/** Replace `@<user>` tokens of mentioned accounts with `@<name>`. One without a usable name reads
+ * `@משתתף/ת` (unnamedMention), so a number never shows. The account itself (`self`) reads `@אני`
+ * and is flagged. */
 export function resolveMentions(text: string, ids: string[], name: (id: string) => string | undefined, self: (id: string) => boolean = () => false) {
   const names = new Map<string, { name: string; self: boolean }>();
   for (const id of ids) {
-    const user = id.split('@')[0], mine = self(id), found = mine ? selfMentionName : displayName(name(id));
-    if (found && /^[0-9]+$/.test(user) && !names.has(user)) names.set(user, { name: found, self: mine });
+    const user = id.split('@')[0], mine = self(id), found = mine ? selfMentionName : displayName(name(id)) ?? unnamedMention;
+    if (/^[0-9]+$/.test(user) && !names.has(user)) names.set(user, { name: found, self: mine });
   }
   if (!names.size) return { text };
   const mentions: Mention[] = [];

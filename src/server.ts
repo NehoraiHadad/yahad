@@ -22,7 +22,7 @@ import { UsageError } from './usage.js';
 import { ChildAccessError } from './child-access.js';
 import { SendNotSubmittedError, ProviderRefusedError, confirmedSend, acknowledgedSend, sendState, sendRequestHash, forwardRequestHash, type SendState } from './send-outcome.js';
 import { conversationKind } from './conversation-id.js';
-import { mentionToken } from './mentions.js';
+import { mentionToken, carriesMentions, neutralMentions } from './mentions.js';
 import { unreadCount, markLocallyViewed } from './chat-read-state.js';
 import { ChatService, AppError, deny, failureCause } from './service.js';
 import { appVersion, errorClassName } from './diagnostics.js';
@@ -504,7 +504,8 @@ export async function createApp(
         const page = store.messages(s.user.familyId, g, cursor, 100);
         if (!page.length) break;
         for (const m of page)
-          if (!m.deleted && m.text.toLocaleLowerCase().includes(q)) result.push(m);
+          // Matched as shown, so a search cannot find the number behind a mention.
+          if (!m.deleted && neutralMentions(m.text).text.toLocaleLowerCase().includes(q)) result.push(m);
         cursor = { time: page[0].time, id: page[0].id };
         scanned += page.length;
         if (page.length < 100) break;
@@ -656,7 +657,7 @@ export async function createApp(
     const id = outgoingId(clientId), requestKey = outgoingKey(f, g, id);
     const label = s.user.role === 'child' ? store.identityLabel(f, s.user.id) : '';
     store.putMessage(f, { id, groupId: g, sender: 'אני', fromMe: true, time: Date.now(), kind: plan.kind,
-      text: plan.text, mentions: plan.mentions, forwarded: plan.forwarded, mime: plan.forwarded ? plan.mime : undefined,
+      text: plan.text, mentions: plan.mentions, mentioned: plan.mentions?.length ? true : undefined, forwarded: plan.forwarded, mime: plan.forwarded ? plan.mime : undefined,
       filename: plan.forwarded ? plan.filename : undefined, status: 'pending', reactions: {}, clientId, sendRequestHash: fingerprint,
       retrySafe: false, replyId: plan.reply?.id, authorUserId: s.user.id, authorLabel: label || undefined,
       // The provider counts the poll's votes from the start; the options are word-checked with the question.
@@ -763,7 +764,7 @@ export async function createApp(
     const m = getMessage(s, g, id);
     requireOriginal(s, m);
     if (!(['text', 'image', 'video', 'document', 'audio', 'sticker'] as Kind[]).includes(m.kind) ||
-      m.mentions?.length || m.fromMe && m.clientId && !acknowledgedSend(m) || m.status === 'pending' || m.status === 'failed')
+      carriesMentions(m) || m.fromMe && m.clientId && !acknowledgedSend(m) || m.status === 'pending' || m.status === 'failed')
       throw new AppError(409, 'FORWARD_UNAVAILABLE');
     return m;
   }
