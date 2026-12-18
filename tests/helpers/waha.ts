@@ -47,6 +47,12 @@ export async function fixture(upgrade = false) {
     photos: 0,
     picture: null as string | null,
     actions: [] as { method: string; target: string; body?: unknown }[],
+    /** Bodies of sendPoll, sendPollVote and session updates, in order. */
+    polls: [] as Record<string, any>[],
+    votes: [] as Record<string, any>[],
+    updates: [] as Record<string, any>[],
+    texts: [] as Record<string, any>[],
+    voteFails: false,
     session: undefined as unknown,
     /** Synthetic private chats, contacts and LID pairs for the provider's lists. */
     chats: [] as { id: string; name?: string | null; conversationTimestamp?: number }[],
@@ -172,8 +178,25 @@ export async function fixture(upgrade = false) {
     data.photos++;
     return { id: 'true_' + chatId + '_' + id + '_11@c.us' };
   });
+  provider.put('/api/sessions/default', async (req) => {
+    data.updates.push(req.body as Record<string, any>);
+    Object.assign(data.session as object, { config: (req.body as { config: unknown }).config });
+    return data.session;
+  });
+  provider.post('/api/sendPoll', async (req) => {
+    const { id, chatId } = req.body as { id: string; chatId: string };
+    data.polls.push(req.body as Record<string, any>);
+    return { id: 'true_' + chatId + '_' + id + '_11@c.us' };
+  });
+  provider.post('/api/sendPollVote', async (req, reply) => {
+    if (data.voteFails) return reply.code(500).send();
+    const { chatId } = req.body as { chatId: string };
+    data.votes.push(req.body as Record<string, any>);
+    return { id: 'true_' + chatId + '_VOTE' + data.votes.length + '_11@c.us' };
+  });
   provider.post('/api/sendText', async (req) => {
     const { id, chatId } = req.body as { id: string; chatId: string };
+    data.texts.push(req.body as Record<string, any>);
     data.sends++;
     return { id: 'true_' + chatId + '_' + id + '_11@c.us' };
   });
