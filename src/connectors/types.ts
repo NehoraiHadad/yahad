@@ -1,7 +1,7 @@
 import type {PollVoteSending} from '../polls/sending.js';
-import type {PollContext,EncryptedPollVote,PollState} from '../polls/types.js';
+import type {PollContext,EncryptedPollVote,PollState,ProviderPollVote} from '../polls/types.js';
 export type Kind = 'text' | 'image' | 'video' | 'document' | 'sticker' | 'audio' | 'poll' | 'contact' | 'location' | 'interactive' | 'unsupported';
-export type SendKind=Exclude<Kind,'poll'|'contact'|'location'|'interactive'>;
+export type SendKind=Exclude<Kind,'contact'|'location'|'interactive'>;
 export interface PollOptions {options:string[]}
 export type Receipt = 'pending' | 'sent' | 'delivered' | 'read' | 'unknown' | 'failed';
 export type RecipientState = 'pending' | 'delivered' | 'read';
@@ -45,6 +45,8 @@ export interface Incoming {
   mentions?: Mention[];
   pollContext?: PollContext;
   pollVote?: EncryptedPollVote;
+  /** A vote the provider already decrypted (WAHA GOWS). */
+  providerPollVote?: ProviderPollVote;
   restricted?: boolean;
   guard?: () => boolean;
   history?: { requestId?: string };
@@ -121,6 +123,8 @@ export interface Outgoing {
   filename?: string;
   /** Validated browser-made JPEG for providers requiring a client preview. */
   jpegThumbnail?: Buffer;
+  /** For kind 'poll': `text` is the question. */
+  poll?: { options: string[]; multiple: boolean };
 }
 export type ConnectionState =
   | 'idle'
@@ -174,6 +178,9 @@ export interface Connector {
   react(group: string, message: StoredMessage, emoji: string, beforeSend?: () => void): Promise<void>;
   edit(group: string, message: StoredMessage, text: string): Promise<void>;
   delete(group: string, message: StoredMessage): Promise<void>;
+  /** The account's vote on a poll: the option names it selects ([] withdraws). `beforeSend`
+   * runs immediately before provider submission and throws to stop it. */
+  vote?(group: string, message: StoredMessage, options: string[], beforeSend?: () => void): Promise<void>;
   presence(group: string, active: boolean): Promise<void>;
   read(group: string, messages: StoredMessage[]): Promise<void>;
   history(group: string, oldest: StoredMessage | undefined): Promise<string | void | { processed: number }>;
