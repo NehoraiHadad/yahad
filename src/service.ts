@@ -1,6 +1,7 @@
 import {newPollState,recoverPollState,observedPollResults} from './polls/receive.js';
-import {acceptPollVote,drainPollVotes,clearPollVotes} from './polls/pending.js';
-import type {ObservedPollResults} from './polls/types.js';
+import {acceptPollVote,acceptProviderPollVote,drainPollVotes,clearPollVotes} from './polls/pending.js';
+import {publicPollVote} from './polls/provider.js';
+import type {ObservedPollResults,PublicPollVote} from './polls/types.js';
 import {readOnlyKind,sharedText} from './rich-content.js';
 import { confirmedSend } from './send-outcome.js';
 import { conversationKind } from './conversation-id.js';
@@ -45,6 +46,8 @@ export const deny = () => new AppError(404, 'NOT_FOUND');
 export const failureCause = (error: unknown) => error instanceof PairingDataUnreadable ? 'pairing_unreadable' as const : classifyFailure(error);
 export interface PublicMessage extends Omit<StoredMessage, 'raw' | 'replyId' | 'reactions' | 'reactionTimes' | 'editTime' | 'originalTimeKnown' | 'pollState' | 'sendRequestHash' | 'sendAcknowledged' | 'groupReceipts'> {
   pollResults?: ObservedPollResults;
+  /** The family account's own vote, on a poll it can vote on here. */
+  pollVote?: PublicPollVote;
   reply?: { id: string; text: string; sender: string; available?: boolean };
   reactions: { emoji: string; count: number; mine: boolean }[];
   actions?: {reply:boolean;reactions:boolean;edit:boolean;delete:boolean};
@@ -435,6 +438,10 @@ export class ChatService {
       if(acceptPollVote(this.store,f,g,input.pollVote))this.notify(f,g);
       return;
     }
+    if(input.providerPollVote && !input.restricted){
+      if(acceptProviderPollVote(this.store,f,g,input.providerPollVote))this.notify(f,g);
+      return;
+    }
     if (input.reaction && !input.restricted) {
       const target = this.store.getMessage(f, g, input.reaction.target);
       const event={...input.reaction,time:input.reaction.time??input.time};
@@ -723,6 +730,7 @@ export class ChatService {
         status: m.status === 'failed' && m.retrySafe !== true ? 'unknown' as const : m.status } : {}),
       ...(m.kind==='poll'&&!m.deleted&&!m.restricted ? display ? {poll:display.poll} : {kind:'unsupported' as const,text:invalidPollText,unsupportedReason:'poll-invalid' as const} : {}),
       pollResults:observedPollResults(m),
+      pollVote:this.connectors.get(f)?.capabilities.polls?.vote ? publicPollVote(m) : undefined,
       actions:messageActions(m,this.connectors.get(f)),
       reactions: [...aggregated.values()],
       ...(replyId

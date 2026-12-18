@@ -156,6 +156,18 @@ export function ConversationView({
       api(`/groups/${encodeURIComponent(current!.id)}/messages/${encodeURIComponent(m.id)}/reaction`, 'POST', { emoji }),
     );
   };
+  /** The family account's vote on a poll; the list is refreshed so the counts follow. */
+  const vote = async (m: PublicMessage, options: number[]) => {
+    const g = current!.id;
+    try {
+      await api(`/groups/${encodeURIComponent(g)}/messages/${encodeURIComponent(m.id)}/vote`, 'POST', { options });
+      await refreshMessages(g);
+      return true;
+    } catch (e) {
+      onError(e);
+      return false;
+    }
+  };
   const copyText = async (text: string, done: string) => {
     try {
       await navigator.clipboard.writeText(text);
@@ -299,6 +311,7 @@ export function ConversationView({
                         onOpenMedia={setViewer}
                         onReaction={(emoji) => react(m, emoji)}
                         onRetry={() => setConfirmRetry(m)}
+                        onVote={me.sharing?.polls !== false ? (options) => vote(m, options) : undefined}
                       />
                   );
                 })
@@ -420,6 +433,7 @@ export function ConversationView({
             userId={me.user.id}
             onRestoreReply={setReply}
             viewport={viewport}
+            senderLabel={me.user.role === 'child' ? me.senderLabel : undefined}
             onSent={() => {
               setEditing(null);
               nearBottom.current = true;

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, FileText, Mic, Paperclip, Pencil, SendHorizontal, Smile, Square, Sticker, Trash2, Upload, X } from 'lucide-react';
+import { Check, FileText, ListChecks, Mic, Paperclip, Pencil, SendHorizontal, Smile, Square, Sticker, Trash2, Upload, X } from 'lucide-react';
 import type { Capabilities } from '../../src/connectors/types';
 import { VOICE_MAX_BYTES, VOICE_MAX_SECONDS } from '../../src/opus';
 import type { PublicMessage } from '../../src/service';
@@ -12,6 +12,7 @@ import { LazyEmojiStickerPicker as EmojiStickerPicker } from '../LazyEmojiSticke
 import { attachmentPreviewKind, makePreview } from '../mediaPreview';
 import { loadStickerFile } from '../stickerFile';
 import { Banner, Button, Dialog, IconButton, Menu, Spinner } from '../ui';
+import { PollSheet } from './PollSheet';
 import { VOICE_CONSTRAINTS, VOICE_RECORDER_OPTIONS, VOICE_SUPPORT_MESSAGE, finishVoice, voiceSupport } from '../voiceRecording';
 import { beginSend, draftChangedElsewhere, keepAttachments, markDraftSeen, markPending, noteSend, onDraftChangedElsewhere, onSendSettled, readDraft, renewSendId, sendInFlight, settleSend, shownSendId, takeAttachments, writeDraft,
   type Draft, type DraftFile, type SendOutcome, type SendPart } from './drafts';
@@ -46,6 +47,7 @@ export function Composer({
   onRestoreReply,
   viewport,
   typing,
+  senderLabel,
 }: {
   group: string;
   messages: PublicMessage[];
@@ -71,6 +73,8 @@ export function Composer({
   /** Others in the chat may see this account typing (the connector can, and for a child the
    * parent's switch allows it). Default: the connector's capability. */
   typing?: boolean;
+  /** A child's name, which a new poll's question starts with. */
+  senderLabel?: string;
 }) {
   const saved = useRef<Draft | null | undefined>(undefined), kept = useRef<Kept | null | undefined>(undefined);
   if (saved.current === undefined) saved.current = userId ? readDraft(userId, group) : null;
@@ -87,6 +91,7 @@ export function Composer({
     [recentEmojis, setRecentEmojis] = useState<string[]>([]),
     [favoriteStickerIds, setFavoriteStickerIds] = useState<string[]>([]),
     [attachOpen, setAttachOpen] = useState(false),
+    [pollOpen, setPollOpen] = useState(false),
     [items, setItems] = useState<TrayItem[]>(kept.current?.items ?? []),
     [recording, setRecording] = useState(false),
     [recordPending, setRecordPending] = useState(false),
@@ -692,7 +697,11 @@ export function Composer({
           items={[
             ...(canAttach ? [{ id: 'files', label: 'תמונות, סרטונים או מסמכים', icon: <Paperclip />, onSelect: () => pickFiles(false) }] : []),
             ...(caps.sticker ? [{ id: 'sticker', label: 'מדבקה מקובץ WebP', icon: <Sticker />, onSelect: () => pickFiles(true) }] : []),
+            ...(caps.polls?.create ? [{ id: 'poll', label: 'סקר', icon: <ListChecks />, onSelect: () => setPollOpen(true) }] : []),
           ]} />
+        {caps.polls?.create && <PollSheet open={pollOpen && enabled} group={group} senderLabel={senderLabel}
+          onClose={() => { setPollOpen(false); requestAnimationFrame(() => attachButton.current?.focus()); }}
+          onSent={() => { celebrate(); onSent(); }} onError={onError} />}
         <input
           type="file"
           hidden
@@ -774,10 +783,10 @@ export function Composer({
                     }
                   }}
                 />
-                {!editing && (canAttach || caps.sticker) && (
+                {!editing && (canAttach || caps.sticker || caps.polls?.create) && (
                   <IconButton
                     ref={attachButton}
-                    label="צירוף קבצים"
+                    label={caps.polls?.create ? 'צירוף קובץ או סקר' : 'צירוף קבצים'}
                     aria-haspopup="menu"
                     aria-expanded={attachOpen}
                     disabled={!enabled || busy || !!voice}

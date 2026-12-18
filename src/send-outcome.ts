@@ -19,9 +19,11 @@ export function sendState(message: StoredMessage | undefined, inFlight: boolean)
 }
 export function sendRequestHash(data: { text: string; replyId?: string }, attachment?: {
   bytes: Buffer; filename: string; mime: string; kind?: string; voice?: boolean; sticker?: boolean;
-}) {
+}, poll?: { options: string[]; multiple: boolean }) {
   return createHash('sha256').update(JSON.stringify({ version: 1, text: data.text, replyId: data.replyId || null,
     attachment: attachment ? { filename: attachment.filename, mime: attachment.mime, kind: attachment.kind || null,
       voice: !!attachment.voice, sticker: !!attachment.sticker,
-      bytes: createHash('sha256').update(attachment.bytes).digest('hex') } : null })).digest('hex');
+      bytes: createHash('sha256').update(attachment.bytes).digest('hex') } : null,
+    // Absent for every other kind, so their fingerprints are unchanged.
+    ...(poll ? { poll: { options: poll.options, multiple: poll.multiple } } : {}) })).digest('hex');
 }

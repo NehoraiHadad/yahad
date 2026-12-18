@@ -29,11 +29,15 @@ import { VoiceRejection, validateVoiceOgg } from './ogg-opus.js';
 import { attachmentKind, needsPreview } from './media-kind.js';
 import { validJpegPreview } from './jpeg-preview.js';
 import { validReaction } from './message-actions.js';
+import { newPollState } from './polls/receive.js';
+import { pollLimits } from './poll-display.js';
+import { validChoice } from './polls/provider.js';
 import { updateStatus, requestUpdate, updateTargetSchema } from './updates.js';
 import type { RouteContext } from './route-context.js';
 import { registerFamilyRoutes } from './family-api.js';
 import { registerSafetyRoutes } from './safety/routes.js';
 import { registerSharingRoutes, requireSharing } from './sharing/routes.js';
+import { sharingAllows } from './sharing/settings.js';
 import { SafetyWorker } from './safety/worker.js';
 import { WordListDetector } from './safety/lexicon.js';
 import type { ConnectorHooks, Connector, StoredMessage, SendKind } from './connectors/types.js';
@@ -51,6 +55,14 @@ const sendSchema = z.object({
   text: textSchema.default(''),
   replyId: z.string().max(180).optional(),
 });
+const pollSchema = z.object({
+  clientId: z.uuid(),
+  name: z.string().trim().min(1).max(pollLimits.question),
+  options: z.array(z.string().trim().min(1).max(pollLimits.option)).min(pollLimits.minOptions).max(pollLimits.maxOptions)
+    .refine((options) => new Set(options).size === options.length),
+  multiple: z.boolean(),
+}).strict();
+const voteSchema = z.object({ options: z.array(z.number().int().nonnegative().max(31)).max(32) }).strict();
 /** Every response error carries one deliberate code. A thrown value that is not one of
  * ours becomes a typed AppError here, so no route can answer with an uncatalogued code. */
 function responseError(error: unknown): { status: number; code: string } {
@@ -521,6 +533,7 @@ export async function createApp(
     fingerprint = sendRequestHash(data, attachment),
     report: (state: SendState) => void = () => {},
     reservation?: symbol,
+    poll?: { options: string[]; multiple: boolean },
   ) {
     current(s, g);
     const f = s.user.familyId, prior = existingSend(s, g, data, fingerprint, report, reservation);
@@ -538,17 +551,25 @@ export async function createApp(
     };
     if (service.states.get(f)?.state !== 'connected') throw new AppError(409, 'NOT_CONNECTED');
     if (attachment) capable(s, attachment.kind);
+    if (poll && !c.capabilities.polls?.create) throw new AppError(409, 'UNSUPPORTED');
     if (!attachment && !data.text) throw new AppError(400, 'EMPTY_MESSAGE');
     const id = outgoingId(data.clientId), requestKey = outgoingKey(f, g, id);
     rateSend(s);
     const reply = data.replyId ? getMessage(s, g, data.replyId) : undefined;
     if (reply) { capable(s, 'reply'); requireOriginal(s, reply); }
     const label = s.user.role === 'child' ? store.identityLabel(f, s.user.id) : '';
-    const needsMarker = !!label && (attachment?.kind === 'audio' || attachment?.kind === 'sticker');
+    const kind: SendKind = attachment?.kind || (poll ? 'poll' : 'text');
+    // A poll carries its creator's name in the question, where everyone who votes sees it.
+    // A question too long for WAHA's limit with the name goes after a name marker instead.
+    const needsMarker = !!label && (kind === 'audio' || kind === 'sticker' ||
+      kind === 'poll' && `${label}: ${data.text}`.length > pollLimits.question);
     const wireText = label && !needsMarker ? `${label}: ${data.text}` : data.text;
-    store.putMessage(f, { id, groupId: g, sender: 'אני', fromMe: true, time: Date.now(), kind: attachment?.kind || 'text',
+    store.putMessage(f, { id, groupId: g, sender: 'אני', fromMe: true, time: Date.now(), kind,
       text: wireText, status: 'pending', reactions: {}, clientId: data.clientId, sendRequestHash: fingerprint,
-      retrySafe: false, replyId: reply?.id, authorUserId: s.user.id, authorLabel: label || undefined });
+      retrySafe: false, replyId: reply?.id, authorUserId: s.user.id, authorLabel: label || undefined,
+      // The provider counts the poll's votes from the start; the options are word-checked with the question.
+      ...(poll ? { poll: { options: poll.options }, pollState: newPollState({ source: 'provider', creators: [],
+        selectable: poll.multiple ? poll.options.length : 1 }, wireText, poll.options) } : {}) });
     pending.set(requestKey, s.user.id); service.notify(f, g);
     let mainStarted = false, mainConfirmed = false, markerUncertain = false;
     const submit = async (target: string, outgoing: Parameters<typeof c.send>[0]) => {
@@ -593,7 +614,7 @@ export async function createApp(
         }
         if (!marker || !acknowledgedSend(marker)) {
           marker = { id: markerId, groupId: g, sender: 'אני', fromMe: true, time: Date.now() - 1, kind: 'text',
-            text: `${label} · ${attachment?.kind === 'audio' ? 'הודעה קולית' : 'מדבקה'}`, status: 'pending',
+            text: `${label} · ${kind === 'audio' ? 'הודעה קולית' : kind === 'poll' ? 'סקר' : 'מדבקה'}`, status: 'pending',
             reactions: {}, authorUserId: s.user.id, authorLabel: label, retrySafe: false };
           store.putMessage(f, marker);
           await submit(markerId, { id: markerId, groupId: g, text: marker.text, kind: 'text', reply });
@@ -602,8 +623,8 @@ export async function createApp(
         if (!wireReply) wireReply = marker;
       }
       currentSend();
-      await submit(id, { id, groupId: g, text: wireText, kind: attachment?.kind || 'text', bytes: attachment?.bytes,
-        mime: attachment?.mime, filename: attachment?.filename, jpegThumbnail: attachment?.jpegThumbnail, reply: wireReply });
+      await submit(id, { id, groupId: g, text: wireText, kind, bytes: attachment?.bytes,
+        mime: attachment?.mime, filename: attachment?.filename, jpegThumbnail: attachment?.jpegThumbnail, reply: wireReply, poll });
       currentSend();
       return { outcome: 'confirmed' as const, message: service.public(f, store.getMessage(f, g, id)!) };
     } catch (error) {
@@ -617,6 +638,12 @@ export async function createApp(
   app.post<{ Params: { g: string } }>('/api/groups/:g/messages', async req => {
     const data = sendSchema.parse(req.body);
     return send(req.session, req.params.g, data, undefined, undefined, reportSend(req, req.params.g, data.clientId));
+  });
+  app.post<{ Params: { g: string } }>('/api/groups/:g/polls', async req => {
+    const { clientId, name, options, multiple } = pollSchema.parse(req.body), poll = { options, multiple };
+    const data = { clientId, text: name };
+    return send(req.session, req.params.g, data, undefined, sendRequestHash(data, undefined, poll),
+      reportSend(req, req.params.g, clientId), undefined, poll);
   });
   app.post<{ Params: { g: string } }>('/api/groups/:g/media', async (req) => {
     const s = req.session,
@@ -761,6 +788,41 @@ export async function createApp(
       return { ok: true };
     },
   );
+  /** The one place that decides whether this account may vote for the family. A vote is
+   * the family account's single vote, visible to the whole chat as the parent's. */
+  // A child votes only while the parent allows it; the vote is the family account's.
+  const allowsPollVote = (s: Session) => sharingAllows(store, s.user.familyId, s.user.id, 'polls');
+  app.post<{ Params: { g: string; id: string } }>('/api/groups/:g/messages/:id/vote', async (req) => {
+    const s = req.session, g = req.params.g, f = s.user.familyId;
+    const { options } = voteSchema.parse(req.body);
+    const m = getMessage(s, g, req.params.id), c = service.connector(f);
+    if (!c.capabilities.polls?.vote || !c.vote) throw new AppError(409, 'UNSUPPORTED');
+    if (m.kind !== 'poll' || m.restricted || !validChoice(m, [])) throw new AppError(409, 'ORIGINAL_UNAVAILABLE');
+    if (!validChoice(m, options)) throw new AppError(400, 'POLL_CHOICE_INVALID');
+    if (!allowsPollVote(s)) throw new AppError(403, 'POLL_VOTE_NOT_ALLOWED');
+    if (service.states.get(f)?.state !== 'connected') throw new AppError(409, 'NOT_CONNECTED');
+    rateSend(s);
+    const names = [...options].sort((a, b) => a - b).map((i) => m.poll!.options[i]);
+    let started = false;
+    try {
+      await c.vote(g, m, names, () => {
+        // Access, the switch and the poll itself are checked again at submission.
+        current(s, g);
+        if (!allowsPollVote(s)) throw new AppError(403, 'POLL_VOTE_NOT_ALLOWED');
+        const latest = getMessage(s, g, m.id);
+        if (latest.kind !== 'poll' || latest.restricted || latest.text !== m.text ||
+          JSON.stringify(latest.poll?.options) !== JSON.stringify(m.poll?.options) || !validChoice(latest, options))
+          throw new AppError(409, 'ORIGINAL_UNAVAILABLE');
+        started = true;
+      });
+    } catch (error) {
+      if (error instanceof AppError || error instanceof UsageError) throw error;
+      // A failure after submission may follow a vote that WhatsApp accepted: never retried here.
+      throw new AppError(started ? 502 : 409, started ? 'VOTE_UNCERTAIN' : 'VOTE_NOT_SUBMITTED');
+    }
+    const latest = store.getMessage(f, g, m.id);
+    return { ok: true, message: latest ? service.public(f, latest) : undefined };
+  });
   app.patch<{ Params: { g: string; id: string } }>('/api/groups/:g/messages/:id', async (req) => {
     const s = req.session,
       g = req.params.g;

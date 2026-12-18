@@ -5,6 +5,7 @@ import { reactionTime } from './message-updates.js';
 import { normalizeInteractive } from './interactive-content.js';
 import { normalizeSharedContent } from './shared-content.js';
 import type { Incoming, Mention } from './types.js';
+import type { ProviderPollVote } from '../polls/types.js';
 
 export const providerId = (id: string) => id.replace(/@s\.whatsapp\.net$/, '@c.us');
 export const localId = (id: string) => id.replace(/@c\.us$/, '@s.whatsapp.net');
@@ -113,7 +114,8 @@ export function incoming(row: Envelope): Incoming | undefined {
       };
   }
   const poll = z
-    .object({ name: z.string(), options: z.array(z.object({ optionName: z.string() })) })
+    .object({ name: z.string(), options: z.array(z.object({ optionName: z.string() })),
+      selectableOptionsCount: z.number().int().nonnegative().nullish() })
     .safeParse(body.pollCreationMessage ?? body.pollCreationMessageV2 ?? body.pollCreationMessageV3);
   if (poll.success)
     return {
@@ -121,6 +123,10 @@ export function incoming(row: Envelope): Incoming | undefined {
       kind: 'poll',
       text: poll.data.name,
       poll: { options: poll.data.options.map((o) => o.optionName) },
+      // GOWS decrypts every vote itself (poll.vote), so no secret or creator is kept.
+      // A count of 0 means any number of options.
+      pollContext: { source: 'provider', creators: [],
+        selectable: poll.data.selectableOptionsCount || poll.data.options.length },
     };
   if (body.protocolMessage || body.reactionMessage || body.pollUpdateMessage) return;
   const shared = normalizeSharedContent(body);
@@ -146,6 +152,40 @@ export function messageReceipt(value: unknown) {
   // A private chat may be stored under either identity of the same person.
   const chats = [...new Set([chat, ...(conversationKind(chat) === 'direct' ? users : [])])].filter((x) => conversationKind(x));
   return { id: target, level, chats, users };
+}
+
+/** Votes on a poll. GOWS decrypts each vote and names the selected options; a vote it
+ * cannot read comes as `poll.vote.failed` without them (gows-plus v1.0.50 message_polls.go:
+ * `Votes *[]string` is nil on failure, an empty list for a withdrawn vote). WAHA does
+ * not list votes in its message pages, so these events are their only source. */
+export const pollVoteEvents = ['poll.vote', 'poll.vote.failed'] as const;
+const pollVoteEvent = z.object({ event: z.enum(pollVoteEvents), payload: z.object({
+  vote: z.object({ selectedOptions: z.array(z.string()).nullish() }),
+  _data: z.object({
+    Info: z.object({ ID: z.string().min(1).max(180), Chat: z.string(), Sender: z.string().nullish(),
+      SenderAlt: z.string().nullish(), IsFromMe: z.boolean().optional() }),
+    Message: z.object({ pollUpdateMessage: z.object({
+      pollCreationMessageKey: z.object({ ID: z.string().min(1).max(180) }),
+      senderTimestampMS: z.union([z.number().int().positive(), z.string().regex(/^[0-9]{1,16}$/).transform(Number)]),
+    }) }),
+  }),
+}) });
+/** The vote and the chat it belongs to. The voter is the family account ('self') or
+ * the provider's identities of the person (PN and/or LID), never more. */
+export function pollVote(value: unknown): { chat: string; vote: ProviderPollVote } | undefined {
+  const parsed = pollVoteEvent.safeParse(value);
+  if (!parsed.success) return;
+  const { event, payload } = parsed.data, d = payload._data, chat = localId(d.Info.Chat);
+  if (!conversationKind(chat)) return;
+  const update = d.Message.pollUpdateMessage;
+  const ids = [...new Set([d.Info.Sender, d.Info.SenderAlt].map((id) => bareId(id ? localId(id) : id))
+    .filter((id): id is string => !!id && /^\d{1,64}@(lid|s\.whatsapp\.net)$/.test(id)))];
+  const voters = d.Info.IsFromMe ? ['self'] : ids;
+  if (!voters.length || new Set(voters.map((id) => id.split('@')[1])).size !== voters.length) return;
+  const selected = event === 'poll.vote' ? payload.vote.selectedOptions : null;
+  if (event === 'poll.vote' && !Array.isArray(selected)) return;
+  return { chat, vote: { target: update.pollCreationMessageKey.ID, id: d.Info.ID, time: update.senderTimestampMS,
+    voters, selected: selected ?? null } };
 }
 
 /** Changes to an existing message. WAHA leaves them out of its message pages,

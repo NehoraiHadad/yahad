@@ -105,10 +105,12 @@ export type MessageProps = {
   onOpenMedia: (id: string) => void;
   onReaction: (emoji: string) => void;
   onRetry: () => void;
+  /** Votes for the family account on this poll ([] withdraws). Resolves true when sent. */
+  onVote?: (options: number[]) => Promise<boolean>;
 };
 
 export function Message({
-  userId, message: m, group, caps, showSender, first, last, query = '', menuOpen, flash = false, onOpenMenu, onQuote, onOpenMedia, onReaction, onRetry,
+  userId, message: m, group, caps, showSender, first, last, query = '', menuOpen, flash = false, onOpenMenu, onQuote, onOpenMedia, onReaction, onRetry, onVote,
 }: MessageProps) {
   const url = mediaUrl(group, m);
   const [quoteLost, setQuoteLost] = useState(false);
@@ -149,7 +151,8 @@ export function Message({
         ) : (
           <>
             {(m.kind === 'contact' || m.kind === 'location' || m.kind === 'interactive') && <SharedContentMessage text={m.text} />}
-            {m.kind === 'poll' && <PollMessage question={m.text} options={m.poll?.options} results={m.pollResults} />}
+            {m.kind === 'poll' && <PollMessage question={m.text} options={m.poll?.options} results={m.pollResults} vote={m.pollVote}
+              onVote={caps.polls?.vote && (!m.fromMe || m.status === 'sent' || m.status === 'delivered' || m.status === 'read') ? onVote : undefined} />}
             {url && (m.kind === 'image' || m.kind === 'sticker') && (
               <MessageImage key={url} url={url} sticker={m.kind === 'sticker'} alt={m.kind === 'sticker' ? 'מדבקה' : m.text || 'תמונה שנשלחה בשיחה'}
                 onOpen={m.kind === 'image' ? () => onOpenMedia(m.id) : undefined} />

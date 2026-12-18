@@ -6,8 +6,9 @@ import type { Connector, ConnectorHooks, ConnectionState, Outgoing, StoredMessag
 import { WahaApi, sendTimeout, type WahaConfig } from './waha-api.js';
 import { WahaDirectory } from './waha-directory.js';
 import { applyRecipientReceipt, groupReceiptStatus, initialRecipients, recipientOf } from './group-receipts.js';
-import { bareId, changeEvents, chatPresence, envelope, incoming, localId, mentionedIds, messageChange, messageReceipt, presenceEvents, providerId, receiptEvents, resolveMentions, sameAuthor, type Envelope } from './waha-message.js';
+import { bareId, changeEvents, chatPresence, envelope, incoming, localId, mentionedIds, messageChange, messageReceipt, pollVote, pollVoteEvents, presenceEvents, providerId, receiptEvents, resolveMentions, sameAuthor, type Envelope } from './waha-message.js';
 import { readOnlyKind } from '../rich-content.js';
+import { ownVoteTime } from '../polls/provider.js';
 
 const session = z.object({
   status: z.string(),
@@ -28,11 +29,13 @@ const endpoints = {
   audio: 'sendVoice',
   video: 'sendVideo',
   sticker: 'sendSticker',
+  poll: 'sendPoll',
 };
 const sessionPath = 'sessions/default';
 type Change = NonNullable<ReturnType<typeof messageChange>>;
 type MessageReceipt = NonNullable<ReturnType<typeof messageReceipt>>;
-const eventNames: string[] = ['message.any', 'session.status', ...changeEvents, ...receiptEvents, ...presenceEvents];
+type PollVote = NonNullable<ReturnType<typeof pollVote>>;
+const eventNames: string[] = ['message.any', 'session.status', ...changeEvents, ...receiptEvents, ...presenceEvents, ...pollVoteEvents];
 
 /** The whole session config Yahad owns: WAHA replaces it as one piece on update. */
 function sessionConfig(config: WahaConfig, binding: string) {
@@ -116,7 +119,7 @@ export async function stageWaha(config: WahaConfig, binding: string, phone: stri
 
 /** Longer than linking needs to show a code or connect. */
 const unlinkedStartLimit = 45_000;
-type QueuedChange = { kind: 'deletion' | 'edit' | 'reaction' | 'receipt'; apply: () => Promise<boolean>; attempts: number };
+type QueuedChange = { kind: 'deletion' | 'edit' | 'reaction' | 'vote' | 'receipt'; apply: () => Promise<boolean>; attempts: number };
 export class WahaConnector implements Connector {
   readonly capabilities = {
     reply: true,
@@ -135,7 +138,9 @@ export class WahaConnector implements Connector {
     storedHistory: true,
     providerPreviews: true,
     editWindowMs: 15 * 60_000,
-    polls: { identify: true, display: true, create: false, vote: false, results: false },
+    // GOWS decrypts votes and names their options. Results stay partial: a vote cast
+    // while Yahad was not listening is never delivered again (votes are not in REST).
+    polls: { identify: true, display: true, observedResults: true, create: true, vote: true, results: false },
   };
   private api: WahaApi;
   private stopped = false;
@@ -192,7 +197,7 @@ export class WahaConnector implements Connector {
       if (presence) this.applyPresence(presence);
       return;
     }
-    const change = messageChange(event), receipt = messageReceipt(event);
+    const change = messageChange(event), receipt = messageReceipt(event), vote = pollVote(event);
     // Most receipts concern chats that were never granted, or our own reading.
     if (!receipt && receiptEvents.some((name) => name === (event as { event?: unknown } | undefined)?.event)) return;
     if (receipt && !receipt.chats.some((g) => this.hooks.allowed(g))) return;
@@ -201,6 +206,9 @@ export class WahaConnector implements Connector {
       // check. At once, so neither an outage nor a full queue can lose it: nothing would announce
       // it again. One whose original has not arrived waits for the account check like the rest.
       void this.applyChange(change).catch(() => this.hold({ kind: 'deletion', apply: () => this.applyChange(change), attempts: 0 }));
+    } else if (vote && this.state !== 'conflict') {
+      // After the page pull, so a poll that arrives together with its first vote is stored first.
+      this.hold({ kind: 'vote', apply: () => this.applyVote(vote), attempts: 0 });
     } else if ((change || receipt) && this.state !== 'conflict') {
       const kind = !change ? 'receipt' : change.message.deleted ? 'deletion' : change.message.edited ? 'edit' : 'reaction';
       this.hold({ kind, apply: () => change ? this.applyChange(change) : this.applyReceipt(receipt!), attempts: 0 });
@@ -235,11 +243,11 @@ export class WahaConnector implements Connector {
     return this.hooks.allowed(g) && !!this.hooks.getMessage(g, id);
   }
   /** Queues a change for the next pass. A full queue gives up its oldest receipt first, then
-   * reactions, edits, and last a deletion (here only of a message that has not arrived). */
+   * reactions, votes, edits, and last a deletion (here only of a message that has not arrived). */
   private hold(change: QueuedChange) {
     this.changes.push(change);
     if (this.changes.length <= 1000) return;
-    for (const kind of ['receipt', 'reaction', 'edit', 'deletion'] as const) {
+    for (const kind of ['receipt', 'reaction', 'vote', 'edit', 'deletion'] as const) {
       const at = this.changes.findIndex((item) => item.kind === kind);
       if (at >= 0) { this.changes.splice(at, 1); return; }
     }
@@ -306,7 +314,8 @@ export class WahaConnector implements Connector {
     }
     const current = session.parse(info);
     if (current.config?.metadata?.yahad !== this.binding) return this.transition('conflict');
-    if (!this.webhookUpdated && !webhookCurrent(this.config, current)) {
+    // Not while a code is shown: a restart would replace the code being scanned.
+    if (current.status !== 'SCAN_QR_CODE' && !this.webhookUpdated && !webhookCurrent(this.config, current)) {
       // WAHA stops and starts the session to apply it; the link to the phone stays.
       this.webhookUpdated = true;
       await this.api.json(sessionPath, 'PUT', { config: sessionConfig(this.config, this.binding) });
@@ -462,6 +471,15 @@ export class WahaConnector implements Connector {
     await this.hooks.incoming(message);
     return true;
   }
+  /** Counts a vote, or keeps it until its poll arrives (service ingest). */
+  private async applyVote({ chat, vote }: PollVote) {
+    const g = conversationKind(chat) === 'direct' ? this.directory.knownAs(chat) ?? chat : chat;
+    if (!this.hooks.allowed(g)) return true;
+    const self = vote.voters[0] === 'self';
+    await this.hooks.incoming({ id: vote.id, groupId: g, fromMe: self, sender: self ? 'אני' : 'משתתף/ת', time: Date.now(),
+      kind: 'text', text: '', providerPollVote: vote, guard: () => !this.stopped });
+    return true;
+  }
   private async applyReceipt({ id, level, chats, users }: MessageReceipt) {
     const g = chats.find((chat) => this.hooks.allowed(chat) && this.hooks.getMessage(chat, id));
     if (!g) return false;
@@ -555,7 +573,10 @@ export class WahaConnector implements Connector {
     if (this.stopped || this.state !== 'connected' || m.kind === 'unsupported')
       throw new SendNotSubmittedError(new Error('Unavailable'));
     const chatId = providerId(m.groupId);
-    const data = m.bytes
+    if (m.kind === 'poll' && !m.poll) throw new SendNotSubmittedError(new Error('Poll without options'));
+    const data = m.kind === 'poll'
+      ? { poll: { name: m.text, options: m.poll!.options, multipleAnswers: m.poll!.multiple } }
+      : m.bytes
       ? {
           caption: m.text,
           file: { data: m.bytes.toString('base64'), mimetype: m.mime, filename: m.filename },
@@ -570,7 +591,7 @@ export class WahaConnector implements Connector {
         chatId,
         id: m.id,
         reply_to: m.reply?.id,
-        linkPreview: false,
+        ...(m.kind === 'poll' ? {} : { linkPreview: false }),
         ...data,
       }, m.bytes ? sendTimeout(m.bytes.length) : undefined),
     );
@@ -584,8 +605,29 @@ export class WahaConnector implements Connector {
       time: Date.now(),
       kind: m.kind,
       text: m.text,
+      ...(m.kind === 'poll' ? {
+        poll: { options: m.poll!.options },
+        pollContext: { source: 'provider' as const, creators: [], selectable: m.poll!.multiple ? m.poll!.options.length : 1 },
+      } : {}),
       status: 'sent' as const,
     };
+  }
+  /** The family account's vote: the whole selection, replacing any earlier vote of the
+   * account ([] withdraws it). GOWS sends no event for a vote this device made, so a
+   * vote the provider acknowledged is counted here. */
+  async vote(g: string, m: StoredMessage, options: string[], beforeSend?: () => void) {
+    this.requireConnected();
+    if (m.kind !== 'poll' || m.groupId !== g) throw new SendNotSubmittedError(new Error('Not a poll'));
+    beforeSend?.();
+    // GOWS takes the poll's own ID alone (parseMessageIdSerialized, soft) and builds
+    // the vote from the poll it stored.
+    const ack = z.object({ id: z.string() }).parse(await this.api.json('sendPollVote', 'POST', {
+      session: 'default', chatId: providerId(g), pollMessageId: m.id, votes: options }));
+    const [mine, , id] = ack.id.split('_');
+    if (mine !== 'true' || !id || id.length > 180) throw new Error('Unmatched acknowledgement');
+    const latest = this.hooks.getMessage(g, m.id) ?? m, time = ownVoteTime(latest);
+    await this.hooks.incoming({ id, groupId: g, fromMe: true, sender: 'אני', time: Date.now(), kind: 'text', text: '',
+      providerPollVote: { target: m.id, id, time, voters: ['self'], selected: [...options] } });
   }
   async stop(logout = false) {
     this.stopped = true;
