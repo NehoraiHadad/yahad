@@ -105,7 +105,7 @@ test('GOWS identity and temporary message flags', () => {
   );
 });
 
-test('restore-waha converts a separate disconnected copy, retaining history and resetting grants', async (t) => {
+test('restore-waha converts a separate disconnected copy, retaining history and resetting grants', { skip: process.platform === 'win32' ? 'Requires the Linux backup adapter; native Windows backup acceptance remains blocked' : false }, async (t) => {
   const { createBackup, restoreBackup } = await import('../scripts/backup-lib.js');
   const { Store } = await import('../src/store.js');
   const { join } = await import('node:path');
