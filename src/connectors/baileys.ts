@@ -693,9 +693,12 @@ export class BaileysConnector implements Connector {
   async presence(g: string, active: boolean) {
     await this.require().sendPresenceUpdate(active ? 'composing' : 'paused', g);
   }
-  async read(g: string, m: StoredMessage[]) {
+  async read(g: string, m: StoredMessage[], beforeSend?: () => void) {
     const keys = m.filter((x) => !x.fromMe && x.raw).map((x) => this.key(x));
-    if (keys.length) await this.require().readMessages(keys);
+    if (!keys.length) return;
+    const socket = this.require();
+    beforeSend?.();
+    await socket.readMessages(keys);
   }
   historyAnchor(g: string, m: StoredMessage) {
     if(m.originalTimeKnown===false || restrictedStoredMessage(m))return false;

@@ -198,7 +198,9 @@ export interface Connector {
    * runs immediately before provider submission and throws to stop it. */
   vote?(group: string, message: StoredMessage, options: string[], beforeSend?: () => void): Promise<void>;
   presence(group: string, active: boolean): Promise<void>;
-  read(group: string, messages: StoredMessage[]): Promise<void>;
+  /** Read receipts for these messages. `beforeSend` runs immediately before each receipt is
+   * submitted and throws to stop it (a switch, a pause or a revocation since the request). */
+  read(group: string, messages: StoredMessage[], beforeSend?: () => void): Promise<void>;
   history(group: string, oldest: StoredMessage | undefined): Promise<string | void | { processed: number }>;
   historyAnchor?(group: string, message: StoredMessage): boolean;
   approved?(group: string): Promise<void>;

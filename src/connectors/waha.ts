@@ -739,7 +739,7 @@ export class WahaConnector implements Connector {
   }
   /** Read receipts for messages others sent, by their full provider IDs. WAHA's sendSeen
    * without IDs would read the whole chat's last 7 days, so it is never called without them. */
-  async read(g: string, messages: StoredMessage[]) {
+  async read(g: string, messages: StoredMessage[], beforeSend?: () => void) {
     this.requireConnected();
     const wanted = new Map(messages
       .filter((m) => m.groupId === g && !m.fromMe && !m.deleted && !m.restricted)
@@ -751,8 +751,11 @@ export class WahaConnector implements Connector {
       const ids = await this.unreadIds(chat, wanted);
       this.requireConnected();
       if (!this.hooks.allowed(g)) return;
-      if (ids.length)
+      if (ids.length) {
+        // Paging awaited the provider: whatever was allowed then is checked again now.
+        beforeSend?.();
         await this.api.json('sendSeen', 'POST', { session: 'default', chatId: providerId(chat), messageIds: ids, type: 'read' });
+      }
       if (!wanted.size) return;
     }
   }

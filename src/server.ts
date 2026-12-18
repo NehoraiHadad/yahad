@@ -1016,7 +1016,9 @@ export async function createApp(
     requireSharing({ store }, s, 'read');
     const { ids } = z.object({ ids: z.array(z.string().min(1).max(180)).max(80) }).strict().parse(req.body);
     const messages = ids.map((id) => getMessage(s, g, id));
-    await service.connector(s.user.familyId).read(g, messages);
+    // The connector may wait on the provider before it sends; the chat, the session and the
+    // parent's switch are checked again right before each receipt, as sends are.
+    await service.connector(s.user.familyId).read(g, messages, () => { current(s, g); requireSharing({ store }, s, 'read'); });
     return { ok: true };
   });
   app.get<{ Params: { g: string } }>('/api/groups/:g/history', async req => {

@@ -59,6 +59,10 @@ export async function fixture(upgrade = false) {
     forwardStatus: 0,
     /** While set, the provider's single-message lookup waits for it. */
     hold: null as Promise<void> | null,
+    /** While set, a chat's own message page (read receipts) waits for it after being logged. */
+    pageHold: null as Promise<void> | null,
+    /** How many coming session updates (PUT) fail with 500. */
+    updateFails: 0,
     session: undefined as unknown,
     /** Synthetic private chats, contacts and LID pairs for the provider's lists. */
     chats: [] as { id: string; name?: string | null; conversationTimestamp?: number }[],
@@ -130,6 +134,7 @@ export async function fixture(upgrade = false) {
         const own = data.chatRows[req.params.chat];
         if (!own) return [message('old', 'Older message', allowed, now - 500)];
         data.actions.push({ method: 'PAGE', target: req.params.chat, body: req.query });
+        if (data.pageHold) await data.pageHold;
         const gte = Number(req.query['filter.timestamp.gte'] ?? 0), lte = Number(req.query['filter.timestamp.lte'] ?? Infinity);
         const offset = Number(req.query.offset ?? 0);
         return own.filter((row) => row.timestamp >= gte && row.timestamp <= lte)
@@ -205,7 +210,8 @@ export async function fixture(upgrade = false) {
     data.outbox.push({ endpoint: 'sendImage', body: { ...(req.body as object), file: undefined } });
     return { id: 'true_' + chatId + '_' + id + '_11@c.us' };
   });
-  provider.put('/api/sessions/default', async (req) => {
+  provider.put('/api/sessions/default', async (req, reply) => {
+    if (data.updateFails > 0) { data.updateFails--; return reply.code(500).send(); }
     data.updates.push(req.body as Record<string, any>);
     Object.assign(data.session as object, { config: (req.body as { config: unknown }).config });
     return data.session;
