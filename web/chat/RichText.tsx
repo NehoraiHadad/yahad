@@ -20,7 +20,7 @@ export function RichText({ text, mentions, query = '' }: { text: string; mention
           );
         }
         if (part.type === 'mention')
-          return <span key={i} className="cv-mention" title={part.name}><Marked text={part.text} query={query} /></span>;
+          return <span key={i} className={part.self ? 'cv-mention is-self' : 'cv-mention'} title={part.self ? 'הזכירו אותך' : part.name}><Marked text={part.text} query={query} /></span>;
         return <Marked key={i} text={part.text} query={query} />;
       })}
     </>

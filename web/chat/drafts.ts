@@ -1,4 +1,5 @@
 import { newClientId } from '../clientId';
+import { fitDraftMentions, type DraftMention } from './mentionEditing';
 
 /** Per-account, per-chat composer drafts (docs/DESIGN.md §5.3).
  *
@@ -13,6 +14,8 @@ export type Draft = {
   text: string;
   /** The message this draft replies to. */
   replyId?: string;
+  /** `@name` mentions in the text, with their opaque member tokens (never a number). */
+  mentions?: DraftMention[];
   /** Names and sizes of attachments that were in the tray (the files are session-only). */
   files?: DraftFile[];
   /** A send whose outcome is unknown: its client id. Never sent again without the explicit button. */
@@ -51,6 +54,8 @@ function clean(value: unknown): Draft | null {
   };
   const replyId = str(v.replyId, 300), pending = str(v.pending, 64), sendId = str(v.sendId, 64);
   if (replyId) draft.replyId = replyId;
+  const mentions = Array.isArray(v.mentions) ? fitDraftMentions(draft.text, v.mentions.slice(0, 32) as DraftMention[]) : [];
+  if (mentions.length) draft.mentions = mentions;
   if (files.length) draft.files = files;
   if (pending && CLIENT_ID.test(pending)) draft.pending = pending;
   if (sendId && CLIENT_ID.test(sendId)) draft.sendId = sendId;
@@ -58,7 +63,7 @@ function clean(value: unknown): Draft | null {
 }
 const CLIENT_ID = /^[0-9a-f-]{36}$/i;
 const sameContent = (a: Draft, b: Draft) => a.text === b.text && a.replyId === b.replyId &&
-  JSON.stringify(a.files ?? []) === JSON.stringify(b.files ?? []);
+  JSON.stringify(a.files ?? []) === JSON.stringify(b.files ?? []) && JSON.stringify(a.mentions ?? []) === JSON.stringify(b.mentions ?? []);
 /** A draft stored before drafts carried their identity: each tab derives the same one from what is
  * stored (FNV-1a over it, shaped as a version 4 UUID), never one of its own. */
 function derivedSendId(d: Draft) {
@@ -162,7 +167,7 @@ export function writeDraft(userId: string, groupId: string,
  * uncertain state instead of a draft that could be sent twice. `sendId` gives the draft a new identity. */
 export function markPending(userId: string, groupId: string, clientId: string | null, sendId?: string) {
   const previous = readDraft(userId, groupId);
-  writeDraft(userId, groupId, { text: previous?.text ?? '', replyId: previous?.replyId, files: previous?.files, pending: clientId ?? undefined, sendId });
+  writeDraft(userId, groupId, { text: previous?.text ?? '', replyId: previous?.replyId, mentions: previous?.mentions, files: previous?.files, pending: clientId ?? undefined, sendId });
 }
 
 /** Removes one chat's draft and its session attachments, e.g. after a confirmed revocation. */
@@ -263,7 +268,8 @@ export function settleSend(userId: string | undefined, groupId: string, part: Se
     // Only what was sent leaves the draft: another tab may have written a newer text meanwhile.
     const sentText = outcome === 'sent' && part.carriesText && (part.text === undefined ? own : part.text === previous.text);
     writeDraft(userId, groupId, {
-      text: sentText ? '' : previous?.text ?? '', replyId: sentText ? undefined : previous?.replyId, files,
+      text: sentText ? '' : previous?.text ?? '', replyId: sentText ? undefined : previous?.replyId,
+      mentions: sentText ? undefined : previous?.mentions, files,
       pending: outcome === 'unknown' ? part.clientId : own ? undefined : previous.pending,
       // A settled identity is never offered again: the server holds a record of it.
       sendId: outcome !== 'unknown' && previous.sendId === part.clientId ? newClientId() : undefined,

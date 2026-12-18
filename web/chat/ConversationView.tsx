@@ -8,7 +8,8 @@ import { HistoryPanel } from '../HistoryPanel';
 import { Banner, Button, Dialog, EmptyState, IconButton, Menu, SearchField, Sheet, avatarTint, cx, useToast } from '../ui';
 import { Composer } from './Composer';
 import { discardDraft, readDraft } from './drafts';
-import { isVisualMedia, streamItems } from './conversationLayout';
+import { isVisualMedia, mentionsMe, streamItems } from './conversationLayout';
+import { ForwardSheet } from './ForwardSheet';
 import { MediaGallery, MediaViewer } from './MediaViewer';
 import { MediaGrid, Message } from './Message';
 import { MessageMenu } from './MessageMenu';
@@ -58,6 +59,7 @@ export function ConversationView({
   const [viewer, setViewer] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<PublicMessage | null>(null), [confirmRetry, setConfirmRetry] = useState<PublicMessage | null>(null);
   const [showParent, setShowParent] = useState<PublicMessage | null>(null), [showParentBusy, setShowParentBusy] = useState(false);
+  const [forwarding, setForwarding] = useState<PublicMessage | null>(null);
   const toast = useToast();
   const [far, setFar] = useState(false), [announce, setAnnounce] = useState('');
   const readable = !!current?.canRead && groupsVerified;
@@ -82,7 +84,7 @@ export function ConversationView({
   // Everything that belongs to one open chat closes with it (and on revocation).
   useEffect(() => {
     setViewer(null); setGalleryOpen(false); setMoreOpen(false); setConfirmDelete(null); setConfirmRetry(null);
-    setShowParent(null); setFar(false); setAnnounce('');
+    setShowParent(null); setForwarding(null); setFar(false); setAnnounce('');
     if (activeSelected) title.current?.focus({ preventScroll: true });
   }, [activeSelected]);
 
@@ -116,7 +118,7 @@ export function ConversationView({
     newest.current = last?.id ?? null;
     if (!last || busy || !previous || previous === last.id || last.fromMe || last.deleted) return;
     if (messages.findIndex((m) => m.id === previous) < 0) return;
-    setAnnounce(`${direct ? '' : last.sender + ': '}${last.text || 'הודעה חדשה'}`);
+    setAnnounce(`${mentionsMe(last) ? 'הזכירו אותך. ' : ''}${direct ? '' : last.sender + ': '}${last.text || 'הודעה חדשה'}`);
   }, [messages, busy, direct]);
 
   const onScroll = () => {
@@ -328,6 +330,7 @@ export function ConversationView({
             caps={c}
             onClose={() => setMenu(null)}
             onReply={() => menuMessage && doReply(menuMessage)}
+            onForward={() => { setForwarding(menuMessage); setMenu(null); }}
             onReaction={(emoji) => menuMessage && react(menuMessage, emoji)}
             onCopy={() => menuMessage && void copyText(menuMessage.text, 'ההודעה הועתקה')}
             onShowParent={() => setShowParent(menuMessage)}
@@ -408,6 +411,7 @@ export function ConversationView({
             clearEditing={() => setEditing(null)}
             userId={me.user.id}
             onRestoreReply={setReply}
+            mentionable={!!c.mentions && composerGroup.kind !== 'direct'}
             viewport={viewport}
             onSent={() => {
               setEditing(null);
@@ -450,11 +454,15 @@ export function ConversationView({
           <Button variant="primary" onClick={() => {
             const m = confirmRetry!;
             setConfirmRetry(null);
+            // The same request again: the text without the name prefix, and the same mentions.
+            const prefix = m.authorLabel && m.text.startsWith(m.authorLabel + ': ') ? m.authorLabel.length + 2 : 0;
+            const mentions = (m.mentions ?? []).flatMap((x) => x.token && x.start >= prefix ? [{ token: x.token, start: x.start - prefix, length: x.length }] : []);
             void action(() =>
               api('/groups/' + encodeURIComponent(current!.id) + '/messages', 'POST', {
                 clientId: m.clientId,
-                text: m.authorLabel && m.text.startsWith(m.authorLabel + ': ') ? m.text.slice(m.authorLabel.length + 2) : m.text,
+                text: m.text.slice(prefix),
                 replyId: m.reply?.id,
+                ...(mentions.length ? { mentions } : {}),
               }),
             );
           }}>שליחה שוב</Button>
@@ -462,6 +470,19 @@ export function ConversationView({
       >
         <p>השרת אישר שההודעה לא יצאה. היא תישלח שוב עם אותו מזהה.</p>
       </Dialog>
+      {current && (
+        <ForwardSheet
+          message={forwarding}
+          from={current.id}
+          groups={groups}
+          isParent={isParent}
+          senderLabel={me.senderLabel}
+          retryKey={me.connection}
+          onClose={() => setForwarding(null)}
+          onForwarded={(title) => { setForwarding(null); say(`ההודעה הועברה אל ${title}`); void refreshGroupData(); }}
+          onError={onError}
+        />
+      )}
       <Sheet
         open={!!showParent}
         onClose={() => setShowParent(null)}
