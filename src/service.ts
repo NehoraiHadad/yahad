@@ -250,6 +250,7 @@ export class ChatService {
       },
       maxMedia: this.store.config.maxMedia,
       allowed: (g) => active() && this.store.retained(f, g),
+      granted: () => active() ? this.store.all('SELECT DISTINCT group_id FROM grants WHERE family_id=? ORDER BY group_id', f).map(row => String(row.group_id)) : [],
       incoming: async m => {
         const permitted = () => active() && (!m.guard || m.guard());
         if (!permitted()) return;

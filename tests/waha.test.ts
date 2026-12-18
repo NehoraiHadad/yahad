@@ -225,7 +225,7 @@ test('default local socket wakes an authenticated pull and closes with the app',
   assert.equal(socket.url.pathname, '/ws');
   assert.equal(socket.url.searchParams.get('session'), 'default');
   assert.equal(socket.url.searchParams.get('events'),
-    'message.any,session.status,message.revoked,message.edited,message.reaction,message.ack,message.ack.group');
+    'message.any,session.status,message.revoked,message.edited,message.reaction,message.ack,message.ack.group,presence.update');
   assert.equal(socket.url.searchParams.get('x-api-key'), f.config.waha!.apiKey);
   const pulls = f.data.pulls;
   f.data.rows.push(message('socket', 'Socket delivery'));

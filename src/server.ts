@@ -33,6 +33,7 @@ import { updateStatus, requestUpdate, updateTargetSchema } from './updates.js';
 import type { RouteContext } from './route-context.js';
 import { registerFamilyRoutes } from './family-api.js';
 import { registerSafetyRoutes } from './safety/routes.js';
+import { registerSharingRoutes, requireSharing } from './sharing/routes.js';
 import { SafetyWorker } from './safety/worker.js';
 import { WordListDetector } from './safety/lexicon.js';
 import type { ConnectorHooks, Connector, StoredMessage, SendKind } from './connectors/types.js';
@@ -313,6 +314,8 @@ export async function createApp(
       homeNetwork: s.user.role === 'parent' ? config.homeNetwork : undefined,
       // A child sees that word alerts are on, never the words or what they found.
       safetyActive: s.user.role === 'child' ? store.safety.active(s.user.familyId, s.user.id) : undefined,
+      // What this child's use shows other people (the parent's switches); a parent shows all.
+      sharing: s.user.role === 'child' ? store.sharing.get(s.user.familyId, s.user.id) : undefined,
     };
   });
   app.post('/api/activity', async () => ({ ok: true }));
@@ -790,7 +793,8 @@ export async function createApp(
       g = req.params.g;
     group(s, g);
     capable(s, 'typing');
-    const { active } = z.object({ active: z.boolean() }).parse(req.body);
+    requireSharing({ store }, s, 'typing');
+    const { active } = z.object({ active: z.boolean() }).strict().parse(req.body);
     await service.connector(s.user.familyId).presence(g, active);
     return { ok: true };
   });
@@ -809,7 +813,8 @@ export async function createApp(
       g = req.params.g;
     group(s, g);
     capable(s, 'read');
-    const { ids } = z.object({ ids: z.array(z.string().max(180)).max(80) }).parse(req.body);
+    requireSharing({ store }, s, 'read');
+    const { ids } = z.object({ ids: z.array(z.string().min(1).max(180)).max(80) }).strict().parse(req.body);
     const messages = ids.map((id) => getMessage(s, g, id));
     await service.connector(s.user.familyId).read(g, messages);
     return { ok: true };
@@ -1072,6 +1077,7 @@ export async function createApp(
   };
   registerFamilyRoutes(routeContext);
   registerSafetyRoutes(routeContext);
+  registerSharingRoutes(routeContext);
   // Word alerts run beside delivery, never in front of it (src/safety).
   const safetyWorker = new SafetyWorker(store, store.safety, store.safetyQueue, [new WordListDetector()],
     f => service.notify(f, undefined, 'alerts'));

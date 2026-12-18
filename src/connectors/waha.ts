@@ -6,12 +6,15 @@ import type { Connector, ConnectorHooks, ConnectionState, Outgoing, StoredMessag
 import { WahaApi, sendTimeout, type WahaConfig } from './waha-api.js';
 import { WahaDirectory } from './waha-directory.js';
 import { applyRecipientReceipt, groupReceiptStatus, initialRecipients, recipientOf } from './group-receipts.js';
-import { bareId, changeEvents, envelope, incoming, localId, mentionedIds, messageChange, messageReceipt, providerId, receiptEvents, resolveMentions, sameAuthor, type Envelope } from './waha-message.js';
+import { bareId, changeEvents, chatPresence, envelope, incoming, localId, mentionedIds, messageChange, messageReceipt, presenceEvents, providerId, receiptEvents, resolveMentions, sameAuthor, type Envelope } from './waha-message.js';
 import { readOnlyKind } from '../rich-content.js';
 
 const session = z.object({
   status: z.string(),
-  config: z.object({ metadata: z.object({ yahad: z.string().optional() }).nullish() }).nullish(),
+  config: z.object({
+    metadata: z.object({ yahad: z.string().optional() }).nullish(),
+    webhooks: z.array(z.object({ url: z.string().nullish(), events: z.array(z.string()).nullish() })).nullish(),
+  }).nullish(),
   me: z.object({ id: z.string(), lid: z.string().nullish() }).nullish(),
 });
 const group = z.object({
@@ -29,27 +32,41 @@ const endpoints = {
 const sessionPath = 'sessions/default';
 type Change = NonNullable<ReturnType<typeof messageChange>>;
 type MessageReceipt = NonNullable<ReturnType<typeof messageReceipt>>;
-const eventNames = ['message.any', 'session.status', ...changeEvents, ...receiptEvents];
+const eventNames: string[] = ['message.any', 'session.status', ...changeEvents, ...receiptEvents, ...presenceEvents];
 
-function startSession(api: WahaApi, config: WahaConfig, binding: string) {
-  return api.json('sessions', 'POST', {
-    name: 'default',
-    start: true,
-    config: {
-      metadata: { yahad: binding },
-      webhooks:
-        config.callback && config.hookKey
-          ? [
-              {
-                url: config.callback,
-                events: eventNames,
-                customHeaders: [{ name: 'X-Yahad-Hook', value: config.hookKey }],
-              },
-            ]
-          : [],
-    },
-  });
+/** The whole session config Yahad owns: WAHA replaces it as one piece on update. */
+function sessionConfig(config: WahaConfig, binding: string) {
+  return {
+    metadata: { yahad: binding },
+    webhooks:
+      config.callback && config.hookKey
+        ? [
+            {
+              url: config.callback,
+              events: eventNames,
+              customHeaders: [{ name: 'X-Yahad-Hook', value: config.hookKey }],
+            },
+          ]
+        : [],
+  };
 }
+function startSession(api: WahaApi, config: WahaConfig, binding: string) {
+  return api.json('sessions', 'POST', { name: 'default', start: true, config: sessionConfig(config, binding) });
+}
+/** A webhook's event list is fixed when the session is created. A session from an older
+ * release lacks newer events (such as presence.update) until its config is updated. */
+function webhookCurrent(config: WahaConfig, current: z.infer<typeof session>) {
+  if (!config.callback || !config.hookKey) return true;
+  const hooks = current.config?.webhooks ?? [];
+  const events = new Set(hooks[0]?.events ?? []);
+  return hooks.length === 1 && hooks[0].url === config.callback &&
+    events.size === eventNames.length && eventNames.every((name) => events.has(name));
+}
+/** WhatsApp lets a chat presence lapse after about 10 s (Baileys README, "Update Presence");
+ * a typist who never sent "paused" stops counting after that. */
+const presenceExpiresMs = 10_000;
+/** Visible messages lie close together; a span wider than this many pages is not read further. */
+const readPages = 5;
 
 async function loadCatalog(api: WahaApi, knownGroups: () => string[]) {
   // Reconciliation deletes groups absent from the catalog. Re-fetch from
@@ -111,8 +128,8 @@ export class WahaConnector implements Connector {
     audio: true,
     edit: true,
     delete: true,
-    typing: false,
-    read: false,
+    typing: true,
+    read: true,
     receipts: true,
     historyRequest: true,
     storedHistory: true,
@@ -139,6 +156,12 @@ export class WahaConnector implements Connector {
   private directory: WahaDirectory;
   /** Receipt patches gathered during one pass of the change queue. */
   private receipts?: Map<string, { g: string; id: string; patch: Partial<StoredMessage> }>;
+  /** Per chat, who is typing and since when (participant JIDs, never sent to a client). */
+  private typists = new Map<string, Map<string, number>>();
+  /** Chats whose presence this WhatsApp connection has asked for. */
+  private subscribed = new Set<string>();
+  /** One config update per run, so a WAHA that kept another event list cannot loop restarts. */
+  private webhookUpdated = false;
   constructor(
     private hooks: ConnectorHooks,
     private config: WahaConfig,
@@ -150,6 +173,8 @@ export class WahaConnector implements Connector {
   private transition(state: ConnectionState, qr?: string) {
     if (this.stopped || (!qr && this.state === state)) return;
     if (state === 'conflict' || state === 'qr') this.changes = [];
+    // A presence subscription lasts as long as the WhatsApp connection that made it.
+    if (state !== 'connected') { this.subscribed.clear(); this.typists.clear(); }
     this.state = state;
     this.hooks.state(state, qr);
   }
@@ -161,6 +186,12 @@ export class WahaConnector implements Connector {
   }
   wake(event?: unknown) {
     if (this.stopped) return;
+    // Typing is passed on as it comes; it needs no pull.
+    if ((event as { event?: unknown } | undefined)?.event === 'presence.update') {
+      const presence = chatPresence(event);
+      if (presence) this.applyPresence(presence);
+      return;
+    }
     const change = messageChange(event), receipt = messageReceipt(event);
     // Most receipts concern chats that were never granted, or our own reading.
     if (!receipt && receiptEvents.some((name) => name === (event as { event?: unknown } | undefined)?.event)) return;
@@ -180,6 +211,24 @@ export class WahaConnector implements Connector {
       this.again = true;
       this.schedule(100);
     }
+  }
+  private applyPresence({ chat, updates }: NonNullable<ReturnType<typeof chatPresence>>) {
+    if (this.state !== 'connected') return;
+    // A private chat may be announced under the person's other identity.
+    const g = conversationKind(chat) === 'direct' ? this.directory.knownAs(chat) : chat;
+    if (!g || !this.hooks.allowed(g)) return;
+    const self = new Set(this.self.map((id) => bareId(id && localId(id))).filter(Boolean));
+    const others = updates.filter((update) => !self.has(update.participant));
+    if (!others.length) return;
+    const now = Date.now(), typing = this.typists.get(g) ?? new Map<string, number>();
+    for (const { participant, active } of others) {
+      if (active) typing.set(participant, now);
+      else typing.delete(participant);
+    }
+    for (const [participant, since] of typing) if (now - since >= presenceExpiresMs) typing.delete(participant);
+    if (typing.size) this.typists.set(g, typing);
+    else this.typists.delete(g);
+    this.hooks.typing(g, typing.size > 0);
   }
   private stored({ groupId, id }: { groupId: string; id: string }) {
     const g = this.directory.knownAs(groupId) ?? groupId;
@@ -257,6 +306,12 @@ export class WahaConnector implements Connector {
     }
     const current = session.parse(info);
     if (current.config?.metadata?.yahad !== this.binding) return this.transition('conflict');
+    if (!this.webhookUpdated && !webhookCurrent(this.config, current)) {
+      // WAHA stops and starts the session to apply it; the link to the phone stays.
+      this.webhookUpdated = true;
+      await this.api.json(sessionPath, 'PUT', { config: sessionConfig(this.config, this.binding) });
+      return;
+    }
     this.subscribe();
     const account = this.hooks.authGet('waha:account');
     if (current.status === 'STOPPED') {
@@ -306,6 +361,17 @@ export class WahaConnector implements Connector {
     this.transition('connected');
     await this.catchUp();
     await this.applyChanges();
+    for (const g of this.hooks.granted?.() ?? []) await this.subscribePresence(g);
+  }
+  /** Typing from others in a chat a child may open. Each chat is asked once per connection;
+   * a refusal is not repeated until the next one. */
+  private async subscribePresence(g: string) {
+    if (this.stopped || this.state !== 'connected' || this.subscribed.has(g) || !this.hooks.allowed(g)) return;
+    this.subscribed.add(g);
+    await this.api.json('default/presence/' + encodeURIComponent(providerId(g)) + '/subscribe', 'POST').catch(() => undefined);
+  }
+  async approved(g: string) {
+    await this.subscribePresence(g);
   }
   async groups() {
     if (this.stopped || this.state !== 'connected') throw new Error('WAHA not connected');
@@ -566,10 +632,52 @@ export class WahaConnector implements Connector {
     this.requireConnected();
     return found;
   }
-  async presence() {
-    throw new Error('Unsupported');
+  /** GOWS sends WhatsApp's chat state (typing or paused) to this chat only; it does not
+   * mark the account online (WAHA_PRESENCE_AUTO_ONLINE=false keeps it offline). */
+  async presence(g: string, active: boolean) {
+    this.requireConnected();
+    await this.api.json(active ? 'startTyping' : 'stopTyping', 'POST', { session: 'default', chatId: providerId(g) });
   }
-  async read() {
-    throw new Error('Unsupported');
+  /** Read receipts for messages others sent, by their full provider IDs. WAHA's sendSeen
+   * without IDs would read the whole chat's last 7 days, so it is never called without them. */
+  async read(g: string, messages: StoredMessage[]) {
+    this.requireConnected();
+    const wanted = new Map(messages
+      .filter((m) => m.groupId === g && !m.fromMe && !m.deleted && !m.restricted)
+      .map((m) => [m.id, Math.floor(m.time / 1000)]));
+    if (!wanted.size) return;
+    // A private chat's messages may be held under the person's other identity.
+    const chats = conversationKind(g) === 'direct' ? [g, this.directory.alias(g)].filter((x): x is string => !!x) : [g];
+    for (const chat of chats) {
+      const ids = await this.unreadIds(chat, wanted);
+      this.requireConnected();
+      if (!this.hooks.allowed(g)) return;
+      if (ids.length)
+        await this.api.json('sendSeen', 'POST', { session: 'default', chatId: providerId(chat), messageIds: ids, type: 'read' });
+      if (!wanted.size) return;
+    }
+  }
+  /** The provider's full IDs (`false_<chat>_<id>`, in a group `…_<sender>`) of the wanted
+   * messages held in `chat`, read from pages that cover their time span. Found ones leave `wanted`. */
+  private async unreadIds(chat: string, wanted: Map<string, number>) {
+    const times = [...wanted.values()];
+    const span = '&filter.timestamp.gte=' + Math.min(...times) + '&filter.timestamp.lte=' + Math.max(...times);
+    const group = conversationKind(chat) === 'group', ids: string[] = [];
+    for (let page = 0; page < readPages && wanted.size; page++) {
+      const rows = z.array(z.unknown()).parse(await this.api.json(this.api.messages(chat) +
+        '?downloadMedia=false&sortOrder=asc&limit=100&offset=' + page * 100 + span));
+      for (const value of rows) {
+        const parsed = envelope.safeParse(value);
+        if (!parsed.success) continue;
+        const row = parsed.data, id = row._data.Info.ID, prefix = 'false_' + row.from + '_' + id;
+        if (row.fromMe || localId(row.from) !== chat || !wanted.has(id)) continue;
+        // In a group the receipt names the sender, which only the full ID carries.
+        if (group ? !row.id.startsWith(prefix + '_') || !row.id.slice(prefix.length + 1).includes('@') : row.id !== prefix) continue;
+        ids.push(row.id);
+        wanted.delete(id);
+      }
+      if (rows.length < 100) break;
+    }
+    return ids;
   }
 }

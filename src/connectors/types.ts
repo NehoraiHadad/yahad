@@ -147,6 +147,8 @@ export interface ConnectorHooks {
   retentionToken?: (group: string) => string | undefined;
   history?: (notice: HistoryNotice) => void;
   allowed: (group: string) => boolean;
+  /** Chats granted to at least one child: where others' typing is worth subscribing to. */
+  granted?: () => string[];
   incoming: (message: Incoming) => Promise<void>;
   state: (state: ConnectionState, qr?: string) => void;
   update: (group: string, id: string, patch: Partial<StoredMessage>) => void;

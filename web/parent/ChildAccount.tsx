@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Trash2, X } from 'lucide-react';
 import { shownError, type ShownError } from '../api';
 import { ChildAccessSettings } from '../ChildAccessSettings';
@@ -6,7 +6,7 @@ import type { ActionOutcome, ChildAccessChange } from '../childManagementState';
 import { InlineError } from '../ErrorReference';
 import type { familyProgress } from '../FamilyProgress';
 import { Button, Dialog, EmptyState, Field, IconButton, Sheet, Switch, useToast } from '../ui';
-import { checkWord, deleteChild, saveSafety, type SafetyEntry } from './familyApi';
+import { checkWord, deleteChild, readSharing, saveSafety, saveSharing, type SafetyEntry, type Sharing } from './familyApi';
 import { chatCount } from './format';
 import { IdentitySettings } from './IdentitySettings';
 import type { FamilyFeatures } from './Parent';
@@ -38,6 +38,7 @@ export function ChildAccount({ child, busy, stale, features, onSettings, onAcces
             ? <EmptyState tone="error" text="לא הצלחנו לטעון את הגדרות ההתראות." action={<Button onClick={features.refresh}>ניסיון נוסף</Button>}/>
             : <p className="parent-card t-small t-muted" role="status">טוענים…</p>}
         </section>}
+    <WhatOthersSee key={`sharing-${child.id}`} child={child} disabled={disabled}/>
     <ChildAccessSettings child={child} disabled={disabled} stale={stale} onChange={onAccess}/>
     <section className="parent-section" aria-labelledby="delete-child-title">
       <h2 id="delete-child-title" className="parent-subhead">מחיקה</h2>
@@ -91,6 +92,46 @@ export function WordAlerts({ child, entry, disabled, onSaved }: { child: { id: s
       </form>
       <p className="t-small t-muted">ההתראה מגיעה לכאן, ל״התראות״. אף אחד בשיחה לא יודע עליה.</p>
     </div>
+  </section>;
+}
+
+export const sharingRows: { key: keyof Sharing; label: string; consequence: (name: React.ReactNode) => React.ReactNode }[] = [
+  { key: 'read', label: 'אישורי קריאה',
+    consequence: name => <>כש<bdi>{name}</bdi> קוראים, האחרים בשיחה רואים שהחשבון שלך קרא, וההודעות מסומנות כנקראו גם בטלפון שלך.</> },
+  { key: 'typing', label: 'מקלידים…',
+    consequence: name => <>כש<bdi>{name}</bdi> כותבים, האחרים בשיחה רואים שהחשבון שלך מקליד.</> },
+  { key: 'polls', label: 'הצבעה בסקרים',
+    consequence: name => <>הצבעה של <bdi>{name}</bdi> נספרת כהצבעה של החשבון שלך, וכולם בקבוצה רואים אותה, גם בטלפון שלך.</> },
+];
+
+/** "What others see": each thing a child's use shows other people as the parent's account.
+ * All are on until the parent turns one off. A failed save puts the previous value back. */
+export function WhatOthersSee({ child, disabled }: { child: { id: string; name: string }; disabled: boolean }) {
+  const [value, setValue] = useState<Sharing | null>(null), [failed, setFailed] = useState(false);
+  const [saving, setSaving] = useState<keyof Sharing | null>(null), [error, setError] = useState<{ key: keyof Sharing; shown: ShownError } | null>(null);
+  const load = () => {
+    setFailed(false);
+    readSharing(child.id).then(({ read, typing, polls }) => setValue({ read, typing, polls }), () => setFailed(true));
+  };
+  useEffect(load, [child.id]);
+  const save = async (key: keyof Sharing, on: boolean) => {
+    if (!value || saving) return;
+    const previous = value;
+    setValue({ ...value, [key]: on }); setSaving(key); setError(null);
+    try { const { read, typing, polls } = await saveSharing(child.id, { ...value, [key]: on }); setValue({ read, typing, polls }); }
+    catch (e) { setValue(previous); setError({ key, shown: shownError(e) }); }
+    finally { setSaving(null); }
+  };
+  return <section className="parent-section" aria-labelledby="sharing-title">
+    <h2 id="sharing-title" className="parent-subhead">מה אחרים רואים</h2>
+    {value ? <div className="parent-card">
+      {sharingRows.map(row => <Switch key={row.key} label={row.label} checked={value[row.key]} disabled={disabled}
+        busy={saving === row.key} description={row.consequence(child.name)}
+        error={error?.key === row.key ? <>{error.shown.text}</> : undefined}
+        onChange={on => void save(row.key, on)}/>)}
+    </div>
+      : failed ? <EmptyState tone="error" text="לא הצלחנו לטעון את ההגדרות האלה." action={<Button onClick={load}>ניסיון נוסף</Button>}/>
+        : <p className="parent-card t-small t-muted" role="status">טוענים…</p>}
   </section>;
 }
 

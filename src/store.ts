@@ -8,6 +8,7 @@ import { initializeMediaAttempts } from './media-attempts.js';
 import { fitMentions } from './mentions.js';
 import { initializeSafety, SafetyFindings } from './safety/findings.js';
 import { SafetyQueue, observeMessage } from './safety/queue.js';
+import { initializeSharing, SharingSettings } from './sharing/settings.js';
 import { restrictedStoredMessage, restrictedPlaceholder } from './connectors/message-retention.js';
 import { Diagnostics } from './diagnostics.js';
 import { DATABASE_SCHEMA, USERS_TABLE, migrateAccountNames } from './db.js';
@@ -58,6 +59,8 @@ export class Store {
   /** Word alerts and "show my parent" (src/safety). */
   readonly safety!: SafetyFindings;
   readonly safetyQueue!: SafetyQueue;
+  /** What a child's use of the account shows others (src/sharing). */
+  readonly sharing!: SharingSettings;
   constructor(config: Config, options: { usageClock?: () => number } = {}) {
     this.config = config;
     this.diagnostics = new Diagnostics(config);
@@ -116,6 +119,8 @@ export class Store {
       initializeSafety(this);
       this.safety = new SafetyFindings(this);
       this.safetyQueue = new SafetyQueue(this);
+      initializeSharing(this);
+      this.sharing = new SharingSettings(this);
       this.cleanOrphans();
     } catch (error) { this.db.close(); throw error; }
   }

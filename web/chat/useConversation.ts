@@ -189,7 +189,8 @@ export function useConversation({
       setGroups(data);
     } catch { /* Full permission refresh/reconnect owns recovery and its stale flag. */ }
   }, []);
-  useVisibleChatRead(viewport, activeSelected, groupsVerified && !busy && results === null && !overlayOpen, !!c.read, messages, refreshGroupData);
+  // A provider read receipt shows others that the parent's account read: only as the parent's switch for a child allows.
+  useVisibleChatRead(viewport, activeSelected, groupsVerified && !busy && results === null && !overlayOpen, !!c.read && me.sharing?.read !== false, messages, refreshGroupData);
   const fetching = useRef<{ group: string; generation: number; done: Promise<void>; next: Promise<void> | null } | null>(null);
   // Until the first page of the open chat arrives, every request is its opening one.
   const opening = useRef(false);
@@ -315,7 +316,12 @@ export function useConversation({
         typingTimer.current = setTimeout(() => setTyping(false), 6000);
       }
     });
-    source.addEventListener('paused', () => setTyping(false));
+    // Someone stopping in another chat says nothing about the open one.
+    source.addEventListener('paused', (e) => {
+      if (JSON.parse((e as MessageEvent).data).group !== selectedRef.current) return;
+      setTyping(false);
+      if (typingTimer.current) clearTimeout(typingTimer.current);
+    });
     source.addEventListener('usage', budget.reconcile);
     source.onerror = () => {
       setOnline(false);
