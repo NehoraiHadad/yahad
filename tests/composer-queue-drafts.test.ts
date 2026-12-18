@@ -314,6 +314,7 @@ test('a late check of an old send, its text unknown, leaves a newer draft alone'
   writeDraft('u', 'g', { text: 'newer', replyId: 'Y', pending: undefined });
   settleSend('u', 'g', part, 'sent');
   assert.equal(readDraft('u', 'g')!.text, 'newer'); assert.equal(readDraft('u', 'g')!.replyId, 'Y');
-  writeDraft('u', 'g', { text: 'sent', pending: part.clientId }); settleSend('u', 'g', part, 'sent');
+  // The draft that was sent carries the send's identity (beginSend sends a stored draft as its sendId).
+  writeDraft('u', 'g', { text: 'sent', pending: part.clientId, sendId: part.clientId }); settleSend('u', 'g', part, 'sent');
   assert.equal(readDraft('u', 'g'), null);
 });

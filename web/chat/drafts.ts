@@ -88,7 +88,9 @@ function readAll(userId: string): Record<string, Draft> {
     const out: Record<string, Draft> = {};
     for (const [group, value] of Object.entries(parsed)) {
       const draft = clean(value);
-      if (draft) out[group] = draft.sendId ? draft : { ...draft, sendId: derivedSendId(draft) };
+      // A draft stored before drafts carried their identity, marked with a send, was that send: the send
+      // took the draft's text, so the draft is identified with it (see settleSend). Otherwise one derived.
+      if (draft) out[group] = draft.sendId ? draft : { ...draft, sendId: draft.pending ?? derivedSendId(draft) };
     }
     return out;
   } catch { return {}; }
@@ -250,7 +252,7 @@ export function beginSend(userId: string | undefined, groupId: string, part: Sen
 /** Gives the chat's draft a new identity (see Draft.sendId), e.g. for a payload only this tab holds. */
 export function renewSendId(userId: string, groupId: string, sendId: string) {
   const draft = readDraft(userId, groupId);
-  if (draft) writeDraft(userId, groupId, { text: draft.text, replyId: draft.replyId, files: draft.files, sendId });
+  if (draft) writeDraft(userId, groupId, { text: draft.text, replyId: draft.replyId, mentions: draft.mentions, files: draft.files, sendId });
 }
 
 /** The send still waiting for its answer in this chat, if any. */
@@ -275,9 +277,10 @@ export function settleSend(userId: string | undefined, groupId: string, part: Se
       if (at >= 0) files = files.filter((_, i) => i !== at);
       if (!part.part && own) files = []; // After a reload nobody knows which file it was: the names to attach again go too.
     }
-    // Only the draft that was sent leaves: the same words written again since are another message.
-    // A send restored after a reload knows only its id, which the draft still marks.
-    const sentText = outcome === 'sent' && part.carriesText && (previous.sendId === part.clientId || part.text === undefined && own);
+    // Only the draft that was sent leaves: the same words written again since, or a draft changed
+    // while the send was pending (which keeps the mark but has another identity), are another message.
+    // This holds for a send restored after a reload too, which knows only its id.
+    const sentText = outcome === 'sent' && part.carriesText && previous.sendId === part.clientId;
     if (outcome !== 'refused') writeDraft(userId, groupId, {
       text: sentText ? '' : previous?.text ?? '', replyId: sentText ? undefined : previous?.replyId,
       mentions: sentText ? undefined : previous?.mentions, files,

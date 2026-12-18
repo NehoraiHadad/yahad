@@ -22,6 +22,14 @@ export function pollProblems({ question, options }: Draft) {
   return { valid, problems, question: q, options: filled };
 }
 
+/** What a poll is sent as: every field the server's send identity covers (src/send-outcome.ts
+ * sendRequestHash: the question, the options and whether several answers are allowed). Two drafts
+ * with the same identity are the same send; any other is a new one. */
+export function pollIdentity(draft: Draft) {
+  const { question, options } = pollProblems(draft);
+  return JSON.stringify({ question, options, multiple: draft.multiple });
+}
+
 /** Writes a new poll: a question, 2-12 options and whether several answers are allowed.
  * One send per poll identity: an unchanged poll keeps its identity, so trying again after an
  * unclear result cannot create a second poll. */
@@ -42,7 +50,7 @@ export function PollSheet({ open, group, senderLabel, onClose, onSent, onError }
   const change = (next: Draft) => {
     setDraft(next);
     // A changed poll is a new send.
-    if (sentAs.current && sentAs.current !== JSON.stringify(pollProblems(next))) { id.current = newClientId(); sentAs.current = ''; setUnclear(false); }
+    if (sentAs.current && sentAs.current !== pollIdentity(next)) { id.current = newClientId(); sentAs.current = ''; setUnclear(false); }
   };
   const close = () => { if (!busy) onClose(); };
   const submit = async (e?: React.FormEvent) => {
@@ -54,7 +62,7 @@ export function PollSheet({ open, group, senderLabel, onClose, onSent, onError }
       return;
     }
     setBusy(true); setUnclear(false);
-    sentAs.current = JSON.stringify(result);
+    sentAs.current = pollIdentity(draft);
     try {
       await api(`/groups/${encodeURIComponent(group)}/polls`, 'POST',
         { clientId: id.current, name: result.question, options: result.options, multiple: draft.multiple });
