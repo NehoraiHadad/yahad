@@ -120,7 +120,14 @@ test('content refetches only its own chat; history refetches the status instead 
 });
 
 test('the chat opens at the unread divider; a quote jump loads older pages and focuses the original', { skip }, async () => {
-  const page = await open();
+  // Pictures above the divider arrive after the chat opened: they have no size until then.
+  let release!: () => void;
+  const f = makeFixture();
+  f.mediaGate = new Promise<void>((r) => { release = r; });
+  const page = await open(f);
+  release();
+  await page.waitForFunction(() => [...document.querySelectorAll<HTMLImageElement>('.cv-stream img')].every((i) => i.complete));
+  await page.waitForTimeout(100);
   const divider = await page.locator('[data-unread-divider]').boundingBox(), stream = await page.locator('.cv-stream').boundingBox();
   assert.ok(divider && stream && divider.y >= stream.y && divider.y < stream.y + stream.height / 2, 'divider near the top');
   assert.equal(await page.locator('[data-unread-divider]').textContent(), '4 הודעות חדשות');
