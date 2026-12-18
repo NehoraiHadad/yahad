@@ -47,7 +47,7 @@ export interface PublicMessage extends Omit<StoredMessage, 'raw' | 'replyId' | '
   pollResults?: ObservedPollResults;
   reply?: { id: string; text: string; sender: string; available?: boolean };
   reactions: { emoji: string; count: number; mine: boolean }[];
-  actions?: {reply:boolean;reactions:boolean;edit:boolean;delete:boolean};
+  actions?: {reply:boolean;reactions:boolean;edit:boolean;delete:boolean;forward?:boolean};
 }
 export class ChatService {
   readonly histories: HistoryTracker;
@@ -571,6 +571,7 @@ export class ChatService {
         !previous?newPollState(input.pollContext,input.text,input.poll?.options):undefined:undefined,
       unsupportedReason: input.unsupportedReason,
       mentions: input.kind === 'unsupported' ? undefined : input.mentions,
+      forwarded: input.kind === 'unsupported' ? undefined : input.forwarded || previous?.forwarded || undefined,
       text:
         input.text.length > 65536
           ? input.text.slice(0, 65536) + '\n[ההודעה קוצרה בגלל מגבלת גודל]'

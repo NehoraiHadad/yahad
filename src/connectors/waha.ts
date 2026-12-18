@@ -1,12 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { SendNotSubmittedError } from '../send-outcome.js';
+import { ProviderRefusedError, SendNotSubmittedError } from '../send-outcome.js';
 import { conversationKind } from '../conversation-id.js';
-import type { Connector, ConnectorHooks, ConnectionState, Outgoing, StoredMessage } from './types.js';
-import { WahaApi, sendTimeout, type WahaConfig } from './waha-api.js';
+import type { ChatMember, Connector, ConnectorHooks, ConnectionState, Incoming, Outgoing, StoredMessage } from './types.js';
+import { WahaApi, WahaHttpError, sendTimeout, type WahaConfig } from './waha-api.js';
 import { WahaDirectory } from './waha-directory.js';
 import { applyRecipientReceipt, groupReceiptStatus, initialRecipients, recipientOf } from './group-receipts.js';
-import { bareId, changeEvents, envelope, incoming, localId, mentionedIds, messageChange, messageReceipt, providerId, receiptEvents, resolveMentions, sameAuthor, type Envelope } from './waha-message.js';
+import { bareId, changeEvents, displayName, envelope, incoming, localId, mentionedIds, messageChange, messageReceipt, providerId, receiptEvents, resolveMentions, sameAuthor, wireMentions, type Envelope } from './waha-message.js';
 import { readOnlyKind } from '../rich-content.js';
 
 const session = z.object({
@@ -117,6 +117,8 @@ export class WahaConnector implements Connector {
     historyRequest: true,
     storedHistory: true,
     providerPreviews: true,
+    mentions: true,
+    forward: true,
     editWindowMs: 15 * 60_000,
     polls: { identify: true, display: true, create: false, vote: false, results: false },
   };
@@ -128,7 +130,7 @@ export class WahaConnector implements Connector {
   /** Held until an account check succeeds: REST cannot supply a missed deletion later. */
   private changes: QueuedChange[] = [];
   private self: (string | undefined)[] = [];
-  private members = new Map<string, { at: number; participants: Awaited<ReturnType<WahaApi['participants']>> }>();
+  private participantCache = new Map<string, { at: number; participants: Awaited<ReturnType<WahaApi['participants']>> }>();
   private binding = '';
   private state: ConnectionState = 'idle';
   private nextCatalog = 0;
@@ -353,9 +355,33 @@ export class WahaConnector implements Connector {
     }
     await this.directory.resolve(ids.filter((id) => msg.text.includes('@' + id.split('@')[0])));
     if (this.stopped) return;
-    const resolved = resolveMentions(msg.text, ids, (id) => id === bareId(this.self[0]) || id === bareId(this.self[1]) ? undefined : this.directory.name(id));
+    const resolved = resolveMentions(msg.text, ids, (id) => this.directory.name(id), (id) => this.isSelf(id));
     msg.text = resolved.text;
     if (resolved.mentions) msg.mentions = resolved.mentions;
+  }
+  /** The family's own account, under either identity. */
+  private isSelf(id: string) {
+    return this.self.some((x) => !!x && bareId(localId(x)) === id);
+  }
+  /** Group members who can be mentioned, named from the directory. Members known only by a
+   * number are left out: a suggestion must never show one. The account itself is not listed. */
+  async members(g: string): Promise<ChatMember[]> {
+    this.requireConnected();
+    if (conversationKind(g) !== 'group') throw new Error('Not a group');
+    const people: string[] = [];
+    for (const p of await this.participants(g)) {
+      const id = bareId(localId(p.id)), phone = p.phoneNumber ? bareId(localId(p.phoneNumber)) : undefined;
+      if (!id || conversationKind(id) !== 'direct') continue;
+      if (phone) this.directory.link(id, phone);
+      if (this.isSelf(id) || phone && this.isSelf(phone) || people.includes(id)) continue;
+      people.push(id);
+    }
+    await this.directory.names(people);
+    this.requireConnected();
+    return people.flatMap((id) => {
+      const name = displayName(this.directory.name(id));
+      return name ? [{ id, name }] : [];
+    });
   }
   /** Runs inside the tick, after the page pull, so an original precedes its change. */
   private async applyChanges() {
@@ -425,10 +451,10 @@ export class WahaConnector implements Connector {
     }
   }
   private async participants(g: string) {
-    const known = this.members.get(g);
+    const known = this.participantCache.get(g);
     if (known && Date.now() - known.at < 300_000) return known.participants;
     const participants = await this.api.participants(g);
-    this.members.set(g, { at: Date.now(), participants });
+    this.participantCache.set(g, { at: Date.now(), participants });
     return participants;
   }
   async groupPhoto(g: string) {
@@ -489,12 +515,16 @@ export class WahaConnector implements Connector {
     if (this.stopped || this.state !== 'connected' || m.kind === 'unsupported')
       throw new SendNotSubmittedError(new Error('Unavailable'));
     const chatId = providerId(m.groupId);
+    // WhatsApp shows a mention where the text holds `@<user>` of an ID listed in `mentions`.
+    let wire: ReturnType<typeof wireMentions> | undefined;
+    try { wire = m.mentions?.length ? wireMentions(m.text, m.mentions) : undefined; }
+    catch (error) { throw new SendNotSubmittedError(error); }
     const data = m.bytes
       ? {
-          caption: m.text,
+          caption: wire?.text ?? m.text,
           file: { data: m.bytes.toString('base64'), mimetype: m.mime, filename: m.filename },
         }
-      : { text: m.text };
+      : { text: wire?.text ?? m.text };
     m.beforeSend?.();
     // From here on a failure, a timeout included, may follow a submission: it is
     // never reported as not sent, and never retried here.
@@ -505,6 +535,7 @@ export class WahaConnector implements Connector {
         id: m.id,
         reply_to: m.reply?.id,
         linkPreview: false,
+        ...(wire ? { mentions: wire.ids } : {}),
         ...data,
       }, m.bytes ? sendTimeout(m.bytes.length) : undefined),
     );
@@ -518,8 +549,33 @@ export class WahaConnector implements Connector {
       time: Date.now(),
       kind: m.kind,
       text: m.text,
+      mentions: m.mentions?.map(({ start, length, name }) => ({ start, length, name })),
       status: 'sent' as const,
     };
+  }
+  /** WAHA forwards from its own store, by message ID; the copy carries the forwarded mark. */
+  async forward(from: string, m: StoredMessage, to: string, id: string, beforeSend?: () => void): Promise<Incoming> {
+    if (this.stopped || this.state !== 'connected') throw new SendNotSubmittedError(new Error('Unavailable'));
+    let original: Envelope;
+    // The provider's own copy proves the message is still there, in that chat, and names it fully.
+    try { original = await this.original(from, m.id); } catch (error) { throw new SendNotSubmittedError(error); }
+    if (this.stopped || this.state !== 'connected') throw new SendNotSubmittedError(new Error('Unavailable'));
+    const chatId = providerId(to);
+    beforeSend?.();
+    let answer: unknown;
+    try {
+      answer = await this.api.json('forwardMessage', 'POST', { session: 'default', chatId, messageId: original.id, id });
+    } catch (error) {
+      // GOWS answers 422 only for a refusal before anything is sent: no such stored message,
+      // a kind it cannot forward (a poll), storage off, or an invalid target.
+      if (error instanceof WahaHttpError && error.status === 422) throw new ProviderRefusedError(error);
+      throw error;
+    }
+    const ack = z.object({ id: z.string() }).parse(answer);
+    const [mine, chat, sent] = ack.id.split('_');
+    if (mine !== 'true' || chat !== chatId || sent !== id) throw new Error('Unmatched acknowledgement');
+    return { id, groupId: to, sender: 'אני', fromMe: true, time: Date.now(), kind: m.kind, text: m.text,
+      mime: m.mime, filename: m.filename, forwarded: true, status: 'sent' };
   }
   async stop(logout = false) {
     this.stopped = true;
@@ -554,7 +610,8 @@ export class WahaConnector implements Connector {
   }
   async edit(g: string, m: StoredMessage, text: string) {
     await this.api.json(this.ownPath(g, m), 'PUT', { text, linkPreview: false });
-    this.hooks.update(g, m.id, { text, edited: true, editTime: Math.floor(Date.now() / 1000) * 1000 });
+    // The edit is sent as plain text, so no earlier mention is shown as one any more.
+    this.hooks.update(g, m.id, { text, mentions: [], edited: true, editTime: Math.floor(Date.now() / 1000) * 1000 });
   }
   async delete(g: string, m: StoredMessage) {
     await this.api.json(this.ownPath(g, m), 'DELETE');

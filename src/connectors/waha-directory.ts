@@ -22,6 +22,8 @@ export const directoryLimits = {
   lidLookups: 20,
   mentionLookups: 8,
   fullEveryMs: 30 * 60_000,
+  /** The address book is read for group members at most this often. */
+  memberContactsEveryMs: 10 * 60_000,
   aliasTtlMs: 6 * 3600_000,
 };
 
@@ -42,6 +44,7 @@ export class WahaDirectory {
   private announced = new Map<string, string>();
   private missing = new Map<string, number>();
   private nextFull = 0;
+  private nextMemberContacts = 0;
   constructor(private api: WahaApi, private known: (id: string) => boolean) {}
 
   /** Learn a pairing announced by an authenticated message (Sender and SenderAlt). */
@@ -154,6 +157,17 @@ export class WahaDirectory {
     }
   }
 
+  /** Names for group members (mention suggestions): one bounded address-book read, at most every
+   * few minutes and only while someone has no name, then the per-account lookups of resolve(). */
+  async names(ids: string[]) {
+    const unnamed = ids.filter((id) => !this.name(id));
+    if (!unnamed.length) return;
+    if (Date.now() >= this.nextMemberContacts) {
+      this.nextMemberContacts = Date.now() + directoryLimits.memberContactsEveryMs;
+      await this.loadContacts(new Set(unnamed.flatMap((id) => [id, this.alias(id) ?? id])));
+    }
+    await this.resolve(unnamed.filter((id) => !this.name(id)));
+  }
   /** Look up address-book names of a few accounts on demand (mentions); misses are remembered. */
   async resolve(ids: string[]) {
     let budget = directoryLimits.mentionLookups;

@@ -688,9 +688,10 @@ test('mentions show names from contacts and push names, never a number the text 
     contextInfo: { mentionedJID: ['123@lid', '55@lid', '900@lid', '777@lid', '88@lid'] } } });
   await c.admit(row);
   const got = h.log.incoming[0];
-  // 123@lid is the participant whose number has an address-book name; ourselves and unknowns keep the token.
-  assert.equal(got.text, 'Ask @Aunt and @55 and @900, not @777');
-  assert.deepEqual(got.mentions, [{ start: 4, length: 5, name: 'Aunt' }]);
+  // 123@lid is the participant whose number has an address-book name; the account itself reads
+  // "@אני" (never its number) and is flagged; unknowns keep the token.
+  assert.equal(got.text, 'Ask @Aunt and @55 and @אני, not @777');
+  assert.deepEqual(got.mentions, [{ start: 4, length: 5, name: 'Aunt' }, { start: 22, length: 4, name: 'אני', self: true }]);
   assert.doesNotMatch(got.text, /972/);
   // Unknown names are remembered: a second message makes no new lookup.
   const lookups = api.calls.length;

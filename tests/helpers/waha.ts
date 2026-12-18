@@ -47,6 +47,12 @@ export async function fixture(upgrade = false) {
     photos: 0,
     picture: null as string | null,
     actions: [] as { method: string; target: string; body?: unknown }[],
+    /** Every send and forward the provider accepted, in order, with its request body. */
+    outbox: [] as { endpoint: string; body: Record<string, unknown> }[],
+    /** The status /api/forwardMessage answers with when it refuses (GOWS uses 422). */
+    forwardStatus: 0,
+    /** While set, the provider's single-message lookup waits for it. */
+    hold: null as Promise<void> | null,
     session: undefined as unknown,
     /** Synthetic private chats, contacts and LID pairs for the provider's lists. */
     chats: [] as { id: string; name?: string | null; conversationTimestamp?: number }[],
@@ -140,6 +146,7 @@ export async function fixture(upgrade = false) {
     return { url: data.picture };
   });
   provider.get<{ Params: { id: string } }>('/api/default/chats/:chat/messages/:id', async (req, reply) => {
+    if (data.hold) await data.hold;
     const row = data.rows.find((x) => x._data.Info.ID === req.params.id.split('_')[2]);
     if (!row) return reply.code(404).send();
     return row === photo ? { ...row, media: { url: 'http://localhost:3000/api/files/default/photo.jpg' } } : row;
@@ -170,12 +177,20 @@ export async function fixture(upgrade = false) {
     )
       throw new Error('Unexpected media');
     data.photos++;
+    data.outbox.push({ endpoint: 'sendImage', body: { ...(req.body as object), file: undefined } });
     return { id: 'true_' + chatId + '_' + id + '_11@c.us' };
   });
   provider.post('/api/sendText', async (req) => {
     const { id, chatId } = req.body as { id: string; chatId: string };
     data.sends++;
+    data.outbox.push({ endpoint: 'sendText', body: req.body as Record<string, unknown> });
     return { id: 'true_' + chatId + '_' + id + '_11@c.us' };
+  });
+  provider.post('/api/forwardMessage', async (req, reply) => {
+    const { id, chatId } = req.body as { id: string; chatId: string };
+    if (data.forwardStatus) return reply.code(data.forwardStatus).send({ message: 'refused' });
+    data.outbox.push({ endpoint: 'forwardMessage', body: req.body as Record<string, unknown> });
+    return { id: 'true_' + chatId + '_' + id + '_11@c.us', _data: {} };
   });
   const url = await provider.listen({ host: '127.0.0.1', port: 0 });
   const config: Config = {
