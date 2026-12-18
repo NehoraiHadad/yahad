@@ -134,6 +134,8 @@ export const errorCatalog: Record<string, CatalogEntry> = {
     text: 'רשימת חברי הקבוצה לא נטענה עכשיו, וההודעה לא נשלחה. אפשר לנסות שוב בעוד רגע.' },
   OWN_MESSAGE_ONLY: { category: 'USER_ACTION', retry: false, text: 'אפשר לערוך או למחוק רק הודעה שלך שכבר נשלחה.' },
   EDIT_WINDOW_CLOSED: { category: 'USER_ACTION', retry: false, text: 'חלון הזמן לעריכה הסתיים.' },
+  NAME_MARKER_LOCKED: { category: 'USER_ACTION', retry: false,
+    text: 'השם שלך נשלח לפני ההודעה כדי שכולם ידעו מי שלח אותה. הוא נמחק יחד עם ההודעה עצמה.' },
   BAD_CURSOR: { category: 'DEFECT', retry: false, text: 'טעינת הודעות קודמות נכשלה. רעננו את השיחה. ' + support },
 
   // Files and recordings
