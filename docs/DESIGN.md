@@ -319,12 +319,13 @@ The prototype frames are referenced in brackets. Open `prototype.html?frame=<id>
 ### 5.2 Conversation
 
 - **Message menu:** long-press (touch), right-click, the "⋯" button or Shift+F10 opens it.
-  - Contents: a reaction row (5 favourites plus "more" for the full picker), then Reply, Copy, **Show my parent**, Edit and Delete (own messages within the server's edit window only, with Delete last in danger).
+  - Contents: a reaction row (5 favourites plus "more" for the full picker), then Reply, Forward (where the connector forwards and the server allows it), Copy, **Show my parent**, Edit and Delete (own messages within the server's edit window only, with Delete last in danger).
   - Compact widths use a sheet. Wider ones use a popover clamped to the viewport (§3).
 - **Reply:** swipe toward inline-end on touch, or Reply in the menu. A quote bar appears above the composer, and the input gets focus.
 - **Jump:** a quote, a search result or a mention opens at that message, loading older pages if needed, then scrolls it to 40% of the viewport with a 1.6s warning ring and moves focus to it.
 - **Search in chat:** the app bar turns into a search field with "3 מתוך 12" and up/down buttons. Matches are highlighted with `warning-soft`.
 - **Unread divider:** placed at the first unread message when the chat opens. It stays until the chat is closed, and is not moved by new arrivals while the chat is open.
+- **Forward (העברה):** a sheet titled "העברה לשיחה" lists the account's readable chats as list rows (avatar, name, "קבוצה" / "שיחה פרטית", "השיחה הזו" for the current one), with a search field above 8 chats. Its first line says the message goes out from the parent's account, marked as forwarded, and for a child that a short message with her name goes first. One tap forwards; the row shows a spinner, and a toast says "ההודעה הועברה אל {chat}". A received forwarded message carries a quiet "הועברה" line above its content.
 - **Show my parent:** a sheet that reads "ההורה יראה את ההודעה הזו ו־5 ההודעות שלפניה. אף אחד אחר לא יודע." with the buttons "להראות להורה" and "ביטול". After sending, a toast says "נשלח להורה". This is never silent and never automatic.
 - **Revocation:** when access to the open chat is revoked, the stream is replaced at once by an empty state ("השיחה הזו כבר לא זמינה כאן.") and the chat disappears from the list. Its draft is discarded, after a toast that offers "העתקת הטיוטה" for 10s.
 
