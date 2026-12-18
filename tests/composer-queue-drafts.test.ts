@@ -131,7 +131,9 @@ test('a confirmed send clears the stored draft; a known failure clears only the 
   const h = harness({}, { userId: 'account-a' }); let state = h.flush();
   state.setText('one'); state = h.flush();
   let sending = state.send(); h.requests[0].reject(Object.assign(new Error('no'), { sendOutcome: 'not_submitted' })); await sending;
-  assert.deepEqual(readDraft('account-a', 'synthetic-group'), { text: 'one', updated: readDraft('account-a', 'synthetic-group')!.updated });
+  const stored = readDraft('account-a', 'synthetic-group')!;
+  assert.deepEqual(stored, { text: 'one', sendId: stored.sendId, updated: stored.updated });
+  assert.notEqual(stored.sendId, h.requests[0].body.clientId, 'the failed identity is not offered again');
   state = h.flush(); sending = state.send(); h.requests[1].resolve({}); await sending;
   h.flush(); assert.equal(readDraft('account-a', 'synthetic-group'), null);
 });

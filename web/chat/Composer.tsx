@@ -13,7 +13,7 @@ import { attachmentPreviewKind, makePreview } from '../mediaPreview';
 import { loadStickerFile } from '../stickerFile';
 import { Banner, Button, Dialog, IconButton, Menu, Spinner } from '../ui';
 import { VOICE_CONSTRAINTS, VOICE_RECORDER_OPTIONS, VOICE_SUPPORT_MESSAGE, finishVoice, voiceSupport } from '../voiceRecording';
-import { beginSend, draftChangedElsewhere, keepAttachments, markDraftSeen, markPending, noteSend, onDraftChangedElsewhere, onSendSettled, readDraft, sendInFlight, settleSend, takeAttachments, writeDraft,
+import { beginSend, draftChangedElsewhere, keepAttachments, markDraftSeen, markPending, noteSend, onDraftChangedElsewhere, onSendSettled, readDraft, sendInFlight, settleSend, shownSendId, takeAttachments, writeDraft,
   type Draft, type DraftFile, type SendOutcome, type SendPart } from './drafts';
 
 /** A finished recording: the Ogg Opus message to send and the recorder's WebM to listen back to. */
@@ -136,7 +136,7 @@ export function Composer({
   // Sizes are isolated left-to-right (U+2066…U+2069) so "16 MB" never reads "MB 16" in Hebrew.
   const sizeLabel = (bytes: number) => '\u2066' + (bytes < 1024 ** 2 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 ** 2).toFixed(1)} MB`) + '\u2069';
   const limitLabel = `\u2066${limitMb} MB\u2069`;
-  const pending = (clientId: string | null) => { if (userId) markPending(userId, group, clientId); };
+  const pending = (clientId: string | null, sendId?: string) => { if (userId) markPending(userId, group, clientId, sendId); };
   useEffect(() => {
     mounted.current = true;
     if (waiting.current) onBusyChange(true);
@@ -427,9 +427,9 @@ export function Composer({
     const part = unsure.current?.part ?? '';
     setConfirmResend(false);
     uncertain.current = false; unsure.current = null;
-    setSendUncertain(false); pending(null);
-    // A new identity: the server would refuse to submit the old one again while its outcome is unknown.
+    // A new identity, also for the stored draft: the server would refuse to submit the old one again while its outcome is unknown.
     id.current = newId(); lastAttempt.current = null;
+    setSendUncertain(false); pending(null, id.current);
     if (part && part !== 'text' && part !== 'voice') setItems(previous => previous.map(i => i.key === part ? { ...i, clientId: newId() } : i));
     setResendTick(n => n + 1);
   };
@@ -450,9 +450,13 @@ export function Composer({
     if (userId && draftChangedElsewhere(userId, group)) { adopt(); return; }
     const first = voice ? null : ready[0]?.key ?? null;
     const previous = lastAttempt.current, draft = { text, replyId: reply?.id, first, voice };
-    // Every payload change gets a new identity after proven non-submission,
+    // A stored draft is sent with its own identity, so another tab showing the same draft sends the
+    // same message, which the server submits once (drafts.ts renews it on every change and settled send).
+    const shared = userId ? shownSendId(userId, group) : undefined;
+    if (shared) id.current = shared;
+    // Otherwise every payload change gets a new identity after proven non-submission,
     // including quote/attachment dismissal and replacement recordings.
-    if (previous?.id === id.current && (previous.text !== text || previous.replyId !== draft.replyId ||
+    else if (previous?.id === id.current && (previous.text !== text || previous.replyId !== draft.replyId ||
       previous.first !== first || previous.voice !== voice)) id.current = newId();
     lastAttempt.current = { id: id.current, ...draft };
     // One message for text or a recording; otherwise one per file, the text going with the first.
@@ -507,7 +511,10 @@ export function Composer({
       celebrate();
       onSent();
     } catch (e) {
-      const unknown = !!current && (e as { sendOutcome?: string }).sendOutcome !== 'not_submitted';
+      // SEND_ID_CONFLICT is refused before any submission: the identity was another payload's (e.g. the
+      // same draft sent from another tab without this tab's attachment), so this one was not sent.
+      const unknown = !!current && (e as { sendOutcome?: string }).sendOutcome !== 'not_submitted' &&
+        (e as { code?: string }).code !== 'SEND_ID_CONFLICT';
       const note = queue.length < 2 ? undefined : sent
         ? `נשלחו ${sent} מתוך ${queue.length}. ${unknown ? 'לא ברור אם הבא בתור נשלח.' : 'השאר מחכים כאן.'}`
         : unknown ? '' : 'שום קובץ עוד לא נשלח. הקבצים מחכים כאן.';
