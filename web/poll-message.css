@@ -12,3 +12,31 @@
   color: var(--ink-2); font-size: var(--fs-small); line-height: var(--lh-small); overflow-wrap: anywhere;
 }
 .poll-count { flex: none; color: var(--ink-2); font-size: var(--fs-caption); font-variant-numeric: tabular-nums; }
+
+/* A poll that can be voted on: one labelled row per option (the whole row is the
+   control), the count and a bar under the text, then the family account's vote. */
+.poll-choices { margin: 0; padding: 0; border: 0; min-inline-size: 0; display: grid; gap: var(--s2); }
+.poll-hint { padding: 0; color: var(--ink-2); font-size: var(--fs-small); line-height: var(--lh-small); }
+.poll-choice {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; column-gap: var(--s3); row-gap: var(--s1);
+  min-block-size: 48px; padding: var(--s2) var(--s3); border: 1px solid var(--line-strong); border-radius: var(--r-s); cursor: pointer;
+}
+.poll-choice.is-mine { border-color: var(--accent); }
+.poll-choice:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+.poll-choice input { inline-size: 22px; block-size: 22px; margin: 0; accent-color: var(--accent); }
+.poll-choices:disabled .poll-choice, .poll-choice:has(input:disabled) { cursor: default; }
+.poll-choice__text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.poll-choice__count { color: var(--ink-2); font-size: var(--fs-caption); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.poll-choice__bar { grid-column: 2 / -1; block-size: 4px; border-radius: 2px; background: var(--line); overflow: hidden; }
+.poll-choice__bar i { display: block; block-size: 100%; inline-size: calc(var(--poll, 0) * 100%); background: var(--accent); }
+.poll-actions { display: flex; flex-wrap: wrap; gap: var(--s2); }
+.poll-mine { margin: 0; font-size: var(--fs-small); line-height: var(--lh-small); overflow-wrap: anywhere; }
+
+/* Creating a poll: the options list with add and remove, and the WAHA limits as hints. */
+.poll-form { display: grid; gap: var(--s4); }
+.poll-form__options { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--s2); }
+.poll-form__option { display: flex; align-items: flex-end; gap: var(--s2); }
+.poll-form__option > .y-field { flex: 1; min-inline-size: 0; }
+.poll-form__note { margin: 0; color: var(--ink-2); font-size: var(--fs-small); line-height: var(--lh-small); }
+.poll-form__fieldset { margin: 0; padding: 0; border: 0; min-inline-size: 0; display: grid; gap: var(--s2); }
+.poll-form__fieldset > legend { padding: 0; margin-block-end: var(--s2); }
