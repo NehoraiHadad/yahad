@@ -8,6 +8,7 @@ import { conversationKind } from './conversation-id.js';
 import { applyReactions, queueReaction, pendingReactions, clearPendingReactions } from './message-reactions.js';
 import { messageActions } from './message-actions.js';
 import { neutralMentions } from './mentions.js';
+import { markedId, standing } from './name-marker.js';
 import { rawAtOriginalTime, boundedEditTime } from './message-edits.js';
 import { temporaryMessageText, restrictedStoredMessage, restrictedPlaceholder } from './connectors/message-retention.js';
 import { pollDisplay, invalidPollText } from './poll-display.js';
@@ -718,6 +719,9 @@ export class ChatService {
     const { raw, replyId, reactions, reactionTimes, editTime, originalTimeKnown, poll, pollState, sendRequestHash, sendAcknowledged, groupReceipts, mentioned, ...safe } = m;
     const display=!m.deleted && !m.restricted && m.kind==='poll'?pollDisplay(m.text,poll?.options):undefined;
     const target = replyId ? this.store.getMessage(f, m.groupId, replyId) : undefined;
+    // A name marker is never edited, and is not deleted while the message it names stands.
+    const marked = markedId(m), actions = messageActions(m, this.connectors.get(f));
+    if (marked) Object.assign(actions, { edit: false, delete: actions.delete && !standing(this.store.getMessage(f, m.groupId, marked)) });
     const aggregated = new Map<string, { emoji: string; count: number; mine: boolean }>();
     for (const [actor, emoji] of Object.entries(reactions)) {
       const r = aggregated.get(emoji) || { emoji, count: 0, mine: false };
@@ -736,7 +740,7 @@ export class ChatService {
       ...(m.kind==='poll'&&!m.deleted&&!m.restricted ? display ? {poll:display.poll} : {kind:'unsupported' as const,text:invalidPollText,unsupportedReason:'poll-invalid' as const} : {}),
       pollResults:observedPollResults(m),
       pollVote:this.connectors.get(f)?.capabilities.polls?.vote ? publicPollVote(m) : undefined,
-      actions:messageActions(m,this.connectors.get(f)),
+      actions,
       reactions: [...aggregated.values()],
       ...(replyId
         ? {

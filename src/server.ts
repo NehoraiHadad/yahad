@@ -23,6 +23,7 @@ import { ChildAccessError } from './child-access.js';
 import { SendNotSubmittedError, ProviderRefusedError, confirmedSend, acknowledgedSend, sendState, sendRequestHash, forwardRequestHash, type SendState } from './send-outcome.js';
 import { conversationKind } from './conversation-id.js';
 import { mentionToken, carriesMentions, neutralMentions } from './mentions.js';
+import { markedId, markersOf, standing } from './name-marker.js';
 import { unreadCount, markLocallyViewed } from './chat-read-state.js';
 import { ChatService, AppError, deny, failureCause } from './service.js';
 import { appVersion, errorClassName } from './diagnostics.js';
@@ -703,11 +704,14 @@ export async function createApp(
     try {
       currentSend(); let wireReply = plan.reply;
       if (plan.marker) {
-        const markerId = id + 'L'; let marker = store.getMessage(f, g, markerId);
-        if (marker && !acknowledgedSend(marker) && !(marker.status === 'failed' && marker.retrySafe === true)) {
+        // The latest marker is reused only while it stands; a deleted one is replaced by the next.
+        const markers = markersOf((markerId) => store.getMessage(f, g, markerId), id);
+        let marker = markers.rows.at(-1);
+        if (marker && !marker.deleted && !acknowledgedSend(marker) && !(marker.status === 'failed' && marker.retrySafe === true)) {
           markerUncertain = true; throw new AppError(502, 'SEND_UNCERTAIN');
         }
-        if (!marker || !acknowledgedSend(marker)) {
+        if (!marker || marker.deleted || !acknowledgedSend(marker)) {
+          const markerId = !marker || marker.deleted ? markers.next : marker.id;
           marker = { id: markerId, groupId: g, sender: 'אני', fromMe: true, time: Date.now() - 1, kind: 'text',
             text: plan.marker, status: 'pending', reactions: {}, authorUserId: s.user.id, authorLabel: label, retrySafe: false };
           store.putMessage(f, marker);
@@ -970,6 +974,8 @@ export async function createApp(
     const m = own(s, g, req.params.id),
       c = service.connector(s.user.familyId);
       requireOriginal(s,m);
+    // A name marker says who sent the message after it; a child never rewrites it.
+    if (s.user.role === 'child' && markedId(m)) throw new AppError(409, 'NAME_MARKER_LOCKED');
     if (m.kind !== 'text' || Date.now() - m.time > c.capabilities.editWindowMs)
       throw new AppError(409, 'EDIT_WINDOW_CLOSED');
     const { text } = z.object({ text: textSchema.min(1) }).parse(req.body);
@@ -984,11 +990,23 @@ export async function createApp(
     const s = req.session,
       g = req.params.g;
     capable(s, 'delete');
-    const m = own(s, g, req.params.id);
+    const m = own(s, g, req.params.id), f = s.user.familyId, c = service.connector(f);
       requireOriginal(s,m);
+    // A child's name marker stays while the message it names stands; it goes with that message.
+    const marked = markedId(m);
+    if (s.user.role === 'child' && marked && standing(store.getMessage(f, g, marked))) throw new AppError(409, 'NAME_MARKER_LOCKED');
     rateSend(s);
-    await service.connector(s.user.familyId).delete(g, m);
-    return { ok: true };
+    await c.delete(g, m);
+    // The message first: if a marker's deletion then fails, a name is left without its message,
+    // never a message without its name. A marker left over may then be deleted on its own.
+    let markerRemaining = false;
+    if (!marked && m.clientId)
+      for (const marker of markersOf((id) => store.getMessage(f, g, id), m.id).rows) {
+        if (marker.deleted || !acknowledgedSend(marker)) continue;
+        try { current(s, g); await c.delete(g, marker); }
+        catch (error) { if (error instanceof AppError || error instanceof UsageError) throw error; markerRemaining = true; }
+      }
+    return markerRemaining ? { ok: true, markerRemaining: true } : { ok: true };
   });
   app.post<{ Params: { g: string } }>('/api/groups/:g/typing', async (req) => {
     const s = req.session,

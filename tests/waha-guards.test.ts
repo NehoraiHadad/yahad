@@ -165,3 +165,51 @@ test('an unresolved received mention, or one stored before this release, never s
   assert.equal(edited.actions.forward, false);
   assert.equal(f.data.outbox.length, 0);
 });
+
+test('a child cannot remove the name before a forward; deleting the forward takes the name with it; a retry sends a new name', async (t) => {
+  const f = await connected();
+  t.after(() => f.close());
+  f.store.setIdentityLabel(f.family.familyId, f.family.childId, 'Noa');
+  assert.equal((await request(f, f.parent, 'parent/grant', 'PUT', { childId: f.family.childId, groupId: hidden, allowed: true })).statusCode, 200);
+  const forward = (clientId: string) => request(f, f.child, `groups/${allowed}/messages/one/forward`, 'POST', { to: hidden, clientId });
+  const idOf = (clientId: string) => 'FC' + clientId.replaceAll('-', '').toUpperCase();
+  type Row = { id: string; text: string; deleted?: boolean; actions: { edit: boolean; delete: boolean } };
+  const list = async () => (await request(f, f.child, 'groups/' + hidden + '/messages')).json().messages as Row[];
+  const deletes = () => calls(f, 'DELETE').map((a) => a.target);
+
+  const first = crypto.randomUUID(), main = idOf(first), marker = main + 'L';
+  assert.equal((await forward(first)).statusCode, 200);
+  assert.deepEqual(f.data.outbox.map((x) => x.endpoint), ['sendText', 'forwardMessage']);
+  // The marker can be neither deleted nor edited by the child, and its menu offers neither.
+  const locked = await request(f, f.child, `groups/${hidden}/messages/${marker}`, 'DELETE');
+  assert.equal(locked.statusCode, 409);
+  assert.equal(locked.json().error, 'NAME_MARKER_LOCKED');
+  const rewritten = await request(f, f.child, `groups/${hidden}/messages/${marker}`, 'PATCH', { text: 'someone else' });
+  assert.equal(rewritten.statusCode, 409);
+  assert.equal(rewritten.json().error, 'NAME_MARKER_LOCKED');
+  assert.deepEqual(deletes(), []);
+  const shown = (await list()).find((m) => m.id === marker)!;
+  assert.deepEqual([shown.text, shown.actions.edit, shown.actions.delete], ['Noa · הודעה מועברת', false, false]);
+  assert.equal((await list()).find((m) => m.id === main)!.actions.delete, true);
+
+  // Deleting the forward deletes it for everyone, then its name.
+  assert.equal((await request(f, f.child, `groups/${hidden}/messages/${main}`, 'DELETE')).statusCode, 200);
+  assert.deepEqual(deletes(), ['true_' + hidden + '_' + main, 'true_' + hidden + '_' + marker]);
+  assert.ok((await list()).filter((m) => m.id === main || m.id === marker).every((m) => m.deleted));
+
+  // A forward WAHA refused left only its name; with nothing sent to name, the child may delete it.
+  const second = crypto.randomUUID(), retried = idOf(second);
+  f.data.forwardStatus = 422;
+  assert.equal((await forward(second)).statusCode, 409);
+  f.data.forwardStatus = 0;
+  assert.equal((await request(f, f.child, `groups/${hidden}/messages/${retried}L`, 'DELETE')).statusCode, 200);
+  // The retry does not lean on the deleted name: it sends a new one first.
+  const sent = f.data.texts.length;
+  assert.equal((await forward(second)).statusCode, 200);
+  assert.equal(f.data.texts.length, sent + 1);
+  assert.equal(f.data.texts.at(-1)!.id, retried + 'L2');
+  assert.equal(f.data.texts.at(-1)!.text, 'Noa · הודעה מועברת');
+  assert.equal(f.data.outbox.at(-1)!.body.id, retried);
+  const rows = await list();
+  assert.deepEqual([rows.find((m) => m.id === retried + 'L2')!.actions.delete, rows.find((m) => m.id === retried)!.actions.delete], [false, true]);
+});
