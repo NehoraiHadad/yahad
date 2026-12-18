@@ -1,5 +1,5 @@
 import React, { type RefObject } from 'react';
-import { Copy, Eye, Pencil, Reply, Trash2 } from 'lucide-react';
+import { Copy, Eye, Forward, Pencil, Reply, Trash2 } from 'lucide-react';
 import type { Capabilities } from '../../src/connectors/types';
 import type { PublicMessage } from '../../src/service';
 import { Menu, type MenuItem } from '../ui';
@@ -13,16 +13,18 @@ export function messageActions(m: PublicMessage, caps: Partial<Capabilities>, vi
     react: !!caps.reactions && m.actions?.reactions !== false,
     reply: !!caps.reply && m.actions?.reply !== false,
     copy: !!m.text && m.kind !== 'poll',
+    // The server decides (settled, a kind the provider forwards, no mentions); the menu only follows.
+    forward: !!caps.forward && m.actions?.forward === true,
     showParent: !viewer.isParent && viewer.showParent,
     edit: mine && m.kind === 'text' && !!caps.edit && m.actions?.edit !== false && now - m.time < (caps.editWindowMs || 0),
     delete: mine && !!caps.delete && m.actions?.delete !== false,
   };
 }
 
-/** The message menu (§5.2): a reaction row, then Reply, Copy, Show my parent, Edit and
+/** The message menu (§5.2): a reaction row, then Reply, Forward, Copy, Show my parent, Edit and
  * Delete (last, in danger). A popover clamped to the viewport, or a sheet on phones. */
 export function MessageMenu({
-  open, anchor, userId, isParent, showParent, message: m, caps, onClose, onReply, onReaction, onCopy, onShowParent, onEdit, onDelete,
+  open, anchor, userId, isParent, showParent, message: m, caps, onClose, onReply, onForward, onReaction, onCopy, onShowParent, onEdit, onDelete,
 }: {
   open: boolean;
   anchor: RefObject<HTMLElement | null>;
@@ -34,6 +36,7 @@ export function MessageMenu({
   caps: Partial<Capabilities>;
   onClose: () => void;
   onReply: () => void;
+  onForward: () => void;
   onReaction: (e: string) => void;
   onCopy: () => void;
   onShowParent: () => void;
@@ -45,6 +48,7 @@ export function MessageMenu({
   const mine = new Set(m.reactions.filter((r) => r.mine).map((r) => r.emoji));
   const items: MenuItem[] = [];
   if (can.reply) items.push({ id: 'reply', label: 'תשובה', icon: <Reply className="flip" />, onSelect: onReply });
+  if (can.forward) items.push({ id: 'forward', label: 'העברה', icon: <Forward className="flip" />, onSelect: onForward });
   if (can.copy) items.push({ id: 'copy', label: 'העתקה', icon: <Copy />, onSelect: onCopy });
   if (can.showParent) items.push({ id: 'parent', label: 'להראות להורה', icon: <Eye />, onSelect: onShowParent });
   if (can.edit) items.push({ id: 'edit', label: 'עריכה', icon: <Pencil />, onSelect: onEdit });

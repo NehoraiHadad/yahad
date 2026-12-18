@@ -95,7 +95,7 @@ test('shared content remains scoped to family and child grant, receive-only, and
   await f.service.grant(f.a.familyId,f.a.childId,group,false);assert.equal((await read(child.sid)).statusCode,404);
   const b=await f.store.createFamily('Other',{name:'Other',password:randomBytes(24).toString('hex')});f.store.syncGroups(b.familyId,[{id:group,title:'Other'}]);assert.deepEqual((await read(session(b.parentId).sid)).json().messages,[]);
   for(const kind of ['contact','location']){
-   assert.deepEqual(f.service.public(f.a.familyId,f.get(kind)!).actions,{reply:false,reactions:false,edit:false,delete:false});
+   assert.deepEqual(f.service.public(f.a.familyId,f.get(kind)!).actions,{reply:false,reactions:false,edit:false,delete:false,forward:false});
    assert.equal((await f.request('/messages/'+kind+'/reaction','POST',{emoji:'😀'})).statusCode,409);
    await assert.rejects(f.connector.send({id:'never',groupId:group,kind,text:'invalid'}as any),/Shared content sending unavailable/);
   }

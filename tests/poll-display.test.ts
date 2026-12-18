@@ -147,7 +147,7 @@ test('public projection discards unexpected poll properties and invalid legacy d
 test('poll display introduces no create, vote, results, media or provider-side action',async()=>{
  const f=await fixture();try{
   await f.ingest(message('readonly'));
-  assert.deepEqual(f.service.public(f.a.familyId,f.get('readonly')!).actions,{reply:false,reactions:false,edit:false,delete:false});
+  assert.deepEqual(f.service.public(f.a.familyId,f.get('readonly')!).actions,{reply:false,reactions:false,edit:false,delete:false,forward:false});
   assert.equal((await f.request('/messages','POST',{clientId:randomUUID(),poll:body()})).statusCode,400);
   // The poll route exists for providers that create polls; this one refuses before any send.
   assert.equal((await f.request('/polls','POST',body())).statusCode,400);

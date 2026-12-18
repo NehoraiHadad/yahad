@@ -20,7 +20,7 @@ test('known protobuf interactive formats project text/labels only, without IDs, 
    const incoming=normalizeIncoming(proto.WebMessageInfo.fromObject(raw('format-'+i,content))as any)!;
    assert.equal(incoming.kind,'interactive');assert.equal(incoming.raw,undefined);assert.ok(!JSON.stringify(incoming).includes('PRIVATE'));
    assert.match(incoming.text,/תצוגת טקסט בלבד/);await f.service.ingest(f.a.familyId,incoming);
-   const exposed=f.service.public(f.a.familyId,f.get(incoming.id)!);assert.deepEqual(exposed.actions,{reply:false,reactions:false,edit:false,delete:false});
+   const exposed=f.service.public(f.a.familyId,f.get(incoming.id)!);assert.deepEqual(exposed.actions,{reply:false,reactions:false,edit:false,delete:false,forward:false});
    assert.equal((await f.request('/messages/'+incoming.id+'/reaction','POST',{emoji:'😀'})).statusCode,409);
   }
   assert.ok(!(await f.request('/messages')).body.includes('PRIVATE'));assert.equal(f.sent.length,0);

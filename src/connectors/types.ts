@@ -29,6 +29,10 @@ export interface Capabilities {
   storedHistory?: boolean;
   /** The provider accepts uploads without a browser-generated JPEG. */
   providerPreviews?: boolean;
+  /** Outgoing @mentions of group members (text and captions). */
+  mentions?: boolean;
+  /** Forwarding a stored message to another chat. */
+  forward?: boolean;
   editWindowMs: number;
 }
 export interface ChatGroup {
@@ -37,12 +41,18 @@ export interface ChatGroup {
   id: string;
   title: string;
 }
-/** A resolved mention in `text`: `text.slice(start, start + length)` is `@` + name. */
-export interface Mention { start: number; length: number; name: string }
+/** A resolved mention in `text`: `text.slice(start, start + length)` is `@` + name.
+ * `self` marks a mention of the family's own account; `token` is the opaque member
+ * reference an outgoing mention was sent with (never a number or a provider ID). */
+export interface Mention { start: number; length: number; name: string; self?: true; token?: string }
+/** A group member that can be mentioned: a provider ID (server-side only) and a display name. */
+export interface ChatMember { id: string; name: string }
 /** Result of looking up one phone number; nothing is sent to that person. */
 export type DirectLookup = { exists: false } | { exists: true; id: string; title: string };
 export interface Incoming {
   mentions?: Mention[];
+  /** The provider marks the message as forwarded. */
+  forwarded?: boolean;
   pollContext?: PollContext;
   pollVote?: EncryptedPollVote;
   /** A vote the provider already decrypted (WAHA GOWS). */
@@ -75,6 +85,8 @@ export interface Incoming {
 export interface StoredMessage {
   /** Ranges into `text`; kept only while each still reads `@name` (see fitMentions). */
   mentions?: Mention[];
+  /** The provider marks the message as forwarded (ours included). */
+  forwarded?: boolean;
   pollState?: PollState;
   restricted?: boolean;
   id: string;
@@ -125,6 +137,8 @@ export interface Outgoing {
   jpegThumbnail?: Buffer;
   /** For kind 'poll': `text` is the question. */
   poll?: { options: string[]; multiple: boolean };
+  /** Ranges into `text` that read `@name`, each naming the member `id` to mention. */
+  mentions?: { start: number; length: number; name: string; id: string }[];
 }
 export type ConnectionState =
   | 'idle'
@@ -190,6 +204,12 @@ export interface Connector {
   approved?(group: string): Promise<void>;
   /** Canonical private chat for a phone number (digits, optional +). Does not add it to the catalog. */
   lookupDirect?(phone: string): Promise<DirectLookup>;
+  /** Members of a group who can be mentioned, by display name only; never the account itself. */
+  members?(group: string): Promise<ChatMember[]>;
+  /** Forward a stored message of `from` to `to` under the new message `id`. `beforeSend` runs
+   * immediately before provider submission and throws to stop it. A SendNotSubmittedError,
+   * whenever thrown, proves that the provider did not send anything. */
+  forward?(from: string, message: StoredMessage, to: string, id: string, beforeSend?: () => void): Promise<Incoming>;
 }
 export interface HistoryNotice {
   batchId?: string;

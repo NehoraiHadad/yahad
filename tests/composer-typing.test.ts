@@ -75,7 +75,7 @@ test('the composer stops typing on send, on leaving the chat, and when it may no
 test('the text box announces typing only when allowed, and stops on blur', () => {
   const source = readFileSync(new URL('../web/chat/Composer.tsx', import.meta.url), 'utf8');
   assert.match(source, /if \(sendsTyping\) typingNow\.current\?\.input\(!!e\.target\.value\);/);
-  assert.match(source, /onBlur=\{\(\) => typingNow\.current\?\.stop\(\)\}/);
+  assert.match(source, /onBlur=\{\(\) => \{ setSuggest\(null\); typingNow\.current\?\.stop\(\); \}\}/);
   const view = readFileSync(new URL('../web/chat/ConversationView.tsx', import.meta.url), 'utf8');
   assert.match(view, /typing=\{!!c\.typing && me\.sharing\?\.typing !== false\}/);
   const conversation = readFileSync(new URL('../web/chat/useConversation.ts', import.meta.url), 'utf8');

@@ -68,6 +68,11 @@ export function mentionedIds(row: Envelope) {
   }
   return [...ids].map((id) => bareId(localId(id))!).filter((id) => conversationKind(id) === 'direct');
 }
+/** whatsmeow's ContextInfo `IsForwarded` (Go JSON name `isForwarded`), on any content of the message. */
+function forwardedContent(body: Envelope['_data']['Message']) {
+  return Object.values(body).some((value) =>
+    z.object({ contextInfo: z.object({ isForwarded: z.literal(true) }) }).safeParse(value).success);
+}
 const mediaTypes = [['image', 'image'], ['video', 'video'], ['ptv', 'video'], ['document', 'document'],
   ['audio', 'audio'], ['sticker', 'sticker']] as const;
 export function incoming(row: Envelope): Incoming | undefined {
@@ -96,6 +101,7 @@ export function incoming(row: Envelope): Incoming | undefined {
   };
   if (temporary(d)) return { ...msg, restricted: true };
   const body = unwrap(d.Message);
+  if (forwardedContent(body)) msg.forwarded = true;
   // Only announces how many photos follow; each arrives as its own message.
   if (body.albumMessage) return;
   const replyId = row.replyTo?.id ?? undefined;
@@ -244,12 +250,30 @@ export function displayName(name?: string | null) {
   if (!clean || /^[+\d\s().-]*$/.test(clean) || clean.includes('@')) return;
   return clean;
 }
-/** Replace `@<user>` tokens of mentioned accounts with `@<name>`; unknown ones stay as written. */
-export function resolveMentions(text: string, ids: string[], name: (id: string) => string | undefined) {
-  const names = new Map<string, string>();
+/** The text and mention list WhatsApp expects: each `@name` range becomes `@<user part of the ID>`,
+ * and each ID is given in WAHA's form (`<number>@c.us`, or `<lid>@lid` as it is). */
+export function wireMentions(text: string, mentions: { start: number; length: number; id: string }[]) {
+  let out = '', last = 0;
+  const ids: string[] = [];
+  for (const m of [...mentions].sort((a, b) => a.start - b.start)) {
+    const user = m.id.split('@')[0];
+    if (m.start < last || !/^[0-9]{1,32}$/.test(user)) throw new Error('Invalid mention');
+    out += text.slice(last, m.start) + '@' + user;
+    last = m.start + m.length;
+    const id = providerId(m.id);
+    if (!ids.includes(id)) ids.push(id);
+  }
+  return { text: out + text.slice(last), ids };
+}
+/** How a mention of the family's own account reads: the account is "me" to whoever uses it. */
+export const selfMentionName = 'אני';
+/** Replace `@<user>` tokens of mentioned accounts with `@<name>`; unknown ones stay as written.
+ * The account itself (`self`) reads `@אני` and is flagged, so its number never shows. */
+export function resolveMentions(text: string, ids: string[], name: (id: string) => string | undefined, self: (id: string) => boolean = () => false) {
+  const names = new Map<string, { name: string; self: boolean }>();
   for (const id of ids) {
-    const user = id.split('@')[0], found = displayName(name(id));
-    if (found && /^[0-9]+$/.test(user) && !names.has(user)) names.set(user, found);
+    const user = id.split('@')[0], mine = self(id), found = mine ? selfMentionName : displayName(name(id));
+    if (found && /^[0-9]+$/.test(user) && !names.has(user)) names.set(user, { name: found, self: mine });
   }
   if (!names.size) return { text };
   const mentions: Mention[] = [];
@@ -258,8 +282,8 @@ export function resolveMentions(text: string, ids: string[], name: (id: string) 
     const shown = names.get(match[1]);
     if (!shown) continue;
     out += text.slice(last, match.index);
-    mentions.push({ start: out.length, length: shown.length + 1, name: shown });
-    out += '@' + shown;
+    mentions.push({ start: out.length, length: shown.name.length + 1, name: shown.name, ...(shown.self ? { self: true as const } : {}) });
+    out += '@' + shown.name;
     last = match.index + match[0].length;
   }
   return mentions.length ? { text: out + text.slice(last), mentions } : { text };

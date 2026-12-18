@@ -5,6 +5,7 @@ import ts from 'typescript';
 import * as voiceRecording from '../../web/voiceRecording.ts';
 import * as drafts from '../../web/chat/drafts.ts';
 import * as typingSignal from '../../web/chat/typingSignal.ts';
+import * as mentionEditing from '../../web/chat/mentionEditing.ts';
 import { VOICE_MAX_BYTES, VOICE_MAX_SECONDS } from '../../src/opus.ts';
 
 /** A localStorage for drafts.ts in Node (which has none without a flag). */
@@ -40,6 +41,7 @@ export function harness(extra: Record<string, unknown> = {}, initial: Record<str
       return [slots[i], (v: any) => { slots[i] = typeof v === 'function' ? v(slots[i]) : v; }]; },
     useRef(value: any) { const i = cursor++; return slots[i] ||= { current: value }; },
     useCallback(fn: () => void) { return fn; },
+    useId: () => 'composer-synthetic',
     useEffect(fn: () => void, deps: any[]) { const i = cursor++, previous = slots[i]; slots[i] = deps;
       if (!previous || deps.some((d, j) => !Object.is(d, previous[j]))) effects.push(() => {
         cleanups.get(i)?.(); const cleanup = fn(); if (typeof cleanup === 'function') cleanups.set(i, cleanup); else cleanups.delete(i); }); },
@@ -50,6 +52,7 @@ export function harness(extra: Record<string, unknown> = {}, initial: Record<str
     requestAnimationFrame: (fn: () => void) => fn(),
     ...voiceRecording, VOICE_MAX_BYTES, VOICE_MAX_SECONDS, TRAY_LIMIT: 10,
     ...drafts, ...typingSignal,
+    ...mentionEditing,
     // Synthetic files are documents: no preview to make.
     attachmentPreviewKind: async () => undefined, makePreview: async () => { throw new Error('no preview for documents'); },
     ...extra,

@@ -20,6 +20,8 @@ Scope: local fixes based on Yahad 0.5.3, integrated commit `0bf1e9d4d71221fcb77c
 | Static location | Receive-only name, address and explicit finite coordinates as text; no map/URL/thumbnail load | Sharing a location not enabled |
 | Live location | Explicit unavailable-tracking explanation, no coordinate projection | Not enabled |
 | Textual buttons/lists/hydrated templates and common replies | Bounded read-only text/labels; explicit inactive-actions notice | No interactive commands, callbacks or CTA actions |
+| Mentions | `@name` ranges from `mentionedJID`; the account itself reads `@אני` with a "mentioned you" mark (WAHA) | Group members by opaque per-chat token, in text and captions (WAHA) |
+| Forwarded messages | "הועברה" mark from `contextInfo.isForwarded` (WAHA) | Forward text, media and stickers to another allowed chat (WAHA); not polls, restricted, deleted, unsupported or mentioning messages |
 | Lottie, media/carousel/commerce interactive variants and unverified envelopes | Specific fallback / unsupported | Not enabled |
 
 The public DTO includes optional per-message `actions` so the UI does not offer an action that the API cannot perform. The API is authoritative, including for old clients. Raw payloads, reaction timestamps, edit timestamps and original-time bookkeeping are not exposed in the public DTO. `mine` for reactions still means the linked family WhatsApp account, not an individual child.

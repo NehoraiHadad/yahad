@@ -18,7 +18,7 @@ Base: `feat/waha-message-actions`. Touched: `src/connectors/waha*.ts`, optional 
 ## Evidence (devlikeapro/waha @ 2026.11.1)
 - `src/core/engines/gows/session.gows.core.ts`: `getChats`/`toWAChat`, `getContacts`/`toWAContact`, `checkNumberStatus`, `findPNByLid`, `stanzaID`, `NON_RETRIABLE_DOWNLOAD_MEDIA_CODES`.
 - `src/core/media/MediaManager.ts` (`media.error`); `src/api/{chats,contacts,lids}.controller.ts`.
-- Not verifiable (gows-plus is closed): `mentionedJID` and numeric `fileLength` (inferred from whatsmeow), which identity merged chats keep, and whether CDN expiry maps to NOT_FOUND.
+- gows-plus is public (devlikeapro/gows-plus v1.0.50, pinned in WAHA's `waha.config.json`). Verified there and in its whatsmeow fork: `mentionedJID`, `isForwarded`, `forwardingScore` JSON tags; outgoing mentions (`PopulateContextInfoWithMentions`); forwarding (`BuildForwardedMessage`). Still unverified: numeric `fileLength`, which identity merged chats keep, and whether CDN expiry maps to NOT_FOUND.
 
 ## Tests
 Baseline: 555 tests, 546 pass, 9 skipped, 0 fail. After: 564, 555 pass, 9 skipped, 0 fail. Typecheck clean.

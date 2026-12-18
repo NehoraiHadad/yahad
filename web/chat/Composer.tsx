@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useId, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, FileText, ListChecks, Mic, Paperclip, Pencil, SendHorizontal, Smile, Square, Sticker, Trash2, Upload, X } from 'lucide-react';
 import type { Capabilities } from '../../src/connectors/types';
@@ -14,6 +14,7 @@ import { loadStickerFile } from '../stickerFile';
 import { Banner, Button, Dialog, IconButton, Menu, Spinner } from '../ui';
 import { PollSheet } from './PollSheet';
 import { VOICE_CONSTRAINTS, VOICE_RECORDER_OPTIONS, VOICE_SUPPORT_MESSAGE, finishVoice, voiceSupport } from '../voiceRecording';
+import { editText, fitDraftMentions, insertMention, matchMembers, mentionPayload, mentionQuery, snapCaret, type DraftMention, type Member } from './mentionEditing';
 import { beginSend, draftChangedElsewhere, keepAttachments, markDraftSeen, markPending, noteSend, onDraftChangedElsewhere, onSendSettled, readDraft, renewSendId, sendInFlight, settleSend, shownSendId, takeAttachments, writeDraft,
   type Draft, type DraftFile, type SendOutcome, type SendPart } from './drafts';
 import { typingSignal, type TypingSignal } from './typingSignal';
@@ -48,6 +49,7 @@ export function Composer({
   viewport,
   typing,
   senderLabel,
+  mentionable = false,
 }: {
   group: string;
   messages: PublicMessage[];
@@ -75,6 +77,8 @@ export function Composer({
   typing?: boolean;
   /** A child's name, which a new poll's question starts with. */
   senderLabel?: string;
+  /** Group members can be mentioned with `@` (a group chat on a connector that sends mentions). */
+  mentionable?: boolean;
 }) {
   const saved = useRef<Draft | null | undefined>(undefined), kept = useRef<Kept | null | undefined>(undefined);
   if (saved.current === undefined) saved.current = userId ? readDraft(userId, group) : null;
@@ -85,6 +89,10 @@ export function Composer({
   const restored: SendPart | null = flight ? null : kept.current?.uncertain
     ?? (saved.current?.pending ? { clientId: saved.current.pending, part: '', carriesText: true } : null);
   const [text, setText] = useState(saved.current?.text ?? ''),
+    [mentions, setMentions] = useState<DraftMention[]>(saved.current?.mentions ?? []),
+    [members, setMembers] = useState<{ list: Member[]; at: number } | null>(null),
+    [suggest, setSuggest] = useState<{ start: number; query: string } | null>(null),
+    [activeOption, setActiveOption] = useState(0),
     [busy, setBusy] = useState(!!flight),
     [sendUncertain, setSendUncertain] = useState(!!restored),
     [emojiOpen, setEmojiOpen] = useState(false),
@@ -117,7 +125,7 @@ export function Composer({
     chunks = useRef<Blob[]>([]),
     // The identity of the message that carries the text: the text itself, or the first file with its caption.
     id = useRef(restored?.carriesText ? restored.clientId : newId()),
-    lastAttempt = useRef<{ id: string; text: string; replyId?: string; first: string | null; voice: Voice | null } | null>(null),
+    lastAttempt = useRef<{ id: string; text: string; mentions: string; replyId?: string; first: string | null; voice: Voice | null } | null>(null),
     typingNow = useRef<TypingSignal | null>(null),
     mounted = useRef(true),
     cancelRecord = useRef(false),
@@ -130,6 +138,12 @@ export function Composer({
     waiting = useRef(!!flight),
     copiedEdit = useRef(false),
     beforeEdit = useRef(''),
+    beforeEditMentions = useRef<DraftMention[]>([]),
+    membersRequest = useRef<Promise<void> | null>(null),
+    // The `@` whose suggestions were closed with Escape: they stay closed until another `@`.
+    dismissedMention = useRef<number | null>(null),
+    // The mentions as of the latest change, for caret events that arrive before the next render.
+    mentionsNow = useRef<DraftMention[]>([]),
     // A text taken from another tab, which must not be written back as this tab's own.
     adopted = useRef<string | null>(null),
     adoptRef = useRef<() => void>(() => {}),
@@ -140,10 +154,12 @@ export function Composer({
     available = useRef(enabled && !suspended);
   available.current = enabled && !suspended && !sendUncertain;
   latest.current = { items, voice, note: items.length && queueNote ? queueNote : undefined };
+  mentionsNow.current = mentions;
   const { burst, celebrate } = useChatCelebration(effects, flair, group);
   const path = '/groups/' + encodeURIComponent(group);
   const sendsTyping = typing ?? !!caps.typing;
   typingNow.current ??= typingSignal(active => void api(path + '/typing', 'POST', { active }).catch(() => {}));
+  const listId = useId();
   const limitMb = Math.round(maxMedia / 1024 ** 2);
   // Sizes are isolated left-to-right (U+2066…U+2069) so "16 MB" never reads "MB 16" in Hebrew.
   const sizeLabel = (bytes: number) => '\u2066' + (bytes < 1024 ** 2 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 ** 2).toFixed(1)} MB`) + '\u2069';
@@ -175,7 +191,8 @@ export function Composer({
   useEffect(() => {
     if (suspended) {
       // Never retain copied message content through permission checks.
-      if (editing || copiedEdit.current) { copiedEdit.current = false; setText(beforeEdit.current); if (editing) clearEditing(); }
+      if (editing || copiedEdit.current) { copiedEdit.current = false; setText(beforeEdit.current); setMentions(beforeEditMentions.current); if (editing) clearEditing(); }
+      setSuggest(null);
       stopRecording();
       setEmojiOpen(false); setAttachOpen(false);
     }
@@ -186,8 +203,10 @@ export function Composer({
   useEffect(() => {
     if (uncertain.current) return;
     if (editing) {
-      if (!copiedEdit.current) beforeEdit.current = text;
+      if (!copiedEdit.current) { beforeEdit.current = text; beforeEditMentions.current = mentions; }
       copiedEdit.current = true;
+      setSuggest(null);
+      setMentions([]);
       setText(
         editing.authorLabel && editing.text.startsWith(editing.authorLabel + ': ')
           ? editing.text.slice(editing.authorLabel.length + 2)
@@ -197,6 +216,7 @@ export function Composer({
     } else if (copiedEdit.current) {
       copiedEdit.current = false;
       setText(beforeEdit.current);
+      setMentions(beforeEditMentions.current);
     }
   }, [editing]);
   useEffect(() => {
@@ -239,9 +259,10 @@ export function Composer({
     writeDraft(userId, group, {
       text,
       replyId: reply?.id ?? replyRestore.current,
+      mentions: fitDraftMentions(text, mentions),
       files: [...items.filter(i => !i.error).map(i => ({ name: i.file.name, size: i.file.size })), ...missing],
     });
-  }, [text, items, missing, reply, editing]);
+  }, [text, mentions, items, missing, reply, editing]);
   useEffect(() => {
     // Put a restored reply target back once its message is loaded; forget it if it is not there.
     const want = replyRestore.current, mine = messages.filter(m => m.groupId === group);
@@ -366,6 +387,45 @@ export function Composer({
     if (original && onRestoreReply) onRestoreReply(original); else clearReply();
   };
   const storedText = () => (userId && readDraft(userId, group)?.text) || '';
+  const storedMentions = () => (userId && readDraft(userId, group)?.mentions) || [];
+  /** Takes stored mentions without a new array when nothing changed, so the draft is not written back. */
+  const adoptMentions = (next: DraftMention[]) =>
+    setMentions(previous => JSON.stringify(previous) === JSON.stringify(next) ? previous : next);
+  /** Members for suggestions: loaded when an `@` is first typed, and again after a few minutes. */
+  const loadMembers = () => {
+    if (!mentionable || membersRequest.current || members && Date.now() - members.at < 120_000) return;
+    membersRequest.current = api<{ members: Member[] }>(`${path}/members`)
+      .then((r) => { if (mounted.current) setMembers({ list: r.members, at: Date.now() }); },
+        () => { if (mounted.current) setMembers({ list: [], at: Date.now() }); })
+      .finally(() => { membersRequest.current = null; });
+  };
+  /** Suggestions follow the `@query` before the caret. */
+  const followCaret = (value: string, caret: number, current: DraftMention[]) => {
+    const found = mentionable && !editing ? mentionQuery(value, caret, current) : null;
+    if (found && found.start === dismissedMention.current) { setSuggest(null); return; }
+    if (!found || dismissedMention.current !== found.start) dismissedMention.current = null;
+    setSuggest((previous) => (previous?.start === found?.start && previous?.query === found?.query ? previous : found));
+    if (found) { setActiveOption(0); loadMembers(); }
+  };
+  /** A change typed into the box: mentions move with the text, and one that is touched goes whole. */
+  const changeText = (next: string, caret?: number) => {
+    const result = editText(text, next, mentions);
+    setText(result.text); setMentions(result.mentions); mentionsNow.current = result.mentions;
+    const at = result.text !== next ? result.caret : caret ?? result.caret;
+    if (result.text !== next) requestAnimationFrame(() => input.current?.setSelectionRange(at, at));
+    followCaret(result.text, at, result.mentions);
+  };
+  const options = suggest && members ? matchMembers(members.list, suggest.query) : [];
+  const suggestionsOpen = !!suggest && !editing && (!members || options.length > 0);
+  const chooseMember = (member: Member) => {
+    if (!suggest) return;
+    const caret = input.current?.selectionStart ?? suggest.start + suggest.query.length + 1;
+    const result = insertMention(text, mentions, suggest.start, Math.max(caret, suggest.start + 1), member);
+    if (result.text.length > 12000) return;
+    setText(result.text); setMentions(result.mentions); setSuggest(null);
+    id.current = newId();
+    requestAnimationFrame(() => { input.current?.focus(); input.current?.setSelectionRange(result.caret, result.caret); });
+  };
   /** The same chat is open in another tab, which changed the draft or began or settled a send:
    * this composer follows it, so one draft is never sent from both. */
   const adopt = () => {
@@ -375,6 +435,7 @@ export function Composer({
     if (editing || copiedEdit.current) { beforeEdit.current = next; replyRestore.current = draft?.replyId; }
     else {
       if (next !== text) { adopted.current = next; setText(next); }
+      adoptMentions(draft?.mentions ?? []);
       if (draft?.replyId !== (reply?.id ?? replyRestore.current)) adoptReply(draft?.replyId);
     }
     if (draft?.pending && draft.pending !== unsure.current?.clientId) {
@@ -388,7 +449,7 @@ export function Composer({
   adoptRef.current = adopt;
   /** After a send, files that could not be sent stay in the tray with their reason. */
   const clearDraft = (keepRejected = false) => {
-    setText(storedText()); setItems(previous => keepRejected ? previous.filter(i => i.error) : []); setVoice(null); setMissing([]); setQueueNote('');
+    setText(storedText()); adoptMentions(storedMentions()); setSuggest(null); setItems(previous => keepRejected ? previous.filter(i => i.error) : []); setVoice(null); setMissing([]); setQueueNote('');
     uncertain.current = false; unsure.current = null;
     setSendUncertain(false); lastAttempt.current = null; id.current = newId();
   };
@@ -409,7 +470,7 @@ export function Composer({
       setItems(previous => previous.filter(i => i.key !== part.part));
       if (part.part === 'voice') setVoice(null);
       if (part.carriesText) {
-        setText(storedText()); adoptReply(userId ? readDraft(userId, group)?.replyId : undefined); id.current = newId(); lastAttempt.current = null;
+        setText(storedText()); adoptMentions(storedMentions()); adoptReply(userId ? readDraft(userId, group)?.replyId : undefined); id.current = newId(); lastAttempt.current = null;
       }
       if (!part.part) setMissing([]);
     }
@@ -467,7 +528,9 @@ export function Composer({
     // The other tab's change may not have been announced here yet (a frozen tab).
     if (userId && draftChangedElsewhere(userId, group)) { adopt(); return; }
     const first = voice ? null : ready[0]?.key ?? null;
-    const previous = lastAttempt.current, draft = { text, replyId: reply?.id, first, voice };
+    // Mentions go with the text (or the first file's caption); never with a recording.
+    const mentioned = voice ? { text, mentions: [] } : mentionPayload(text, mentions);
+    const previous = lastAttempt.current, draft = { text, mentions: JSON.stringify(mentioned.mentions), replyId: reply?.id, first, voice };
     // A stored draft is sent with its own identity, so another tab showing the same draft sends the
     // same message, which the server submits once (drafts.ts renews it on every change and settled send).
     const shared = userId ? shownSendId(userId, group) : undefined;
@@ -475,7 +538,7 @@ export function Composer({
     // Every payload change gets a new identity after proven non-submission, including quote/attachment
     // dismissal and replacement recordings. A stored draft's own changes renew it already; what only this
     // tab holds (a recording, the file that carries the text) renews it here, for every tab.
-    if (previous?.id === id.current && (previous.text !== text || previous.replyId !== draft.replyId ||
+    if (previous?.id === id.current && (previous.text !== text || previous.mentions !== draft.mentions || previous.replyId !== draft.replyId ||
       previous.first !== first || previous.voice !== voice)) {
       id.current = newId();
       if (shared) renewSendId(userId!, group, id.current);
@@ -496,12 +559,16 @@ export function Composer({
           ...(typeof next === 'string' ? {} : { file: { name: next.file.name, size: next.file.size } }),
         };
         if (queue.length > 1) setProgress({ sent, total: queue.length });
-        let route = '/messages', body: unknown = { clientId: part.clientId, text, replyId: reply?.id };
+        const withMentions = carriesText && mentioned.mentions.length > 0;
+        let route = '/messages', body: unknown = withMentions
+          ? { clientId: part.clientId, text: mentioned.text, replyId: reply?.id, mentions: mentioned.mentions }
+          : { clientId: part.clientId, text, replyId: reply?.id };
         if (next !== 'text') {
           const form = new FormData();
           form.set('clientId', part.clientId);
-          form.set('text', carriesText ? text : '');
+          form.set('text', carriesText ? withMentions ? mentioned.text : text : '');
           if (carriesText && reply) form.set('replyId', reply.id);
+          if (withMentions) form.set('mentions', JSON.stringify(mentioned.mentions));
           if (next === 'voice') {
             form.set('voice', 'true');
             form.set('file', voice!.ogg, 'voice.ogg');
@@ -635,6 +702,26 @@ export function Composer({
       {dragging && dropTarget && createPortal(
         <div className="composer-drop" aria-hidden="true"><Upload /><span>שחררו כאן כדי לצרף</span></div>, dropTarget)}
       <fieldset disabled={sendUncertain} className="composer-fields">
+        {suggestionsOpen && (
+          <div className="composer-mentions">
+            {!members ? (
+              <p className="composer-mentions__status" role="status">טוענים את חברי הקבוצה…</p>
+            ) : (
+              <ul id={listId} role="listbox" aria-label="אזכור של חבר או חברה בקבוצה">
+                {options.map((member, i) => (
+                  <li key={member.token} id={`${listId}-${i}`} role="option" aria-selected={i === Math.min(activeOption, options.length - 1)}
+                    className={i === Math.min(activeOption, options.length - 1) ? 'is-active' : undefined}
+                    // Keeps the focus in the text box, so typing goes on after the pick.
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => chooseMember(member)}>
+                    <span className="composer-mentions__at" aria-hidden="true">@</span>
+                    <bdi>{member.name}</bdi>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
         {editing ? (
           <div className="composer-bar">
             <span className="composer-bar__icon" aria-hidden="true"><Pencil /></span>
@@ -682,7 +769,7 @@ export function Composer({
             if (!enabled || busy || voice) return;
             const inserted = insertEmoji(text, emoji, input.current?.selectionStart ?? null, input.current?.selectionEnd ?? null);
             if (inserted.text.length > 12000) return;
-            setText(inserted.text); setRecentEmojis(previous => rememberEmoji(previous, emoji));
+            changeText(inserted.text, inserted.caret); setRecentEmojis(previous => rememberEmoji(previous, emoji));
             id.current = newId(); setEmojiOpen(false);
             requestAnimationFrame(() => { input.current?.focus(); input.current?.setSelectionRange(inserted.caret, inserted.caret); });
           }}
@@ -762,12 +849,23 @@ export function Composer({
                   disabled={!enabled || busy || !!voice}
                   value={text}
                   enterKeyHint={coarsePointer() ? 'enter' : 'send'}
+                  aria-autocomplete={mentionable ? 'list' : undefined}
+                  aria-controls={suggestionsOpen ? listId : undefined}
+                  aria-activedescendant={suggestionsOpen && options.length ? `${listId}-${Math.min(activeOption, options.length - 1)}` : undefined}
+                  onSelect={(e) => {
+                    // The caret never rests inside a mention: it is one token.
+                    const el = e.currentTarget;
+                    if (el.selectionStart !== el.selectionEnd) return;
+                    const at = snapCaret(el.selectionStart, mentionsNow.current);
+                    if (at !== el.selectionStart) el.setSelectionRange(at, at);
+                    followCaret(el.value, at, mentionsNow.current);
+                  }}
                   onChange={(e) => {
-                    setText(e.target.value);
+                    changeText(e.target.value, e.target.selectionStart ?? undefined);
                     id.current = newId();
                     if (sendsTyping) typingNow.current?.input(!!e.target.value);
                   }}
-                  onBlur={() => typingNow.current?.stop()}
+                  onBlur={() => { setSuggest(null); typingNow.current?.stop(); }}
                   onPaste={(e) => {
                     // A pasted image joins the tray; pasted text (even with a picture of it) stays text.
                     const files = [...e.clipboardData.files];
@@ -776,6 +874,21 @@ export function Composer({
                     addFiles(files);
                   }}
                   onKeyDown={(e) => {
+                    if (suggestionsOpen) {
+                      // Suggestions: arrows move, Enter or Tab picks, Escape closes (§5.3).
+                      const count = options.length;
+                      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); dismissedMention.current = suggest!.start; setSuggest(null); return; }
+                      if (count && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+                        e.preventDefault();
+                        setActiveOption((i) => (Math.min(i, count - 1) + (e.key === 'ArrowDown' ? 1 : count - 1)) % count);
+                        return;
+                      }
+                      if (count && (e.key === 'Enter' || e.key === 'Tab') && !e.shiftKey && !e.nativeEvent.isComposing) {
+                        e.preventDefault();
+                        chooseMember(options[Math.min(activeOption, count - 1)]);
+                        return;
+                      }
+                    }
                     // Keyboards: Enter sends and Shift+Enter is a new line. Touch: Enter is a new line.
                     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && !coarsePointer()) {
                       e.preventDefault();

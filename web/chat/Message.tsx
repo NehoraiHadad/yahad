@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { AlertCircle, AlertTriangle, Check, CheckCheck, Clock3, Download, FileText, MoreHorizontal, Play, VideoOff, VolumeX } from 'lucide-react';
+import { AlertCircle, AlertTriangle, AtSign, Check, CheckCheck, Clock3, Download, FileText, Forward, MoreHorizontal, Play, VideoOff, VolumeX } from 'lucide-react';
 import type { Capabilities } from '../../src/connectors/types';
 import { readOnlyKind } from '../../src/rich-content';
 import type { PublicMessage } from '../../src/service';
@@ -8,7 +8,7 @@ import { PollMessage } from '../PollMessage';
 import { SharedContentMessage } from '../SharedContentMessage';
 import { cx } from '../ui';
 import { accountUrl } from '../api';
-import { fullTime, type ConversationMessage } from './conversationLayout';
+import { fullTime, mentionsMe, type ConversationMessage } from './conversationLayout';
 import { RichText } from './RichText';
 import { time } from './shared';
 
@@ -120,13 +120,16 @@ export function Message({
   const bubble = useRef<HTMLDivElement>(null);
   const mediaKind = m.kind === 'image' || m.kind === 'video' || m.kind === 'audio' || m.kind === 'document' || m.kind === 'sticker';
   const sticker = m.kind === 'sticker' && !!url && !m.deleted;
+  const mentioned = mentionsMe(m);
+  // A forward is retried from the original message, never by sending its text as a new one.
+  const retryable = m.retrySafe === true && !!m.clientId && m.authorUserId === userId && m.kind === 'text' && !m.forwarded;
   return (
     <article
       data-local-unread-id={!m.fromMe && !m.deleted ? m.id : undefined}
       data-message-id={m.id}
       tabIndex={-1}
       className={cx('cv-row', m.fromMe ? 'is-own' : 'is-other', first && 'is-first', last && 'is-last', flash && 'is-flash')}
-      aria-label={`${m.fromMe ? 'אני' : m.sender}, ${fullTime(m.time)}`}
+      aria-label={`${m.fromMe ? 'אני' : m.sender}, ${fullTime(m.time)}${m.forwarded && !m.deleted ? ', הועברה' : ''}${mentioned ? ', הזכירו אותך' : ''}`}
       // Shift+F10 or the menu key, from the focused message or anything inside it.
       onKeyDown={actionable ? (e) => {
         if (((e.key === 'F10' && e.shiftKey) || e.key === 'ContextMenu') && bubble.current) {
@@ -137,6 +140,8 @@ export function Message({
     >
       <div ref={bubble} className={cx('cv-bubble', sticker && 'is-sticker', menuOpen && 'is-menu-target', m.status === 'failed' && 'is-failed', m.status === 'unknown' && 'is-uncertain')} {...gestures}>
         {showSender && !m.fromMe && <b className="cv-sender" dir="auto">{m.sender}</b>}
+        {m.forwarded && !m.deleted && <span className="cv-forwarded"><Forward size={14} className="flip" aria-hidden="true" />הועברה</span>}
+        {mentioned && <span className="cv-mentioned"><AtSign size={14} aria-hidden="true" />הזכירו אותך</span>}
         {m.reply && !m.deleted && (
           m.reply.available === false || quoteLost
             ? <div className="cv-quote is-lost"><span>ההודעה המקורית לא זמינה</span></div>
@@ -182,8 +187,8 @@ export function Message({
         </div>
         {m.fromMe && m.status === 'failed' && (
           <div className="cv-send-problem is-failed" role="status" dir="auto">
-            <span>{m.retrySafe === true && !!m.clientId && m.authorUserId === userId && m.kind === 'text' ? 'לא נשלחה, לנסות שוב?' : 'לא נשלחה.'}</span>
-            {m.retrySafe === true && !!m.clientId && m.authorUserId === userId && m.kind === 'text' && (
+            <span>{retryable ? 'לא נשלחה, לנסות שוב?' : 'לא נשלחה.'}</span>
+            {retryable && (
               <button type="button" className="cv-text-button" onClick={onRetry}>ניסיון נוסף</button>
             )}
           </div>
