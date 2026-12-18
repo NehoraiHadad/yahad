@@ -6,6 +6,7 @@ import { Login } from '../auth/Login';
 import { readRoute, writeRoute, type AppRoute } from '../browserNavigation';
 import { Chat } from '../chat/Chat';
 import { clearDrafts } from '../chat/drafts';
+import { forgetForwards } from '../chat/forwardSends';
 import { ErrorReference } from '../ErrorReference';
 import { ErrorToast } from '../ErrorToast';
 import { Parent } from '../parent/Parent';
@@ -91,6 +92,8 @@ export function App() {
   // Leaving the account, unlike the lock, also removes its unsent drafts from this device.
   const signOut = useCallback(async () => {
     if (me) clearDrafts(me.user.id);
+    // Forward identities, like drafts, belong to the account that leaves.
+    forgetForwards();
     await logout();
   }, [me?.user.id, logout]);
   useEffect(() => {
