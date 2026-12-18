@@ -15,6 +15,7 @@ import { Banner, Button, Dialog, IconButton, Menu, Spinner } from '../ui';
 import { VOICE_CONSTRAINTS, VOICE_RECORDER_OPTIONS, VOICE_SUPPORT_MESSAGE, finishVoice, voiceSupport } from '../voiceRecording';
 import { beginSend, draftChangedElsewhere, keepAttachments, markDraftSeen, markPending, noteSend, onDraftChangedElsewhere, onSendSettled, readDraft, sendInFlight, settleSend, shownSendId, takeAttachments, writeDraft,
   type Draft, type DraftFile, type SendOutcome, type SendPart } from './drafts';
+import { typingSignal, type TypingSignal } from './typingSignal';
 
 /** A finished recording: the Ogg Opus message to send and the recorder's WebM to listen back to. */
 type Voice = { ogg: Blob; recording: Blob };
@@ -44,6 +45,7 @@ export function Composer({
   userId,
   onRestoreReply,
   viewport,
+  typing,
 }: {
   group: string;
   messages: PublicMessage[];
@@ -66,6 +68,9 @@ export function Composer({
   onRestoreReply?: (message: PublicMessage) => void;
   /** The message list, kept at its end when the on-screen keyboard opens. Default: the conversation's .message-viewport. */
   viewport?: React.RefObject<HTMLElement | null>;
+  /** Others in the chat may see this account typing (the connector can, and for a child the
+   * parent's switch allows it). Default: the connector's capability. */
+  typing?: boolean;
 }) {
   const saved = useRef<Draft | null | undefined>(undefined), kept = useRef<Kept | null | undefined>(undefined);
   if (saved.current === undefined) saved.current = userId ? readDraft(userId, group) : null;
@@ -108,7 +113,7 @@ export function Composer({
     // The identity of the message that carries the text: the text itself, or the first file with its caption.
     id = useRef(restored?.carriesText ? restored.clientId : newId()),
     lastAttempt = useRef<{ id: string; text: string; replyId?: string; first: string | null; voice: Voice | null } | null>(null),
-    typingAt = useRef(0),
+    typingNow = useRef<TypingSignal | null>(null),
     mounted = useRef(true),
     cancelRecord = useRef(false),
     stickerRequest = useRef<AbortController | null>(null),
@@ -132,6 +137,8 @@ export function Composer({
   latest.current = { items, voice, note: items.length && queueNote ? queueNote : undefined };
   const { burst, celebrate } = useChatCelebration(effects, flair, group);
   const path = '/groups/' + encodeURIComponent(group);
+  const sendsTyping = typing ?? !!caps.typing;
+  typingNow.current ??= typingSignal(active => void api(path + '/typing', 'POST', { active }).catch(() => {}));
   const limitMb = Math.round(maxMedia / 1024 ** 2);
   // Sizes are isolated left-to-right (U+2066…U+2069) so "16 MB" never reads "MB 16" in Hebrew.
   const sizeLabel = (bytes: number) => '\u2066' + (bytes < 1024 ** 2 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 ** 2).toFixed(1)} MB`) + '\u2069';
@@ -146,6 +153,8 @@ export function Composer({
     const stopAdopting = userId ? onDraftChangedElsewhere(userId, group, () => adoptRef.current()) : () => {};
     return () => {
       stop(); stopAdopting();
+      // Leaving the chat (or switching to another) ends "typing" there.
+      typingNow.current?.stop();
       mounted.current = false;
       onBusyChange(false);
       stickerRequest.current?.abort();
@@ -166,6 +175,9 @@ export function Composer({
       setEmojiOpen(false); setAttachOpen(false);
     }
   }, [suspended]);
+  useEffect(() => {
+    if (suspended || !enabled || !sendsTyping) typingNow.current?.stop();
+  }, [suspended, enabled, sendsTyping]);
   useEffect(() => {
     if (uncertain.current) return;
     if (editing) {
@@ -437,6 +449,7 @@ export function Composer({
     e?.preventDefault();
     const ready = items.filter(i => !i.error);
     if (submitting.current || waiting.current || uncertain.current || busy || !available.current || recording || (!text.trim() && !ready.length && !voice)) return;
+    typingNow.current?.stop();
     if (editing) {
       submitting.current = true; setBusy(true); onBusyChange(true);
       try {
@@ -738,11 +751,9 @@ export function Composer({
                   onChange={(e) => {
                     setText(e.target.value);
                     id.current = newId();
-                    if (caps.typing && Date.now() - typingAt.current > 4000) {
-                      typingAt.current = Date.now();
-                      void api(path + '/typing', 'POST', { active: !!e.target.value }).catch(() => {});
-                    }
+                    if (sendsTyping) typingNow.current?.input(!!e.target.value);
                   }}
+                  onBlur={() => typingNow.current?.stop()}
                   onPaste={(e) => {
                     // A pasted image joins the tray; pasted text (even with a picture of it) stays text.
                     const files = [...e.clipboardData.files];

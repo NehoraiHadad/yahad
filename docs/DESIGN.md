@@ -29,7 +29,7 @@ The single source of truth for how Yahad looks and behaves. Colour values live i
 - **Own bubbles move to the left in Hebrew.** People used to the current build will notice. It is correct for RTL and matches WhatsApp, which the child also sees.
 - **The parent gets a bottom tab bar.** That is a familiar pattern, chosen on purpose: the parent area is a tool, so the identity is spent on the child side.
 - **The word-alert notice is always shown to the child**, in the list footer and in "My space". Some parents may want it hidden. This spec says no: an alert system the child cannot see erodes the trust the product rests on.
-- **Read receipts, typing and poll votes start OFF** for every child. This changes the current behaviour, because each one shows something to other people.
+- **Read receipts, typing and poll votes start ON** for every child (the owner's decision). Each shows something to other people as the parent's account, so each has its own switch with its consequence, and the child is told once what reading and typing show.
 
 **What could not be checked**
 
@@ -289,7 +289,7 @@ The prototype frames are referenced in brackets. Open `prototype.html?frame=<id>
     - "עוד זמן להיום" (+15, one-off), which confirms with a toast that has Undo.
   - **Account:**
     - Name, password reset.
-    - **What others see**: read receipts, typing indicator and poll votes, each a switch with its consequence. All start off.
+    - **What others see**: read receipts, typing indicator and poll votes, each a switch with its consequence. All start on.
     - Word alerts: on/off, the word list as chips with add/remove, and "the child sees that alerts are on" (shown, not editable).
     - Danger zone: "מחיקת החשבון של תמר", which opens a dialog.
   - **Tablet:** sign-in link or QR for the tablet, signed-in devices with "sign out", lock timeout, and installation help (add to home screen).

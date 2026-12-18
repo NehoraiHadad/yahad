@@ -18,6 +18,8 @@ export type Me = {
   senderLabel?: string;
   /** A child: word alerts are on for this account. */
   safetyActive?: boolean;
+  /** A child: what using the parent's account shows other people (the parent's switches). */
+  sharing?: { read: boolean; typing: boolean; polls: boolean };
   siteOrigin?: string;
   homeNetwork?: HomeNetwork;
 };

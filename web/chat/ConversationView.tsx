@@ -12,6 +12,7 @@ import { isVisualMedia, streamItems } from './conversationLayout';
 import { MediaGallery, MediaViewer } from './MediaViewer';
 import { MediaGrid, Message } from './Message';
 import { MessageMenu } from './MessageMenu';
+import { markSharingNoteSeen, sharingNote, sharingNoteSeen } from './sharingNote';
 import type { Conversation } from './useConversation';
 import type { PublicMessage } from '../../src/service';
 
@@ -60,6 +61,9 @@ export function ConversationView({
   const [showParent, setShowParent] = useState<PublicMessage | null>(null), [showParentBusy, setShowParentBusy] = useState(false);
   const toast = useToast();
   const [far, setFar] = useState(false), [announce, setAnnounce] = useState('');
+  // Principle 3: once per device, a child learns what reading and typing here show others.
+  const note = sharingNote(me);
+  const [noteSeen, setNoteSeen] = useState(() => sharingNoteSeen(me.user.id));
   const readable = !!current?.canRead && groupsVerified;
   const direct = current?.kind === 'direct';
   const items = useMemo(() => streamItems(messages, unread), [messages, unread]);
@@ -243,6 +247,12 @@ export function ConversationView({
               אפשר לקרוא, והשליחה תחזור כשהחיבור יחזור.
             </Banner>
           )}
+          {note && !noteSeen && (
+            <Banner tone="info" className="cv-banner" title="מה אחרים רואים"
+              action={<Button variant="quiet" onClick={() => { markSharingNoteSeen(me.user.id); setNoteSeen(true); }}>הבנתי</Button>}>
+              {note}
+            </Banner>
+          )}
           <div className="cv-stage">
           <div className={`cv-stream message-viewport wallpaper-${wallpaper}`} ref={viewport} onScroll={onScroll} aria-label="הודעות" role="region" tabIndex={-1}>
             <div className="cv-stream__inner">
@@ -396,6 +406,7 @@ export function ConversationView({
             group={composerGroup.id}
             messages={messages}
             caps={c}
+            typing={!!c.typing && me.sharing?.typing !== false}
             onBusyChange={composerBusyChanged}
             maxMedia={me.maxMedia}
             effects={effects}
