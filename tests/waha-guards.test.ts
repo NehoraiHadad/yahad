@@ -61,3 +61,28 @@ test('a read receipt is not sent when the switch, the pause or the grant changed
     assert.equal((await undo()).statusCode, 200, name);
   }
 });
+
+test('a session config update that fails is tried again after a wait, and never in a loop', async (t) => {
+  const f = await fixture();
+  t.after(() => f.close());
+  assert.equal((await request(f, f.parent, 'parent/connect', 'POST')).statusCode, 200);
+  await until(() => f.data.pulls > 0);
+  assert.equal(f.data.updates.length, 0, 'a current session is left alone');
+  const config = (f.data.session as { config: { webhooks: { events: string[] }[] } }).config;
+  config.webhooks[0].events = config.webhooks[0].events.filter((name) => !name.startsWith('poll.'));
+  f.data.updateFails = 1;
+  await f.hook();
+  await until(() => f.data.updateFails === 0);
+  // Refreshes go on (the 2.5 s retry after the error, and every wake-up), but the update waits.
+  await f.hook();
+  await delay(3000);
+  assert.equal(f.data.updates.length, 0);
+  // Once its wait has passed, the next refresh applies it, and then leaves the session alone.
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 31_000 });
+  await f.hook();
+  await until(() => f.data.updates.length === 1);
+  assert.ok(f.data.updates[0].config.webhooks[0].events.includes('poll.vote'));
+  await f.hook();
+  await delay(300);
+  assert.equal(f.data.updates.length, 1);
+});

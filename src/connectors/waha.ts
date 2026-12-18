@@ -68,6 +68,8 @@ function webhookCurrent(config: WahaConfig, current: z.infer<typeof session>) {
 /** WhatsApp lets a chat presence lapse after about 10 s (Baileys README, "Update Presence");
  * a typist who never sent "paused" stops counting after that. */
 const presenceExpiresMs = 10_000;
+/** The first wait before a session config update is tried again, and the longest. */
+const webhookRetryMs = 30_000, webhookRetryMaxMs = 3_600_000;
 /** Visible messages lie close together; a span wider than this many pages is not read further. */
 const readPages = 5;
 
@@ -167,8 +169,11 @@ export class WahaConnector implements Connector {
   private typists = new Map<string, Map<string, number>>();
   /** Chats whose presence this WhatsApp connection has asked for. */
   private subscribed = new Set<string>();
-  /** One config update per run, so a WAHA that kept another event list cannot loop restarts. */
-  private webhookUpdated = false;
+  /** Session config updates (each restarts the WAHA session): when the next one may be tried,
+   * and how many in a row have not left a current config. A failed or unkept update is tried
+   * again after a doubling wait, so neither a transient error nor a WAHA that keeps another
+   * event list can loop restarts, and none is given up until the process restarts. */
+  private webhookRetry = { at: 0, misses: 0 };
   constructor(
     private hooks: ConnectorHooks,
     private config: WahaConfig,
@@ -316,10 +321,12 @@ export class WahaConnector implements Connector {
     }
     const current = session.parse(info);
     if (current.config?.metadata?.yahad !== this.binding) return this.transition('conflict');
+    if (webhookCurrent(this.config, current)) this.webhookRetry.misses = 0;
     // Not while a code is shown: a restart would replace the code being scanned.
-    if (current.status !== 'SCAN_QR_CODE' && !this.webhookUpdated && !webhookCurrent(this.config, current)) {
+    else if (current.status !== 'SCAN_QR_CODE' && Date.now() >= this.webhookRetry.at) {
+      // Counted before the request: a failure and a config WAHA did not keep both wait longer.
+      this.webhookRetry.at = Date.now() + Math.min(webhookRetryMs * 2 ** this.webhookRetry.misses++, webhookRetryMaxMs);
       // WAHA stops and starts the session to apply it; the link to the phone stays.
-      this.webhookUpdated = true;
       await this.api.json(sessionPath, 'PUT', { config: sessionConfig(this.config, this.binding) });
       return;
     }
