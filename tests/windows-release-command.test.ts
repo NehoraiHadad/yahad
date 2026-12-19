@@ -9,6 +9,13 @@ import { test } from 'node:test';
 import { auditSetup, buildRelease, cachedInfrastructure, collectReleaseAssets, install, planInfrastructure, publish, requireBuiltKey, requireRuntimeAboveBootstrap, historyOf, resolveInfrastructure, resolveInputs, runtimeVersionFor, withInfrastructureSource } from '../scripts/release-windows.mjs';
 
 const scripts = join(import.meta.dirname, '..', 'scripts');
+// Fixture repositories, and the commands under test, must not pick up the developer's own git
+// setup: a global init.templateDir copies its hooks into every new repository, and a commit-msg
+// hook there refuses the fixture commits. Every git started from this process reads only this.
+const gitConfig = join(mkdtempSync(join(tmpdir(), 'yahad-git-config-')), 'config');
+writeFileSync(gitConfig, '');
+process.env.GIT_CONFIG_GLOBAL = gitConfig;
+process.env.GIT_CONFIG_NOSYSTEM = '1';
 const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@invalid', ...args], { cwd, stdio: 'pipe', encoding: 'utf8' });
 const pair = () => {
   const { publicKey, privateKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });

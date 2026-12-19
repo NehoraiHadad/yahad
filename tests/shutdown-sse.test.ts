@@ -20,7 +20,10 @@ async function bounded<T>(operation: Promise<T>, milliseconds = 2000): Promise<T
   } finally { clearTimeout(timer); }
 }
 
-async function fixture(preClose?: () => Promise<void>, captureResponse?: (response: http.ServerResponse) => void) {
+// Only a test that checks the data lock takes it: on Windows the lock needs the native platform
+// helper, which a plain checkout has not built, and SSE shutdown itself does not depend on it.
+async function fixture(preClose?: () => Promise<void>, captureResponse?: (response: http.ServerResponse) => void,
+  { lock = false } = {}) {
   const root = privateFixtureDirectory('yachad-shutdown-test-');
   const dataDir = join(root, 'data'), key = join(root, 'key');
   const masterKey = randomBytes(32);
@@ -30,7 +33,7 @@ async function fixture(preClose?: () => Promise<void>, captureResponse?: (respon
     maxMedia: 1048576, maxStorage: 64 * 1048576, childIdleMs: 60000, sessionMs: 3600000,
     diagnosticsEnabled: false };
   mkdirSync(dataDir,{recursive:true,mode:0o700});
-  const releaseLock = await acquireDataLock(dataDir);
+  const releaseLock = lock ? await acquireDataLock(dataDir) : async () => {};
   let released: Promise<void> | undefined;
   const release = () => released ||= releaseLock();
   const { app, store, service } = await createApp(config, { boot: false });
@@ -73,7 +76,7 @@ async function stream(url: string, cookie: string) {
 }
 
 test('open authenticated SSE drains before HTTP shutdown and immediately permits a backup', { timeout: 10000, skip: process.platform==='win32' ? 'Requires the Linux backup adapter; native Windows backup acceptance remains blocked' : false }, async () => {
-  const f = await fixture();
+  const f = await fixture(undefined, undefined, { lock: true });
   try {
     const denied = await response(f.url);
     assert.equal(denied.statusCode, 401);

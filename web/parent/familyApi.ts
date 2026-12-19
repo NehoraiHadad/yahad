@@ -1,7 +1,7 @@
 import { api } from '../api';
 import type { PublicMessage } from '../../src/service';
 
-/** The family routes: src/family-api.ts and src/safety/routes.ts. */
+/** The family routes: src/family-api.ts, src/safety/routes.ts and src/sharing/routes.ts. */
 export type SafetyEntry = { childId: string; enabled: boolean; words: string[] };
 export type Safety = { children: SafetyEntry[]; unread: number };
 export type AlertKind = 'word' | 'shown';
@@ -16,6 +16,11 @@ export type DirectLookup = { exists: false } | { exists: true; id: string; title
 export const readSafety = () => api<Safety>('/parent/safety');
 export const saveSafety = (childId: string, value: { enabled: boolean; words: string[] }) =>
   api<SafetyEntry>('/parent/safety/' + encodeURIComponent(childId), 'PUT', value);
+/** What a child's use of the account shows others (src/sharing/routes.ts). */
+export type Sharing = { read: boolean; typing: boolean; polls: boolean };
+export const readSharing = (childId: string) => api<Sharing & { childId: string }>('/parent/sharing/' + encodeURIComponent(childId));
+export const saveSharing = (childId: string, value: Sharing) =>
+  api<Sharing & { childId: string }>('/parent/sharing/' + encodeURIComponent(childId), 'PUT', value);
 export const readAlerts = (kind: AlertKind | 'all', cursor?: string | null) => {
   const query = new URLSearchParams();
   if (cursor) query.set('cursor', cursor);

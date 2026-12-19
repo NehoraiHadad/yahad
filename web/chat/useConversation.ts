@@ -14,6 +14,31 @@ import { useVisibleChatRead } from '../useVisibleChatRead';
 
 /** Chat list, permissions, selection, messages and live events for one signed-in account.
  * They share refs and effect order, so they stay together; components only render them. */
+/** Opens a chat with its unread divider at 20% of the message area, measured against the area
+ * itself (offsetTop counts from the nearest positioned ancestor, which also holds the banners).
+ * Pictures and videos above it have no size until they load (the provider gives none), so the
+ * position is set again as each loads, until the reader scrolls or the chat closes. */
+function holdAtDivider(v: HTMLElement, divider: HTMLElement) {
+  let placed = 0;
+  const place = () => {
+    v.scrollTop += divider.getBoundingClientRect().top - v.getBoundingClientRect().top - v.clientHeight * 0.2;
+    placed = v.scrollTop;
+  };
+  const media = [...v.querySelectorAll<HTMLImageElement | HTMLVideoElement>('img, video')].filter((el) =>
+    el.compareDocumentPosition(divider) & Node.DOCUMENT_POSITION_FOLLOWING &&
+    !(el instanceof HTMLImageElement ? el.complete : el.readyState >= HTMLMediaElement.HAVE_METADATA));
+  const loaded = () => { if (divider.isConnected) place(); else stop(); };
+  const scrolled = () => { if (Math.abs(v.scrollTop - placed) > 1) stop(); };
+  function stop() {
+    for (const el of media) { el.removeEventListener('load', loaded); el.removeEventListener('loadedmetadata', loaded); el.removeEventListener('error', loaded); }
+    v.removeEventListener('scroll', scrolled);
+  }
+  place();
+  if (!media.length) return;
+  for (const el of media) { el.addEventListener('load', loaded); el.addEventListener('loadedmetadata', loaded); el.addEventListener('error', loaded); }
+  v.addEventListener('scroll', scrolled, { passive: true });
+}
+
 export function useConversation({
   me,
   onMe,
@@ -189,7 +214,8 @@ export function useConversation({
       setGroups(data);
     } catch { /* Full permission refresh/reconnect owns recovery and its stale flag. */ }
   }, []);
-  useVisibleChatRead(viewport, activeSelected, groupsVerified && !busy && results === null && !overlayOpen, !!c.read, messages, refreshGroupData);
+  // A provider read receipt shows others that the parent's account read: only as the parent's switch for a child allows.
+  useVisibleChatRead(viewport, activeSelected, groupsVerified && !busy && results === null && !overlayOpen, !!c.read && me.sharing?.read !== false, messages, refreshGroupData);
   const fetching = useRef<{ group: string; generation: number; done: Promise<void>; next: Promise<void> | null } | null>(null);
   // Until the first page of the open chat arrives, every request is its opening one.
   const opening = useRef(false);
@@ -216,7 +242,8 @@ export function useConversation({
         // A chat opens at its first unread message, not at the bottom (§4 Conversation).
         if (anchor) setTimeout(() => {
           const divider = viewport.current?.querySelector<HTMLElement>('[data-unread-divider]');
-          if (divider && viewport.current) viewport.current.scrollTop = divider.offsetTop - viewport.current.clientHeight * 0.2;
+          const v = viewport.current;
+          if (divider && v) holdAtDivider(v, divider);
           else bottom.current?.scrollIntoView({ behavior: 'instant' });
         }, 20);
         else if (initial || nearBottom.current)
@@ -315,7 +342,12 @@ export function useConversation({
         typingTimer.current = setTimeout(() => setTyping(false), 6000);
       }
     });
-    source.addEventListener('paused', () => setTyping(false));
+    // Someone stopping in another chat says nothing about the open one.
+    source.addEventListener('paused', (e) => {
+      if (JSON.parse((e as MessageEvent).data).group !== selectedRef.current) return;
+      setTyping(false);
+      if (typingTimer.current) clearTimeout(typingTimer.current);
+    });
     source.addEventListener('usage', budget.reconcile);
     source.onerror = () => {
       setOnline(false);

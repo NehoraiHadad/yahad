@@ -47,12 +47,36 @@ export async function fixture(upgrade = false) {
     photos: 0,
     picture: null as string | null,
     actions: [] as { method: string; target: string; body?: unknown }[],
+    /** Bodies of sendPoll, sendPollVote and session updates, in order. */
+    polls: [] as Record<string, any>[],
+    votes: [] as Record<string, any>[],
+    updates: [] as Record<string, any>[],
+    texts: [] as Record<string, any>[],
+    voteFails: false,
+    /** Every send and forward the provider accepted, in order, with its request body. */
+    outbox: [] as { endpoint: string; body: Record<string, unknown> }[],
+    /** The status /api/forwardMessage answers with when it refuses (GOWS uses 422). */
+    forwardStatus: 0,
+    /** While set, the provider's single-message lookup waits for it. */
+    hold: null as Promise<void> | null,
+    /** While set, a chat's own message page (read receipts) waits for it after being logged. */
+    pageHold: null as Promise<void> | null,
+    /** How many coming session updates (PUT) fail with 500. */
+    updateFails: 0,
+    /** Every group's members, as GOWS lists them. */
+    participants: [
+      { id: '900@lid', pn: '11@c.us', role: 'admin' },
+      { id: '123@lid', pn: '972500000000@c.us', role: 'participant' },
+      { id: '55@lid', pn: '', role: 'participant' },
+    ],
     session: undefined as unknown,
     /** Synthetic private chats, contacts and LID pairs for the provider's lists. */
     chats: [] as { id: string; name?: string | null; conversationTimestamp?: number }[],
     contacts: [] as { id: string; name?: string | null; pushname?: string | null }[],
     lids: {} as Record<string, string>,
     listed: [] as string[],
+    /** A chat's own message pages (read receipts look up full IDs here). */
+    chatRows: {} as Record<string, ReturnType<typeof message>[]>,
     rows: [
       message('one', 'First'),
       message('one', 'First'),
@@ -112,7 +136,16 @@ export async function fixture(upgrade = false) {
   provider.get<{ Params: { chat: string }; Querystring: Record<string, string> }>(
     '/api/default/chats/:chat/messages',
     async (req) => {
-      if (req.params.chat !== 'all') return [message('old', 'Older message', allowed, now - 500)];
+      if (req.params.chat !== 'all') {
+        const own = data.chatRows[req.params.chat];
+        if (!own) return [message('old', 'Older message', allowed, now - 500)];
+        data.actions.push({ method: 'PAGE', target: req.params.chat, body: req.query });
+        if (data.pageHold) await data.pageHold;
+        const gte = Number(req.query['filter.timestamp.gte'] ?? 0), lte = Number(req.query['filter.timestamp.lte'] ?? Infinity);
+        const offset = Number(req.query.offset ?? 0);
+        return own.filter((row) => row.timestamp >= gte && row.timestamp <= lte)
+          .sort((a, b) => a.timestamp - b.timestamp).slice(offset, offset + Number(req.query.limit));
+      }
       data.pulls++;
       const offset = Number(req.query.offset);
       return data.rows.slice(offset, offset + Number(req.query.limit));
@@ -130,16 +163,13 @@ export async function fixture(upgrade = false) {
     const offset = Number(req.query.offset), limit = Number(req.query.limit);
     return data.contacts.slice(offset, offset + limit);
   });
-  provider.get('/api/default/groups/:id/participants/v2', async () => [
-    { id: '900@lid', pn: '11@c.us', role: 'admin' },
-    { id: '123@lid', pn: '972500000000@c.us', role: 'participant' },
-    { id: '55@lid', pn: '', role: 'participant' },
-  ]);
+  provider.get('/api/default/groups/:id/participants/v2', async () => data.participants);
   provider.get<{ Params: { chat: string } }>('/api/default/chats/:chat/picture', async (req) => {
     data.actions.push({ method: 'PICTURE', target: req.params.chat });
     return { url: data.picture };
   });
   provider.get<{ Params: { id: string } }>('/api/default/chats/:chat/messages/:id', async (req, reply) => {
+    if (data.hold) await data.hold;
     const row = data.rows.find((x) => x._data.Info.ID === req.params.id.split('_')[2]);
     if (!row) return reply.code(404).send();
     return row === photo ? { ...row, media: { url: 'http://localhost:3000/api/files/default/photo.jpg' } } : row;
@@ -151,6 +181,15 @@ export async function fixture(upgrade = false) {
         return {};
       },
     });
+  for (const route of ['sendSeen', 'startTyping', 'stopTyping'])
+    provider.post('/api/' + route, async (req, reply) => {
+      data.actions.push({ method: route, target: (req.body as { chatId: string }).chatId, body: req.body });
+      return route === 'sendSeen' ? reply.code(200).send() : { result: true };
+    });
+  provider.post<{ Params: { chat: string } }>('/api/default/presence/:chat/subscribe', async (req) => {
+    data.actions.push({ method: 'SUBSCRIBE', target: req.params.chat });
+    return {};
+  });
   provider.put('/api/reaction', async (req) => {
     data.actions.push({ method: 'REACT', target: (req.body as { messageId: string }).messageId, body: req.body });
     return {};
@@ -170,12 +209,38 @@ export async function fixture(upgrade = false) {
     )
       throw new Error('Unexpected media');
     data.photos++;
+    data.outbox.push({ endpoint: 'sendImage', body: { ...(req.body as object), file: undefined } });
     return { id: 'true_' + chatId + '_' + id + '_11@c.us' };
+  });
+  provider.put('/api/sessions/default', async (req, reply) => {
+    if (data.updateFails > 0) { data.updateFails--; return reply.code(500).send(); }
+    data.updates.push(req.body as Record<string, any>);
+    Object.assign(data.session as object, { config: (req.body as { config: unknown }).config });
+    return data.session;
+  });
+  provider.post('/api/sendPoll', async (req) => {
+    const { id, chatId } = req.body as { id: string; chatId: string };
+    data.polls.push(req.body as Record<string, any>);
+    return { id: 'true_' + chatId + '_' + id + '_11@c.us' };
+  });
+  provider.post('/api/sendPollVote', async (req, reply) => {
+    if (data.voteFails) return reply.code(500).send();
+    const { chatId } = req.body as { chatId: string };
+    data.votes.push(req.body as Record<string, any>);
+    return { id: 'true_' + chatId + '_VOTE' + data.votes.length + '_11@c.us' };
   });
   provider.post('/api/sendText', async (req) => {
     const { id, chatId } = req.body as { id: string; chatId: string };
+    data.texts.push(req.body as Record<string, any>);
     data.sends++;
+    data.outbox.push({ endpoint: 'sendText', body: req.body as Record<string, unknown> });
     return { id: 'true_' + chatId + '_' + id + '_11@c.us' };
+  });
+  provider.post('/api/forwardMessage', async (req, reply) => {
+    const { id, chatId } = req.body as { id: string; chatId: string };
+    if (data.forwardStatus) return reply.code(data.forwardStatus).send({ message: 'refused' });
+    data.outbox.push({ endpoint: 'forwardMessage', body: req.body as Record<string, unknown> });
+    return { id: 'true_' + chatId + '_' + id + '_11@c.us', _data: {} };
   });
   const url = await provider.listen({ host: '127.0.0.1', port: 0 });
   const config: Config = {

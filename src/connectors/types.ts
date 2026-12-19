@@ -1,7 +1,7 @@
 import type {PollVoteSending} from '../polls/sending.js';
-import type {PollContext,EncryptedPollVote,PollState} from '../polls/types.js';
+import type {PollContext,EncryptedPollVote,PollState,ProviderPollVote} from '../polls/types.js';
 export type Kind = 'text' | 'image' | 'video' | 'document' | 'sticker' | 'audio' | 'poll' | 'contact' | 'location' | 'interactive' | 'unsupported';
-export type SendKind=Exclude<Kind,'poll'|'contact'|'location'|'interactive'>;
+export type SendKind=Exclude<Kind,'contact'|'location'|'interactive'>;
 export interface PollOptions {options:string[]}
 export type Receipt = 'pending' | 'sent' | 'delivered' | 'read' | 'unknown' | 'failed';
 export type RecipientState = 'pending' | 'delivered' | 'read';
@@ -29,6 +29,10 @@ export interface Capabilities {
   storedHistory?: boolean;
   /** The provider accepts uploads without a browser-generated JPEG. */
   providerPreviews?: boolean;
+  /** Outgoing @mentions of group members (text and captions). */
+  mentions?: boolean;
+  /** Forwarding a stored message to another chat. */
+  forward?: boolean;
   editWindowMs: number;
 }
 export interface ChatGroup {
@@ -37,14 +41,25 @@ export interface ChatGroup {
   id: string;
   title: string;
 }
-/** A resolved mention in `text`: `text.slice(start, start + length)` is `@` + name. */
-export interface Mention { start: number; length: number; name: string }
+/** A resolved mention in `text`: `text.slice(start, start + length)` is `@` + name.
+ * `self` marks a mention of the family's own account; `token` is the opaque member
+ * reference an outgoing mention was sent with (never a number or a provider ID). */
+export interface Mention { start: number; length: number; name: string; self?: true; token?: string }
+/** A group member that can be mentioned: a provider ID (server-side only) and a display name. */
+export interface ChatMember { id: string; name: string }
 /** Result of looking up one phone number; nothing is sent to that person. */
 export type DirectLookup = { exists: false } | { exists: true; id: string; title: string };
 export interface Incoming {
   mentions?: Mention[];
+  /** The provider's message names accounts (mentionedJID), resolved or not. Kept as it arrived:
+   * such a message is never forwarded, whatever its text reads after an edit. */
+  mentioned?: true;
+  /** The provider marks the message as forwarded. */
+  forwarded?: boolean;
   pollContext?: PollContext;
   pollVote?: EncryptedPollVote;
+  /** A vote the provider already decrypted (WAHA GOWS). */
+  providerPollVote?: ProviderPollVote;
   restricted?: boolean;
   guard?: () => boolean;
   history?: { requestId?: string };
@@ -73,6 +88,10 @@ export interface Incoming {
 export interface StoredMessage {
   /** Ranges into `text`; kept only while each still reads `@name` (see fitMentions). */
   mentions?: Mention[];
+  /** The message carried mentions when sent or received (see Incoming.mentioned). */
+  mentioned?: true;
+  /** The provider marks the message as forwarded (ours included). */
+  forwarded?: boolean;
   pollState?: PollState;
   restricted?: boolean;
   id: string;
@@ -121,6 +140,10 @@ export interface Outgoing {
   filename?: string;
   /** Validated browser-made JPEG for providers requiring a client preview. */
   jpegThumbnail?: Buffer;
+  /** For kind 'poll': `text` is the question. */
+  poll?: { options: string[]; multiple: boolean };
+  /** Ranges into `text` that read `@name`, each naming the member `id` to mention. */
+  mentions?: { start: number; length: number; name: string; id: string }[];
 }
 export type ConnectionState =
   | 'idle'
@@ -147,6 +170,8 @@ export interface ConnectorHooks {
   retentionToken?: (group: string) => string | undefined;
   history?: (notice: HistoryNotice) => void;
   allowed: (group: string) => boolean;
+  /** Chats granted to at least one child: where others' typing is worth subscribing to. */
+  granted?: () => string[];
   incoming: (message: Incoming) => Promise<void>;
   state: (state: ConnectionState, qr?: string) => void;
   update: (group: string, id: string, patch: Partial<StoredMessage>) => void;
@@ -174,13 +199,25 @@ export interface Connector {
   react(group: string, message: StoredMessage, emoji: string, beforeSend?: () => void): Promise<void>;
   edit(group: string, message: StoredMessage, text: string): Promise<void>;
   delete(group: string, message: StoredMessage): Promise<void>;
+  /** The account's vote on a poll: the option names it selects ([] withdraws). `beforeSend`
+   * runs immediately before provider submission and throws to stop it. */
+  vote?(group: string, message: StoredMessage, options: string[], beforeSend?: () => void): Promise<void>;
   presence(group: string, active: boolean): Promise<void>;
-  read(group: string, messages: StoredMessage[]): Promise<void>;
+  /** Read receipts for these messages. `beforeSend` runs immediately before each receipt is
+   * submitted and throws to stop it (a switch, a pause or a revocation since the request). */
+  read(group: string, messages: StoredMessage[], beforeSend?: () => void): Promise<void>;
   history(group: string, oldest: StoredMessage | undefined): Promise<string | void | { processed: number }>;
   historyAnchor?(group: string, message: StoredMessage): boolean;
   approved?(group: string): Promise<void>;
   /** Canonical private chat for a phone number (digits, optional +). Does not add it to the catalog. */
   lookupDirect?(phone: string): Promise<DirectLookup>;
+  /** Members of a group who can be mentioned, by display name only; never the account itself.
+   * `fresh` reads the membership from the provider now (a send), not from a recent copy. */
+  members?(group: string, fresh?: boolean): Promise<ChatMember[]>;
+  /** Forward a stored message of `from` to `to` under the new message `id`. `beforeSend` runs
+   * immediately before provider submission and throws to stop it. A SendNotSubmittedError,
+   * whenever thrown, proves that the provider did not send anything. */
+  forward?(from: string, message: StoredMessage, to: string, id: string, beforeSend?: () => void): Promise<Incoming>;
 }
 export interface HistoryNotice {
   batchId?: string;

@@ -16,6 +16,10 @@ export function sendTimeout(bytes = 0) {
 }
 /** gRPC NOT_FOUND, flagged by WAHA as not worth retrying (MediaManager.withRetry). */
 const grpcNotFound = 5;
+/** A non-success answer from WAHA, with its HTTP status only (never the body). */
+export class WahaHttpError extends Error {
+  constructor(readonly status: number) { super('WAHA HTTP ' + status); this.name = 'WahaHttpError'; }
+}
 const mediaError = z.object({ code: z.number().optional(), nonRetriable: z.boolean().optional() }).passthrough();
 export class WahaApi {
   constructor(private config: WahaConfig) {}
@@ -36,7 +40,7 @@ export class WahaApi {
   async json(path: string, method = 'GET', body?: unknown, timeout = controlTimeout): Promise<unknown> {
     const response = await this.request(path, method, body, timeout);
     if (response.status === 404 && path === 'sessions/default' && method === 'GET') return null;
-    if (!response.ok) throw new Error('WAHA HTTP ' + response.status);
+    if (!response.ok) throw new WahaHttpError(response.status);
     const text = await response.text();
     return text ? JSON.parse(text) : null;
   }

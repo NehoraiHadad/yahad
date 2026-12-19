@@ -105,7 +105,7 @@ test('GOWS identity and temporary message flags', () => {
   );
 });
 
-test('restore-waha converts a separate disconnected copy, retaining history and resetting grants', async (t) => {
+test('restore-waha converts a separate disconnected copy, retaining history and resetting grants', { skip: process.platform === 'win32' ? 'Requires the Linux backup adapter; native Windows backup acceptance remains blocked' : false }, async (t) => {
   const { createBackup, restoreBackup } = await import('../scripts/backup-lib.js');
   const { Store } = await import('../src/store.js');
   const { join } = await import('node:path');
@@ -225,7 +225,7 @@ test('default local socket wakes an authenticated pull and closes with the app',
   assert.equal(socket.url.pathname, '/ws');
   assert.equal(socket.url.searchParams.get('session'), 'default');
   assert.equal(socket.url.searchParams.get('events'),
-    'message.any,session.status,message.revoked,message.edited,message.reaction,message.ack,message.ack.group');
+    'message.any,session.status,message.revoked,message.edited,message.reaction,message.ack,message.ack.group,presence.update,poll.vote,poll.vote.failed');
   assert.equal(socket.url.searchParams.get('x-api-key'), f.config.waha!.apiKey);
   const pulls = f.data.pulls;
   f.data.rows.push(message('socket', 'Socket delivery'));
@@ -667,10 +667,11 @@ test('a phone number lookup returns the canonical chat and sends nothing', async
   await assert.rejects(c.lookupDirect('972500000004'), /not connected/);
 });
 
-test('mentions show names from contacts and push names, never a number the text did not hold', async () => {
+test('mentions show names from contacts and push names; one without a name reads as a neutral word, never a number', async () => {
   assert.deepEqual(resolveMentions('hi @123 and @1234', ['123@lid'], () => 'Dana'),
     { text: 'hi @Dana and @1234', mentions: [{ start: 3, length: 5, name: 'Dana' }] });
-  assert.deepEqual(resolveMentions('hi @123', ['123@lid'], () => '+972 50 000'), { text: 'hi @123' });
+  assert.deepEqual(resolveMentions('hi @123', ['123@lid'], () => '+972 50 000'),
+    { text: 'hi @משתתף/ת', mentions: [{ start: 3, length: 8, name: 'משתתף/ת' }] });
   assert.equal(displayName('\u202eEvil\u202c'), 'Evil');
   assert.equal(displayName('a@b'), undefined);
   const contacts: Record<string, object> = {
@@ -688,9 +689,12 @@ test('mentions show names from contacts and push names, never a number the text 
     contextInfo: { mentionedJID: ['123@lid', '55@lid', '900@lid', '777@lid', '88@lid'] } } });
   await c.admit(row);
   const got = h.log.incoming[0];
-  // 123@lid is the participant whose number has an address-book name; ourselves and unknowns keep the token.
-  assert.equal(got.text, 'Ask @Aunt and @55 and @900, not @777');
-  assert.deepEqual(got.mentions, [{ start: 4, length: 5, name: 'Aunt' }]);
+  // 123@lid is the participant whose number has an address-book name; the account itself reads
+  // "@אני" (never its number) and is flagged; one with no usable name reads "@משתתף/ת".
+  assert.equal(got.text, 'Ask @Aunt and @משתתף/ת and @אני, not @משתתף/ת');
+  assert.deepEqual(got.mentions, [{ start: 4, length: 5, name: 'Aunt' }, { start: 14, length: 8, name: 'משתתף/ת' },
+    { start: 27, length: 4, name: 'אני', self: true }, { start: 37, length: 8, name: 'משתתף/ת' }]);
+  assert.equal(got.mentioned, true);
   assert.doesNotMatch(got.text, /972/);
   // Unknown names are remembered: a second message makes no new lookup.
   const lookups = api.calls.length;

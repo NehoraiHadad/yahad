@@ -1,3 +1,6 @@
+import { newClientId } from '../clientId';
+import { fitDraftMentions, type DraftMention } from './mentionEditing';
+
 /** Per-account, per-chat composer drafts (docs/DESIGN.md §5.3).
  *
  * Text, the reply target id, attachment names and an unconfirmed send id are kept in
@@ -11,10 +14,17 @@ export type Draft = {
   text: string;
   /** The message this draft replies to. */
   replyId?: string;
+  /** `@name` mentions in the text, with their opaque member tokens (never a number). */
+  mentions?: DraftMention[];
   /** Names and sizes of attachments that were in the tray (the files are session-only). */
   files?: DraftFile[];
   /** A send whose outcome is unknown: its client id. Never sent again without the explicit button. */
   pending?: string;
+  /** The client id the draft's text is sent with: every tab showing this draft sends it as this one
+   * message, which the server submits once. A new one whenever the draft's content changes, a send of
+   * it is confirmed, or the child sends anyway; never after a proven failure, since another tab's
+   * request with it may still be on its way and a retry must stay the same message. */
+  sendId?: string;
   updated: number;
 };
 
@@ -43,11 +53,29 @@ function clean(value: unknown): Draft | null {
     text: str(v.text, MAX_TEXT) ?? '',
     updated: Number.isFinite(v.updated) ? Number(v.updated) : 0,
   };
-  const replyId = str(v.replyId, 300), pending = str(v.pending, 64);
+  const replyId = str(v.replyId, 300), pending = str(v.pending, 64), sendId = str(v.sendId, 64);
   if (replyId) draft.replyId = replyId;
+  const mentions = Array.isArray(v.mentions) ? fitDraftMentions(draft.text, v.mentions.slice(0, 32) as DraftMention[]) : [];
+  if (mentions.length) draft.mentions = mentions;
   if (files.length) draft.files = files;
-  if (pending && /^[0-9a-f-]{36}$/i.test(pending)) draft.pending = pending;
+  if (pending && CLIENT_ID.test(pending)) draft.pending = pending;
+  if (sendId && CLIENT_ID.test(sendId)) draft.sendId = sendId;
   return isEmpty(draft) ? null : draft;
+}
+const CLIENT_ID = /^[0-9a-f-]{36}$/i;
+const sameContent = (a: Draft, b: Draft) => a.text === b.text && a.replyId === b.replyId &&
+  JSON.stringify(a.files ?? []) === JSON.stringify(b.files ?? []) && JSON.stringify(a.mentions ?? []) === JSON.stringify(b.mentions ?? []);
+/** A draft stored before drafts carried their identity: each tab derives the same one from what is
+ * stored (FNV-1a over it, shaped as a version 4 UUID), never one of its own. */
+function derivedSendId(d: Draft) {
+  const source = JSON.stringify([d.updated, d.text, d.replyId ?? null, d.files ?? []]);
+  let hex = '';
+  for (let seed = 1; hex.length < 32; seed++) {
+    let h = 0x811c9dc5 ^ seed;
+    for (let i = 0; i < source.length; i++) h = Math.imul(h ^ source.charCodeAt(i), 0x01000193);
+    hex += (h >>> 0).toString(16).padStart(8, '0');
+  }
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-${(8 | parseInt(hex[16], 16) & 3).toString(16)}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }
 const isEmpty = (d: Omit<Draft, 'updated'>) => !d.text.trim() && !d.replyId && !d.files?.length && !d.pending;
 
@@ -60,7 +88,9 @@ function readAll(userId: string): Record<string, Draft> {
     const out: Record<string, Draft> = {};
     for (const [group, value] of Object.entries(parsed)) {
       const draft = clean(value);
-      if (draft) out[group] = draft;
+      // A draft stored before drafts carried their identity, marked with a send, was that send: the send
+      // took the draft's text, so the draft is identified with it (see settleSend). Otherwise one derived.
+      if (draft) out[group] = draft.sendId ? draft : { ...draft, sendId: draft.pending ?? derivedSendId(draft) };
     }
     return out;
   } catch { return {}; }
@@ -82,6 +112,11 @@ const seen = new Map<string, string>();
 const stored = (userId: string, groupId: string) => JSON.stringify(readAll(userId)[groupId] ?? null);
 /** Notes that this page's composer shows the chat's stored draft as it is now. */
 export function markDraftSeen(userId: string, groupId: string) { seen.set(chat(userId, groupId), stored(userId, groupId)); }
+/** The identity of the chat's draft as this page's composer shows it (see Draft.sendId). */
+export function shownSendId(userId: string, groupId: string): string | undefined {
+  const last = seen.get(chat(userId, groupId));
+  return last ? (JSON.parse(last) as Draft | null)?.sendId : undefined;
+}
 /** Whether another tab has changed the chat's draft since this page last saw it. */
 export function draftChangedElsewhere(userId: string, groupId: string) {
   const last = seen.get(chat(userId, groupId));
@@ -110,17 +145,20 @@ export function readDraft(userId: string, groupId: string): Draft | null {
 }
 
 /** Saves (or, when empty, removes) one chat's draft. The unconfirmed-send marker is kept
- * unless `pending` is given: only markPending() and discardDraft() remove it. */
-export function writeDraft(userId: string, groupId: string, draft: Omit<Draft, 'updated' | 'pending'> & { pending?: string } | null) {
+ * unless `pending` is given: only markPending() and discardDraft() remove it. The identity is
+ * kept while the content stays the same, unless a new `sendId` is given. */
+export function writeDraft(userId: string, groupId: string,
+  draft: Omit<Draft, 'updated' | 'pending' | 'sendId'> & { pending?: string; sendId?: string } | null) {
   const all = readAll(userId), previous = all[groupId];
   const merged = draft && 'pending' in draft ? draft : { text: '', ...draft, pending: previous?.pending };
-  const next = clean({ ...merged, updated: Date.now() });
+  const next = clean({ ...merged, sendId: undefined, updated: Date.now() });
   if (!next) {
     if (!previous) { markDraftSeen(userId, groupId); return; }
     delete all[groupId];
   } else {
-    if (previous && previous.text === next.text && previous.replyId === next.replyId && previous.pending === next.pending &&
-      JSON.stringify(previous.files ?? []) === JSON.stringify(next.files ?? [])) { markDraftSeen(userId, groupId); return; }
+    const same = !!previous && sameContent(previous, next);
+    next.sendId = merged.sendId ?? (same ? previous.sendId : undefined) ?? newClientId();
+    if (same && previous.pending === next.pending && previous.sendId === next.sendId) { markDraftSeen(userId, groupId); return; }
     all[groupId] = next;
   }
   writeAll(userId, all);
@@ -129,10 +167,10 @@ export function writeDraft(userId: string, groupId: string, draft: Omit<Draft, '
 
 /** Records, before a send leaves the browser, the client id whose outcome would be unknown
  * if the page closed now; null once the outcome is known. A reload then restores the
- * uncertain state instead of a draft that could be sent twice. */
-export function markPending(userId: string, groupId: string, clientId: string | null) {
+ * uncertain state instead of a draft that could be sent twice. `sendId` gives the draft a new identity. */
+export function markPending(userId: string, groupId: string, clientId: string | null, sendId?: string) {
   const previous = readDraft(userId, groupId);
-  writeDraft(userId, groupId, { text: previous?.text ?? '', replyId: previous?.replyId, files: previous?.files, pending: clientId ?? undefined });
+  writeDraft(userId, groupId, { text: previous?.text ?? '', replyId: previous?.replyId, mentions: previous?.mentions, files: previous?.files, pending: clientId ?? undefined, sendId });
 }
 
 /** Removes one chat's draft and its session attachments, e.g. after a confirmed revocation. */
@@ -186,7 +224,10 @@ export function keepAttachments<T>(userId: string, groupId: string, value: T | n
  * unknown after a reload), whether the text and reply go with it (and that text), and its file's
  * name and size. */
 export type SendPart = { clientId: string; part: string; carriesText: boolean; text?: string; file?: DraftFile };
-export type SendOutcome = 'sent' | 'not_sent' | 'unknown';
+/** 'refused': the server refused this request because its identity belongs to another payload
+ * (another tab's send of the same draft): nothing of it was sent, and the identity's own outcome
+ * is that send's to settle. */
+export type SendOutcome = 'sent' | 'not_sent' | 'unknown' | 'refused';
 /** The shape the composer keeps in the session for a chat (see keepAttachments). */
 export type KeptSend = { items: { key: string }[]; voice: unknown; uncertain?: SendPart; note?: string };
 type SettleListener = (part: SendPart, outcome: SendOutcome, note?: string) => void;
@@ -196,14 +237,22 @@ const chat = (userId: string | undefined, groupId: string) => (userId ?? '') + '
 
 /** A request is about to leave the browser. Until settleSend(), the chat cannot send again
  * (whichever composer is mounted for it), and a reload finds it as uncertain. Returns false,
- * and changes nothing, when another tab is sending from this chat or has changed the draft:
- * checked and marked in one step, so it belongs right before the request. */
+ * and changes nothing, when another tab is sending from this chat or has changed the draft.
+ * localStorage gives no atomic check-and-set across tabs, so two tabs can both pass this: what
+ * keeps the draft one message is that both send it with its identity (Draft.sendId), which the
+ * server submits once. */
 export function beginSend(userId: string | undefined, groupId: string, part: SendPart): boolean {
   const other = userId ? readDraft(userId, groupId)?.pending : undefined;
-  if (other && other !== part.clientId || userId && part.carriesText && draftChangedElsewhere(userId, groupId)) return false;
+  if (other || userId && part.carriesText && draftChangedElsewhere(userId, groupId)) return false;
   flights.set(chat(userId, groupId), part);
   if (userId) markPending(userId, groupId, part.clientId);
   return true;
+}
+
+/** Gives the chat's draft a new identity (see Draft.sendId), e.g. for a payload only this tab holds. */
+export function renewSendId(userId: string, groupId: string, sendId: string) {
+  const draft = readDraft(userId, groupId);
+  if (draft) writeDraft(userId, groupId, { text: draft.text, replyId: draft.replyId, mentions: draft.mentions, files: draft.files, sendId });
 }
 
 /** The send still waiting for its answer in this chat, if any. */
@@ -228,11 +277,16 @@ export function settleSend(userId: string | undefined, groupId: string, part: Se
       if (at >= 0) files = files.filter((_, i) => i !== at);
       if (!part.part && own) files = []; // After a reload nobody knows which file it was: the names to attach again go too.
     }
-    // Only what was sent leaves the draft: another tab may have written a newer text meanwhile.
-    const sentText = outcome === 'sent' && part.carriesText && (part.text === undefined ? own : part.text === previous.text);
-    writeDraft(userId, groupId, {
-      text: sentText ? '' : previous?.text ?? '', replyId: sentText ? undefined : previous?.replyId, files,
+    // Only the draft that was sent leaves: the same words written again since, or a draft changed
+    // while the send was pending (which keeps the mark but has another identity), are another message.
+    // This holds for a send restored after a reload too, which knows only its id.
+    const sentText = outcome === 'sent' && part.carriesText && previous.sendId === part.clientId;
+    if (outcome !== 'refused') writeDraft(userId, groupId, {
+      text: sentText ? '' : previous?.text ?? '', replyId: sentText ? undefined : previous?.replyId,
+      mentions: sentText ? undefined : previous?.mentions, files,
       pending: outcome === 'unknown' ? part.clientId : own ? undefined : previous.pending,
+      // A confirmed identity is never offered again.
+      sendId: outcome === 'sent' && previous.sendId === part.clientId ? newClientId() : undefined,
     });
     // An unknown outcome is kept with what it carried, so coming back offers the explicit resend for that part.
     const kept = session.get(k) as KeptSend | undefined ?? (outcome === 'unknown' ? { items: [], voice: null } : undefined);

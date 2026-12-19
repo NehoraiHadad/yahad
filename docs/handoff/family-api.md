@@ -9,6 +9,7 @@ Based on `feat/ui-foundation` (`de94ab8`); unmerged. Server only: `web/` and `sr
 - `mentions` are stored and published; every write drops ranges that no longer read `@name` (`src/mentions.ts`).
 - Word alerts (`src/safety/`): a stored live message adds its id to a durable SQLite queue in the same transaction (one insert). A background worker checks 32 at a time. Bounds: 20k rows (then new work is skipped), 6 attempts waiting 5 s up to 1 h. Only messages newer than the moment alerts were turned on; history never. Access is rechecked when a finding is written. Matching: NFKC, case fold, marks removed, whole words/phrases, optional one-letter Hebrew prefixes as a language parameter set. Detectors implement `SafetyDetector`.
 - Additive tables `safety_settings` (words sealed with the master key), `safety_queue` (ids only), `safety_findings` (matched words sealed with the chat key, no excerpt). All cascade with child, message, chat or family; deleting a message removes its findings. `DATABASE_SCHEMA` stays 6.
+- "What others see" (`src/sharing/`): additive table `child_sharing(family_id, child_id, read, typing, polls)`, cascading with the child; a child without a row has all three on. `GET/PUT /api/parent/sharing/:childId` (parent, CSRF, whole object). `/api/me` returns `sharing` for a child. `sharingAllows(store, f, userId, key)` is true for a parent; `/read` and `/typing` answer 403 `SHARING_OFF` when off.
 
 ## Contracts for the UI
 

@@ -681,3 +681,21 @@
   .cv-stream__inner { padding-inline: var(--s3); }
   .cv-bubble { max-inline-size: 86%; }
 }
+
+/* Forwarded mark and "mentioned you" (§3 Bubble): one quiet line above the content. */
+.cv-forwarded, .cv-mentioned {
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+  margin-block-end: 2px;
+  font-size: var(--fs-small);
+  line-height: var(--lh-small);
+  color: var(--ink-2);
+}
+.cv-mentioned { color: var(--accent-strong); font-weight: 600; }
+.cv-mention.is-self { font-weight: 600; }
+
+/* Forward sheet: the account's chats as rows. */
+.cv-forward__search { margin-block-end: var(--s2); }
+.cv-forward__list { margin: 0; padding: 0; list-style: none; display: grid; gap: 2px; }
+.cv-forward__list .y-row__button { min-block-size: var(--target-child); }

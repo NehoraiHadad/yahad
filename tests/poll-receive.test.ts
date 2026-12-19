@@ -205,7 +205,8 @@ test('equal timestamps use deterministic event IDs; disabled vote boundary never
   assert.equal(f.connector.pollVoting.available,false);
   for(const optionIndexes of [[],[0],[0,1],[-1],[99]])await assert.rejects(f.connector.pollVoting.send({conversationId:group,pollId:'poll',optionIndexes}),/independent interoperability verification/);
   await assert.rejects(f.connector.send({id:'raw',groupId:group,kind:'pollVote',text:'',bytes:Buffer.from('x')}as any),/Message sending unavailable/);
-  assert.equal(f.sent.length,0);assert.equal((await f.request('/polls','POST',{pollId:'poll',optionIndexes:[0],clientId:randomUUID()})).statusCode,404);
+  assert.equal(f.sent.length,0);assert.equal((await f.request('/polls','POST',{pollId:'poll',optionIndexes:[0],clientId:randomUUID()})).statusCode,400);
+  assert.equal((await f.request('/messages/poll/vote','POST',{options:[0]})).json().error,'UNSUPPORTED');assert.equal(f.sent.length,0);
  }finally{await f.close();}
 });
 

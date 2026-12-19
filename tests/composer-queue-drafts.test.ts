@@ -131,7 +131,9 @@ test('a confirmed send clears the stored draft; a known failure clears only the 
   const h = harness({}, { userId: 'account-a' }); let state = h.flush();
   state.setText('one'); state = h.flush();
   let sending = state.send(); h.requests[0].reject(Object.assign(new Error('no'), { sendOutcome: 'not_submitted' })); await sending;
-  assert.deepEqual(readDraft('account-a', 'synthetic-group'), { text: 'one', updated: readDraft('account-a', 'synthetic-group')!.updated });
+  const stored = readDraft('account-a', 'synthetic-group')!;
+  assert.deepEqual(stored, { text: 'one', sendId: stored.sendId, updated: stored.updated });
+  assert.equal(stored.sendId, h.requests[0].body.clientId, 'a retry of the same draft is the same message');
   state = h.flush(); sending = state.send(); h.requests[1].resolve({}); await sending;
   h.flush(); assert.equal(readDraft('account-a', 'synthetic-group'), null);
 });
@@ -312,6 +314,7 @@ test('a late check of an old send, its text unknown, leaves a newer draft alone'
   writeDraft('u', 'g', { text: 'newer', replyId: 'Y', pending: undefined });
   settleSend('u', 'g', part, 'sent');
   assert.equal(readDraft('u', 'g')!.text, 'newer'); assert.equal(readDraft('u', 'g')!.replyId, 'Y');
-  writeDraft('u', 'g', { text: 'sent', pending: part.clientId }); settleSend('u', 'g', part, 'sent');
+  // The draft that was sent carries the send's identity (beginSend sends a stored draft as its sendId).
+  writeDraft('u', 'g', { text: 'sent', pending: part.clientId, sendId: part.clientId }); settleSend('u', 'g', part, 'sent');
   assert.equal(readDraft('u', 'g'), null);
 });

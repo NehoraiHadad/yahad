@@ -147,9 +147,12 @@ test('public projection discards unexpected poll properties and invalid legacy d
 test('poll display introduces no create, vote, results, media or provider-side action',async()=>{
  const f=await fixture();try{
   await f.ingest(message('readonly'));
-  assert.deepEqual(f.service.public(f.a.familyId,f.get('readonly')!).actions,{reply:false,reactions:false,edit:false,delete:false});
+  assert.deepEqual(f.service.public(f.a.familyId,f.get('readonly')!).actions,{reply:false,reactions:false,edit:false,delete:false,forward:false});
   assert.equal((await f.request('/messages','POST',{clientId:randomUUID(),poll:body()})).statusCode,400);
-  assert.equal((await f.request('/polls','POST',body())).statusCode,404);
+  // The poll route exists for providers that create polls; this one refuses before any send.
+  assert.equal((await f.request('/polls','POST',body())).statusCode,400);
+  assert.equal((await f.request('/polls','POST',{clientId:randomUUID(),name:'Q',options:['A','B'],multiple:false})).json().error,'UNSUPPORTED');
+  assert.equal((await f.request('/messages/readonly/vote','POST',{options:[0]})).json().error,'UNSUPPORTED');
   assert.equal((await f.request('/messages/readonly/reaction','POST',{emoji:'👍'})).statusCode,409);
   await assert.rejects(f.connector.send({id:'no-send',groupId:group,kind:'poll',text:'Question'} as any),/Poll sending unavailable/);
   assert.equal(f.sent.length,0);assert.deepEqual(f.connector.capabilities.polls,{identify:true,display:true,observedResults:true,create:false,vote:false,results:false});

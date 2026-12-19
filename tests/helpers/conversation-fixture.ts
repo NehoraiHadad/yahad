@@ -74,6 +74,8 @@ export type Fixture = {
   latest: Msg[];
   /** When set, /groups waits for it (to see what is shown before the server answers). */
   groupsGate: Promise<void> | null;
+  /** Held media answers (by media id), for pictures that load after the chat opened. */
+  mediaGate?: Promise<void> | null;
   showParent: 'ok' | 'refused';
   calls: string[];
   posts: { path: string; body: unknown }[];
@@ -136,6 +138,7 @@ export async function installConversationStub(page: Page, f: Fixture) {
     match = /^\/groups\/([^/]+)\/media\/([^/]+)$/.exec(path);
     if (match) {
       const i = Number(match[2].replace(/\D/g, '')) || 0;
+      if (f.mediaGate) await f.mediaGate;
       if (match[2].startsWith('doc')) return route.fulfill({ status: 200, contentType: 'application/octet-stream', body: Buffer.from('synthetic') });
       return route.fulfill({ status: 200, contentType: 'image/png', body: png(i % 2 ? 320 : 240, 240, palette[i % 6][0], palette[i % 6][1]) });
     }

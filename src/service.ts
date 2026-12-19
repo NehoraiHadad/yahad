@@ -1,11 +1,14 @@
 import {newPollState,recoverPollState,observedPollResults} from './polls/receive.js';
-import {acceptPollVote,drainPollVotes,clearPollVotes} from './polls/pending.js';
-import type {ObservedPollResults} from './polls/types.js';
+import {acceptPollVote,acceptProviderPollVote,drainPollVotes,clearPollVotes} from './polls/pending.js';
+import {publicPollVote} from './polls/provider.js';
+import type {ObservedPollResults,PublicPollVote} from './polls/types.js';
 import {readOnlyKind,sharedText} from './rich-content.js';
 import { confirmedSend } from './send-outcome.js';
 import { conversationKind } from './conversation-id.js';
 import { applyReactions, queueReaction, pendingReactions, clearPendingReactions } from './message-reactions.js';
 import { messageActions } from './message-actions.js';
+import { neutralMentions } from './mentions.js';
+import { markedId, standing } from './name-marker.js';
 import { rawAtOriginalTime, boundedEditTime } from './message-edits.js';
 import { temporaryMessageText, restrictedStoredMessage, restrictedPlaceholder } from './connectors/message-retention.js';
 import { pollDisplay, invalidPollText } from './poll-display.js';
@@ -45,9 +48,11 @@ export const deny = () => new AppError(404, 'NOT_FOUND');
 export const failureCause = (error: unknown) => error instanceof PairingDataUnreadable ? 'pairing_unreadable' as const : classifyFailure(error);
 export interface PublicMessage extends Omit<StoredMessage, 'raw' | 'replyId' | 'reactions' | 'reactionTimes' | 'editTime' | 'originalTimeKnown' | 'pollState' | 'sendRequestHash' | 'sendAcknowledged' | 'groupReceipts'> {
   pollResults?: ObservedPollResults;
+  /** The family account's own vote, on a poll it can vote on here. */
+  pollVote?: PublicPollVote;
   reply?: { id: string; text: string; sender: string; available?: boolean };
   reactions: { emoji: string; count: number; mine: boolean }[];
-  actions?: {reply:boolean;reactions:boolean;edit:boolean;delete:boolean};
+  actions?: {reply:boolean;reactions:boolean;edit:boolean;delete:boolean;forward?:boolean};
 }
 export class ChatService {
   readonly histories: HistoryTracker;
@@ -250,6 +255,7 @@ export class ChatService {
       },
       maxMedia: this.store.config.maxMedia,
       allowed: (g) => active() && this.store.retained(f, g),
+      granted: () => active() ? this.store.all('SELECT DISTINCT group_id FROM grants WHERE family_id=? ORDER BY group_id', f).map(row => String(row.group_id)) : [],
       incoming: async m => {
         const permitted = () => active() && (!m.guard || m.guard());
         if (!permitted()) return;
@@ -434,6 +440,10 @@ export class ChatService {
       if(acceptPollVote(this.store,f,g,input.pollVote))this.notify(f,g);
       return;
     }
+    if(input.providerPollVote && !input.restricted){
+      if(acceptProviderPollVote(this.store,f,g,input.providerPollVote))this.notify(f,g);
+      return;
+    }
     if (input.reaction && !input.restricted) {
       const target = this.store.getMessage(f, g, input.reaction.target);
       const event={...input.reaction,time:input.reaction.time??input.time};
@@ -571,6 +581,8 @@ export class ChatService {
         !previous?newPollState(input.pollContext,input.text,input.poll?.options):undefined:undefined,
       unsupportedReason: input.unsupportedReason,
       mentions: input.kind === 'unsupported' ? undefined : input.mentions,
+      mentioned: input.kind === 'unsupported' ? undefined : input.mentioned || previous?.mentioned || undefined,
+      forwarded: input.kind === 'unsupported' ? undefined : input.forwarded || previous?.forwarded || undefined,
       text:
         input.text.length > 65536
           ? input.text.slice(0, 65536) + '\n[ההודעה קוצרה בגלל מגבלת גודל]'
@@ -704,9 +716,12 @@ export class ChatService {
   }
   public(f: string, m: StoredMessage): PublicMessage {
     if(!m.deleted && restrictedStoredMessage(m))m=restrictedPlaceholder(m);
-    const { raw, replyId, reactions, reactionTimes, editTime, originalTimeKnown, poll, pollState, sendRequestHash, sendAcknowledged, groupReceipts, ...safe } = m;
+    const { raw, replyId, reactions, reactionTimes, editTime, originalTimeKnown, poll, pollState, sendRequestHash, sendAcknowledged, groupReceipts, mentioned, ...safe } = m;
     const display=!m.deleted && !m.restricted && m.kind==='poll'?pollDisplay(m.text,poll?.options):undefined;
     const target = replyId ? this.store.getMessage(f, m.groupId, replyId) : undefined;
+    // A name marker is never edited, and is not deleted while the message it names stands.
+    const marked = markedId(m), actions = messageActions(m, this.connectors.get(f));
+    if (marked) Object.assign(actions, { edit: false, delete: actions.delete && !standing(this.store.getMessage(f, m.groupId, marked)) });
     const aggregated = new Map<string, { emoji: string; count: number; mine: boolean }>();
     for (const [actor, emoji] of Object.entries(reactions)) {
       const r = aggregated.get(emoji) || { emoji, count: 0, mine: false };
@@ -716,19 +731,22 @@ export class ChatService {
     }
     return {
       ...safe,
+      // A mention never shows a number, whenever and however the row was stored.
+      ...neutralMentions(m.text, m.mentions),
       ...((m.kind==='contact'||m.kind==='location'||m.kind==='interactive')&&!m.deleted&&!m.restricted&&!sharedText(m.text)?
         {kind:'unsupported' as const,text:'פרטי ההודעה אינם זמינים לתצוגה.',unsupportedReason:'content-variant' as const}:{}),
       ...(m.clientId ? { retrySafe: m.status === 'failed' && m.retrySafe === true,
         status: m.status === 'failed' && m.retrySafe !== true ? 'unknown' as const : m.status } : {}),
       ...(m.kind==='poll'&&!m.deleted&&!m.restricted ? display ? {poll:display.poll} : {kind:'unsupported' as const,text:invalidPollText,unsupportedReason:'poll-invalid' as const} : {}),
       pollResults:observedPollResults(m),
-      actions:messageActions(m,this.connectors.get(f)),
+      pollVote:this.connectors.get(f)?.capabilities.polls?.vote ? publicPollVote(m) : undefined,
+      actions,
       reactions: [...aggregated.values()],
       ...(replyId
         ? {
             reply: {
               id: replyId,
-              text: target && !target.deleted && !target.restricted ? target.text.slice(0,100) || 'קובץ מצורף' : 'ההודעה המקורית אינה זמינה',
+              text: target && !target.deleted && !target.restricted ? neutralMentions(target.text).text.slice(0,100) || 'קובץ מצורף' : 'ההודעה המקורית אינה זמינה',
               sender: target && !target.deleted && !target.restricted ? target.sender : '',
               available: !!target && !target.deleted && !target.restricted,
             },

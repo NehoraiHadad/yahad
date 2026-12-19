@@ -5,6 +5,8 @@ import { reactionTime } from './message-updates.js';
 import { normalizeInteractive } from './interactive-content.js';
 import { normalizeSharedContent } from './shared-content.js';
 import type { Incoming, Mention } from './types.js';
+import { unnamedMention } from '../mentions.js';
+import type { ProviderPollVote } from '../polls/types.js';
 
 export const providerId = (id: string) => id.replace(/@s\.whatsapp\.net$/, '@c.us');
 export const localId = (id: string) => id.replace(/@c\.us$/, '@s.whatsapp.net');
@@ -67,6 +69,11 @@ export function mentionedIds(row: Envelope) {
   }
   return [...ids].map((id) => bareId(localId(id))!).filter((id) => conversationKind(id) === 'direct');
 }
+/** whatsmeow's ContextInfo `IsForwarded` (Go JSON name `isForwarded`), on any content of the message. */
+function forwardedContent(body: Envelope['_data']['Message']) {
+  return Object.values(body).some((value) =>
+    z.object({ contextInfo: z.object({ isForwarded: z.literal(true) }) }).safeParse(value).success);
+}
 const mediaTypes = [['image', 'image'], ['video', 'video'], ['ptv', 'video'], ['document', 'document'],
   ['audio', 'audio'], ['sticker', 'sticker']] as const;
 export function incoming(row: Envelope): Incoming | undefined {
@@ -95,6 +102,7 @@ export function incoming(row: Envelope): Incoming | undefined {
   };
   if (temporary(d)) return { ...msg, restricted: true };
   const body = unwrap(d.Message);
+  if (forwardedContent(body)) msg.forwarded = true;
   // Only announces how many photos follow; each arrives as its own message.
   if (body.albumMessage) return;
   const replyId = row.replyTo?.id ?? undefined;
@@ -113,7 +121,8 @@ export function incoming(row: Envelope): Incoming | undefined {
       };
   }
   const poll = z
-    .object({ name: z.string(), options: z.array(z.object({ optionName: z.string() })) })
+    .object({ name: z.string(), options: z.array(z.object({ optionName: z.string() })),
+      selectableOptionsCount: z.number().int().nonnegative().nullish() })
     .safeParse(body.pollCreationMessage ?? body.pollCreationMessageV2 ?? body.pollCreationMessageV3);
   if (poll.success)
     return {
@@ -121,6 +130,10 @@ export function incoming(row: Envelope): Incoming | undefined {
       kind: 'poll',
       text: poll.data.name,
       poll: { options: poll.data.options.map((o) => o.optionName) },
+      // GOWS decrypts every vote itself (poll.vote), so no secret or creator is kept.
+      // A count of 0 means any number of options.
+      pollContext: { source: 'provider', creators: [],
+        selectable: poll.data.selectableOptionsCount || poll.data.options.length },
     };
   if (body.protocolMessage || body.reactionMessage || body.pollUpdateMessage) return;
   const shared = normalizeSharedContent(body);
@@ -146,6 +159,40 @@ export function messageReceipt(value: unknown) {
   // A private chat may be stored under either identity of the same person.
   const chats = [...new Set([chat, ...(conversationKind(chat) === 'direct' ? users : [])])].filter((x) => conversationKind(x));
   return { id: target, level, chats, users };
+}
+
+/** Votes on a poll. GOWS decrypts each vote and names the selected options; a vote it
+ * cannot read comes as `poll.vote.failed` without them (gows-plus v1.0.50 message_polls.go:
+ * `Votes *[]string` is nil on failure, an empty list for a withdrawn vote). WAHA does
+ * not list votes in its message pages, so these events are their only source. */
+export const pollVoteEvents = ['poll.vote', 'poll.vote.failed'] as const;
+const pollVoteEvent = z.object({ event: z.enum(pollVoteEvents), payload: z.object({
+  vote: z.object({ selectedOptions: z.array(z.string()).nullish() }),
+  _data: z.object({
+    Info: z.object({ ID: z.string().min(1).max(180), Chat: z.string(), Sender: z.string().nullish(),
+      SenderAlt: z.string().nullish(), IsFromMe: z.boolean().optional() }),
+    Message: z.object({ pollUpdateMessage: z.object({
+      pollCreationMessageKey: z.object({ ID: z.string().min(1).max(180) }),
+      senderTimestampMS: z.union([z.number().int().positive(), z.string().regex(/^[0-9]{1,16}$/).transform(Number)]),
+    }) }),
+  }),
+}) });
+/** The vote and the chat it belongs to. The voter is the family account ('self') or
+ * the provider's identities of the person (PN and/or LID), never more. */
+export function pollVote(value: unknown): { chat: string; vote: ProviderPollVote } | undefined {
+  const parsed = pollVoteEvent.safeParse(value);
+  if (!parsed.success) return;
+  const { event, payload } = parsed.data, d = payload._data, chat = localId(d.Info.Chat);
+  if (!conversationKind(chat)) return;
+  const update = d.Message.pollUpdateMessage;
+  const ids = [...new Set([d.Info.Sender, d.Info.SenderAlt].map((id) => bareId(id ? localId(id) : id))
+    .filter((id): id is string => !!id && /^\d{1,64}@(lid|s\.whatsapp\.net)$/.test(id)))];
+  const voters = d.Info.IsFromMe ? ['self'] : ids;
+  if (!voters.length || new Set(voters.map((id) => id.split('@')[1])).size !== voters.length) return;
+  const selected = event === 'poll.vote' ? payload.vote.selectedOptions : null;
+  if (event === 'poll.vote' && !Array.isArray(selected)) return;
+  return { chat, vote: { target: update.pollCreationMessageKey.ID, id: d.Info.ID, time: update.senderTimestampMS,
+    voters, selected: selected ?? null } };
 }
 
 /** Changes to an existing message. WAHA leaves them out of its message pages,
@@ -204,12 +251,31 @@ export function displayName(name?: string | null) {
   if (!clean || /^[+\d\s().-]*$/.test(clean) || clean.includes('@')) return;
   return clean;
 }
-/** Replace `@<user>` tokens of mentioned accounts with `@<name>`; unknown ones stay as written. */
-export function resolveMentions(text: string, ids: string[], name: (id: string) => string | undefined) {
-  const names = new Map<string, string>();
+/** The text and mention list WhatsApp expects: each `@name` range becomes `@<user part of the ID>`,
+ * and each ID is given in WAHA's form (`<number>@c.us`, or `<lid>@lid` as it is). */
+export function wireMentions(text: string, mentions: { start: number; length: number; id: string }[]) {
+  let out = '', last = 0;
+  const ids: string[] = [];
+  for (const m of [...mentions].sort((a, b) => a.start - b.start)) {
+    const user = m.id.split('@')[0];
+    if (m.start < last || !/^[0-9]{1,32}$/.test(user)) throw new Error('Invalid mention');
+    out += text.slice(last, m.start) + '@' + user;
+    last = m.start + m.length;
+    const id = providerId(m.id);
+    if (!ids.includes(id)) ids.push(id);
+  }
+  return { text: out + text.slice(last), ids };
+}
+/** How a mention of the family's own account reads: the account is "me" to whoever uses it. */
+export const selfMentionName = 'אני';
+/** Replace `@<user>` tokens of mentioned accounts with `@<name>`. One without a usable name reads
+ * `@משתתף/ת` (unnamedMention), so a number never shows. The account itself (`self`) reads `@אני`
+ * and is flagged. */
+export function resolveMentions(text: string, ids: string[], name: (id: string) => string | undefined, self: (id: string) => boolean = () => false) {
+  const names = new Map<string, { name: string; self: boolean }>();
   for (const id of ids) {
-    const user = id.split('@')[0], found = displayName(name(id));
-    if (found && /^[0-9]+$/.test(user) && !names.has(user)) names.set(user, found);
+    const user = id.split('@')[0], mine = self(id), found = mine ? selfMentionName : displayName(name(id)) ?? unnamedMention;
+    if (/^[0-9]+$/.test(user) && !names.has(user)) names.set(user, { name: found, self: mine });
   }
   if (!names.size) return { text };
   const mentions: Mention[] = [];
@@ -218,9 +284,34 @@ export function resolveMentions(text: string, ids: string[], name: (id: string) 
     const shown = names.get(match[1]);
     if (!shown) continue;
     out += text.slice(last, match.index);
-    mentions.push({ start: out.length, length: shown.length + 1, name: shown });
-    out += '@' + shown;
+    mentions.push({ start: out.length, length: shown.name.length + 1, name: shown.name, ...(shown.self ? { self: true as const } : {}) });
+    out += '@' + shown.name;
     last = match.index + match[0].length;
   }
   return mentions.length ? { text: out + text.slice(last), mentions } : { text };
+}
+
+/** Typing in a chat (GOWS `presence.update`: whatsmeow ChatPresence, and Presence for
+ * online/offline). One event names one chat and, from GOWS, one participant. */
+export const presenceEvents = ['presence.update'] as const;
+const presenceEvent = z.object({ event: z.literal('presence.update'), payload: z.object({
+  id: z.string().min(1).max(180),
+  presences: z.array(z.object({ participant: z.string().max(180).nullish(), lastKnownPresence: z.string().nullish() })).max(256).nullish(),
+}) });
+/** `active` is true while a participant types or records, false once they pause or go
+ * offline. "online" says nothing about typing and is left out. */
+export function chatPresence(value: unknown): { chat: string; updates: { participant: string; active: boolean }[] } | undefined {
+  const parsed = presenceEvent.safeParse(value);
+  if (!parsed.success) return;
+  const chat = bareId(localId(parsed.data.payload.id));
+  if (!chat || !conversationKind(chat)) return;
+  const updates: { participant: string; active: boolean }[] = [];
+  for (const p of parsed.data.payload.presences ?? []) {
+    const participant = bareId(localId(p.participant ?? ''));
+    const state = p.lastKnownPresence;
+    if (!participant || conversationKind(participant) !== 'direct') continue;
+    if (state === 'typing' || state === 'recording') updates.push({ participant, active: true });
+    else if (state === 'paused' || state === 'offline') updates.push({ participant, active: false });
+  }
+  return { chat, updates };
 }

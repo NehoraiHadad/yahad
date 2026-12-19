@@ -106,6 +106,8 @@ export const errorCatalog: Record<string, CatalogEntry> = {
     text: 'מחיקת שיחות קודמת לא הושלמה. בדקו את המצב ואשרו בנפרד את השלמת המחיקה לפני חיבור מחדש.' },
   HISTORY_WAIT: { category: 'TRANSIENT', retry: true, text: 'יש בקשות היסטוריה פעילות או שבוצעו לאחרונה. המתינו מעט לפני בקשה נוספת.' },
   UNSUPPORTED: { category: 'USER_ACTION', retry: false, text: 'הפעולה אינה נתמכת בחיבור הנוכחי.' },
+  SHARING_OFF: { category: 'USER_ACTION', retry: false, text: 'ההורה כיבה את האפשרות הזאת בהגדרות של החשבון שלך.',
+    parent: 'האפשרות הזאת כבויה לילד או לילדה בהגדרות "מה אחרים רואים".' },
 
   // Messages
   SEND_RATE_LIMIT: { category: 'TRANSIENT', retry: true,
@@ -118,9 +120,22 @@ export const errorCatalog: Record<string, CatalogEntry> = {
   SEND_UNCERTAIN: { category: 'TRANSIENT', retry: false,
     text: 'לא התקבל אישור שליחה. אפשר לבדוק את המצב; לא נשלח שוב כל עוד התוצאה לא ידועה.' },
   EMPTY_MESSAGE: { category: 'USER_ACTION', retry: false, text: 'אי אפשר לשלוח הודעה ריקה. כתבו משהו או צרפו קובץ.' },
+  POLL_CHOICE_INVALID: { category: 'USER_ACTION', retry: false, text: 'הבחירה לא מתאימה לסקר הזה. בסקר עם בחירה אחת אפשר לסמן רק אפשרות אחת.' },
+  POLL_VOTE_NOT_ALLOWED: { category: 'USER_ACTION', retry: false, text: 'ההורה לא אישר להצביע בסקרים מהחשבון המשפחתי.' },
+  VOTE_NOT_SUBMITTED: { category: 'TRANSIENT', retry: true, text: 'ההצבעה לא נשלחה. אפשר לנסות שוב.' },
+  VOTE_UNCERTAIN: { category: 'TRANSIENT', retry: false,
+    text: 'לא התקבל אישור להצבעה. ייתכן שהיא נקלטה; אפשר לבדוק בסקר לפני שמצביעים שוב.' },
   ORIGINAL_UNAVAILABLE: { category: 'USER_ACTION', retry: false, text: 'ההודעה המקורית אינה זמינה לפעולה הזאת. אפשר לפתוח אותה ב־WhatsApp.' },
+  FORWARD_UNAVAILABLE: { category: 'USER_ACTION', retry: false,
+    text: 'אי אפשר להעביר את ההודעה הזאת מכאן. הודעה עם אזכורים, סקר או הודעה שעוד לא נשלחה נשארות במקומן.' },
+  INVALID_MENTION: { category: 'USER_ACTION', retry: false,
+    text: 'אחד האזכורים בהודעה כבר לא מתאים לחברי הקבוצה, וההודעה לא נשלחה. אפשר למחוק אותו ולבחור שוב.' },
+  MEMBERS_UNAVAILABLE: { category: 'TRANSIENT', retry: true,
+    text: 'רשימת חברי הקבוצה לא נטענה עכשיו, וההודעה לא נשלחה. אפשר לנסות שוב בעוד רגע.' },
   OWN_MESSAGE_ONLY: { category: 'USER_ACTION', retry: false, text: 'אפשר לערוך או למחוק רק הודעה שלך שכבר נשלחה.' },
   EDIT_WINDOW_CLOSED: { category: 'USER_ACTION', retry: false, text: 'חלון הזמן לעריכה הסתיים.' },
+  NAME_MARKER_LOCKED: { category: 'USER_ACTION', retry: false,
+    text: 'השם שלך נשלח לפני ההודעה כדי שכולם ידעו מי שלח אותה. הוא נמחק יחד עם ההודעה עצמה.' },
   BAD_CURSOR: { category: 'DEFECT', retry: false, text: 'טעינת הודעות קודמות נכשלה. רעננו את השיחה. ' + support },
 
   // Files and recordings

@@ -17,12 +17,12 @@ test('a sent message leaves pending only on the server ack, which also enables e
   const f=await fixture();try{
     const id=await sendText(f);
     assert.equal(f.get(id)!.status,'pending');
-    assert.deepEqual(f.service.public(f.a.familyId,f.get(id)!).actions,{reply:false,reactions:false,edit:false,delete:false});
+    assert.deepEqual(f.service.public(f.a.familyId,f.get(id)!).actions,{reply:false,reactions:false,edit:false,delete:false,forward:false});
     await f.ack(id,{error:'479'});assert.equal(f.get(id)!.status,'pending');
     await f.ack('UNRELATED');assert.equal(f.get('UNRELATED'),undefined);
     await f.ack(id);
     const m=f.get(id)!;assert.equal(m.status,'sent');
-    assert.deepEqual(f.service.public(f.a.familyId,m).actions,{reply:true,reactions:true,edit:true,delete:true});
+    assert.deepEqual(f.service.public(f.a.familyId,m).actions,{reply:true,reactions:true,edit:true,delete:true,forward:false});
     const deleted=await f.request('/messages/'+id,'DELETE');assert.equal(deleted.statusCode,200);
     assert.equal(f.get(id)!.deleted,true);assert.deepEqual(f.sent.at(-1).content.delete.id,id);
   }finally{await f.close();}

@@ -14,13 +14,16 @@ import { DATABASE_SCHEMA } from './db.js';
 import { normalizeAccountName, accountNameKey } from './account-name.js';
 import QRCode from 'qrcode';
 import { hash, verifyPassword, passwordHash } from './crypto.js';
-import { timingSafeEqual, randomUUID, randomBytes } from 'node:crypto';
+import { timingSafeEqual, randomUUID, randomBytes, createHmac } from 'node:crypto';
 import { refreshManagedWaha, type Config } from './config.js';
 import { parseAdditionalOrigins } from './allowed-origins.js';
 import { Store, type Session } from './store.js';
 import { UsageError } from './usage.js';
 import { ChildAccessError } from './child-access.js';
-import { SendNotSubmittedError, confirmedSend, acknowledgedSend, sendState, sendRequestHash, type SendState } from './send-outcome.js';
+import { SendNotSubmittedError, ProviderRefusedError, confirmedSend, acknowledgedSend, sendState, sendRequestHash, forwardRequestHash, type SendState } from './send-outcome.js';
+import { conversationKind } from './conversation-id.js';
+import { mentionToken, carriesMentions, neutralMentions } from './mentions.js';
+import { markedId, markersOf, standing } from './name-marker.js';
 import { unreadCount, markLocallyViewed } from './chat-read-state.js';
 import { ChatService, AppError, deny, failureCause } from './service.js';
 import { appVersion, errorClassName } from './diagnostics.js';
@@ -29,13 +32,18 @@ import { VoiceRejection, validateVoiceOgg } from './ogg-opus.js';
 import { attachmentKind, needsPreview } from './media-kind.js';
 import { validJpegPreview } from './jpeg-preview.js';
 import { validReaction } from './message-actions.js';
+import { newPollState } from './polls/receive.js';
+import { pollLimits } from './poll-display.js';
+import { validChoice } from './polls/provider.js';
 import { updateStatus, requestUpdate, updateTargetSchema } from './updates.js';
 import type { RouteContext } from './route-context.js';
 import { registerFamilyRoutes } from './family-api.js';
 import { registerSafetyRoutes } from './safety/routes.js';
+import { registerSharingRoutes, requireSharing } from './sharing/routes.js';
+import { sharingAllows } from './sharing/settings.js';
 import { SafetyWorker } from './safety/worker.js';
 import { WordListDetector } from './safety/lexicon.js';
-import type { ConnectorHooks, Connector, StoredMessage, SendKind } from './connectors/types.js';
+import type { ConnectorHooks, Connector, StoredMessage, SendKind, Incoming, Kind, Mention } from './connectors/types.js';
 const textSchema = z.string().trim().max(12000);
 /** Notification types that cannot change what an account may see, and the SSE reason
  * each is sent with. Any other type is an access change (see docs/handoff/server-core.md). */
@@ -45,11 +53,42 @@ const accountNameSchema = z.string().max(240).transform((value, ctx) => {
   try { return normalizeAccountName(value); }
   catch { ctx.addIssue({ code: 'custom', message: 'Invalid account name' }); return z.NEVER; }
 });
+/** One mention in the text a client sends: an opaque member token and the range of `@name`. */
+const mentionSchema = z.object({
+  token: z.string().regex(mentionToken),
+  start: z.number().int().min(0).max(12000),
+  length: z.number().int().min(2).max(81),
+}).strict();
 const sendSchema = z.object({
   clientId: z.uuid(),
   text: textSchema.default(''),
   replyId: z.string().max(180).optional(),
+  mentions: z.array(mentionSchema).max(32).optional(),
 });
+const pollSchema = z.object({
+  clientId: z.uuid(),
+  name: z.string().trim().min(1).max(pollLimits.question),
+  options: z.array(z.string().trim().min(1).max(pollLimits.option)).min(pollLimits.minOptions).max(pollLimits.maxOptions)
+    .refine((options) => new Set(options).size === options.length),
+  multiple: z.boolean(),
+}).strict();
+const voteSchema = z.object({ options: z.array(z.number().int().nonnegative().max(31)).max(32) }).strict();
+/** Kinds whose text WhatsApp shows with mentions: a text, or the caption of a photo, video or file. */
+const mentionKinds: readonly SendKind[] = ['text', 'image', 'video', 'document'];
+/** What a pending row and its provider call are made of (see deliver()). */
+type Delivery = {
+  kind: SendKind; text: string; mentions?: Mention[]; forwarded?: boolean;
+  /** A new poll: its options, stored with a vote count that starts at its creation. */
+  poll?: { options: string[]; multiple: boolean };
+  mime?: string; filename?: string; bytes?: Buffer;
+  /** The quoted message: rechecked right before submission. */
+  reply?: StoredMessage;
+  /** The child's name goes first as its own message: this kind cannot carry the name prefix. */
+  marker?: string;
+  /** Further checks right before submission (the source of a forward). */
+  gate?: () => void;
+  call: (reply: StoredMessage | undefined, beforeSend: () => void) => Promise<Incoming>;
+};
 /** Every response error carries one deliberate code. A thrown value that is not one of
  * ours becomes a typed AppError here, so no route can answer with an uncatalogued code. */
 function responseError(error: unknown): { status: number; code: string } {
@@ -103,7 +142,7 @@ export async function createApp(
   });
   await app.register(cookie);
   await app.register(multipart, {
-    limits: { fileSize: config.maxMedia, files: 2, fields: 5, fieldSize: 15000, parts: 8 },
+    limits: { fileSize: config.maxMedia, files: 2, fields: 6, fieldSize: 15000, parts: 8 },
   });
   const credentialThrottle = new CredentialThrottle(store);
   let activeLogins = 0;
@@ -313,6 +352,8 @@ export async function createApp(
       homeNetwork: s.user.role === 'parent' ? config.homeNetwork : undefined,
       // A child sees that word alerts are on, never the words or what they found.
       safetyActive: s.user.role === 'child' ? store.safety.active(s.user.familyId, s.user.id) : undefined,
+      // What this child's use shows other people (the parent's switches); a parent shows all.
+      sharing: s.user.role === 'child' ? store.sharing.get(s.user.familyId, s.user.id) : undefined,
     };
   });
   app.post('/api/activity', async () => ({ ok: true }));
@@ -464,7 +505,8 @@ export async function createApp(
         const page = store.messages(s.user.familyId, g, cursor, 100);
         if (!page.length) break;
         for (const m of page)
-          if (!m.deleted && m.text.toLocaleLowerCase().includes(q)) result.push(m);
+          // Matched as shown, so a search cannot find the number behind a mention.
+          if (!m.deleted && neutralMentions(m.text).text.toLocaleLowerCase().includes(q)) result.push(m);
         cursor = { time: page[0].time, id: page[0].id };
         scanned += page.length;
         if (page.length < 100) break;
@@ -483,7 +525,7 @@ export async function createApp(
     store.putMessage(f, { ...m, status: safe ? 'failed' : 'unknown', retrySafe: safe });
     service.notify(f, g);
   };
-  const existingSend = (s: Session, g: string, data: z.infer<typeof sendSchema>, fingerprint: string, report: (state: SendState) => void = () => {}, reservation?: symbol) => {
+  const existingSend = (s: Session, g: string, data: { clientId: string }, fingerprint: string, report: (state: SendState) => void = () => {}, reservation?: symbol) => {
     const f = s.user.familyId, id = outgoingId(data.clientId), m = store.getMessage(f, g, id);
     const key = outgoingKey(f, g, id), preparation = preparing.get(key);
     if (preparation && preparation.token !== reservation) {
@@ -512,15 +554,93 @@ export async function createApp(
     if (m && state === 'unknown') markUnconfirmed(f, g, id, false);
     return { state };
   });
+  /** An opaque, per-chat reference to a member: it names no number and works only in this chat. */
+  const memberToken = (f: string, g: string, id: string) =>
+    createHmac('sha256', store.groupKey(f, g)).update('mention\n' + id).digest('base64url').slice(0, 22);
+  /** Who may be mentioned in a group the account may use, by token. A send asks `fresh`:
+   * its mentions are checked against the membership as the provider reports it now. */
+  const mentionMembers = async (s: Session, g: string, fresh = false) => {
+    group(s, g);
+    capable(s, 'mentions');
+    const c = service.connector(s.user.familyId);
+    if (conversationKind(g) !== 'group' || !c.members) throw new AppError(400, 'INVALID_MENTION');
+    if (service.states.get(s.user.familyId)?.state !== 'connected') throw new AppError(409, 'NOT_CONNECTED');
+    let members;
+    try { members = await c.members(g, fresh); }
+    catch (error) { throw new AppError(502, 'MEMBERS_UNAVAILABLE', { cause: error }); }
+    current(s, g);
+    const f = s.user.familyId, byToken = new Map<string, { id: string; name: string; token: string }>();
+    for (const m of members) { const token = memberToken(f, g, m.id); byToken.set(token, { ...m, token }); }
+    return byToken;
+  };
+  app.get<{ Params: { g: string } }>('/api/groups/:g/members', async req => {
+    const members = await mentionMembers(req.session, req.params.g);
+    return { members: [...members.values()].map(({ token, name }) => ({ token, name }))
+      .sort((a, b) => a.name.localeCompare(b.name)) };
+  });
+  /** Each range must read `@name` of a current member of this chat; ranges are kept in order. */
+  const outgoingMentions = (text: string, mentions: z.infer<typeof mentionSchema>[] | undefined, members?: Map<string, { id: string; name: string; token: string }>) => {
+    if (!mentions?.length) return undefined;
+    const out: { start: number; length: number; name: string; id: string; token: string }[] = [];
+    let end = 0;
+    for (const m of [...mentions].sort((a, b) => a.start - b.start)) {
+      const member = members?.get(m.token);
+      if (!member || m.start < end || m.start + m.length > text.length || m.length !== member.name.length + 1 ||
+        text.slice(m.start, m.start + m.length) !== '@' + member.name) throw new AppError(400, 'INVALID_MENTION');
+      out.push({ start: m.start, length: m.length, name: member.name, id: member.id, token: member.token });
+      end = m.start + m.length;
+    }
+    return out;
+  };
   async function send(
     s: Session, g: string, data: z.infer<typeof sendSchema>,
     attachment?: { bytes: Buffer; mime: string; filename: string; kind: SendKind; jpegThumbnail?: Buffer },
     fingerprint = sendRequestHash(data, attachment),
     report: (state: SendState) => void = () => {},
     reservation?: symbol,
+    members?: Map<string, { id: string; name: string; token: string }>,
+    poll?: { options: string[]; multiple: boolean },
+  ) {
+    return deliver(s, g, data.clientId, fingerprint, report, reservation, () => {
+      const f = s.user.familyId, c = service.connector(f);
+      if (attachment) capable(s, attachment.kind);
+      if (poll && !c.capabilities.polls?.create) throw new AppError(409, 'UNSUPPORTED');
+      if (!attachment && !data.text) throw new AppError(400, 'EMPTY_MESSAGE');
+      const kind: SendKind = attachment?.kind || (poll ? 'poll' : 'text');
+      if (data.mentions?.length && !mentionKinds.includes(kind)) throw new AppError(400, 'INVALID_MENTION');
+      const mentions = outgoingMentions(data.text, data.mentions, members);
+      rateSend(s);
+      const reply = data.replyId ? getMessage(s, g, data.replyId) : undefined;
+      if (reply) { capable(s, 'reply'); requireOriginal(s, reply); }
+      const label = s.user.role === 'child' ? store.identityLabel(f, s.user.id) : '';
+      // A poll carries its creator's name in the question, where everyone who votes sees it.
+      // A question too long for WAHA's limit with the name goes after a name marker instead.
+      const needsMarker = !!label && (kind === 'audio' || kind === 'sticker' ||
+        kind === 'poll' && `${label}: ${data.text}`.length > pollLimits.question);
+      const prefix = label && !needsMarker ? `${label}: ` : '';
+      const text = prefix + data.text;
+      // The name prefix moves every range by its length; the pending row shows the mentions too.
+      const shifted = mentions?.map((m) => ({ ...m, start: m.start + prefix.length }));
+      return {
+        kind, text, reply, bytes: attachment?.bytes, mime: attachment?.mime, filename: attachment?.filename,
+        mentions: shifted?.map(({ start, length, name, token }) => ({ start, length, name, token })),
+        marker: needsMarker ? `${label} · ${kind === 'audio' ? 'הודעה קולית' : kind === 'poll' ? 'סקר' : 'מדבקה'}` : undefined,
+        poll,
+        call: (wireReply, beforeSend) => c.send({ id: outgoingId(data.clientId), groupId: g, text, kind, bytes: attachment?.bytes,
+          mime: attachment?.mime, filename: attachment?.filename, jpegThumbnail: attachment?.jpegThumbnail, reply: wireReply,
+          mentions: shifted?.map(({ start, length, name, id }) => ({ start, length, name, id })), poll, beforeSend }),
+      };
+    });
+  }
+  /** One outgoing message, from its pending row to the provider's acknowledgement: a repeated
+   * client ID is answered from its stored outcome, access is checked again right before each
+   * submission, and only a proven non-submission is ever offered for retry. */
+  async function deliver(
+    s: Session, g: string, clientId: string, fingerprint: string, report: (state: SendState) => void,
+    reservation: symbol | undefined, prepare: () => Delivery,
   ) {
     current(s, g);
-    const f = s.user.familyId, prior = existingSend(s, g, data, fingerprint, report, reservation);
+    const f = s.user.familyId, prior = existingSend(s, g, { clientId }, fingerprint, report, reservation);
     if (prior) return prior;
     report('failed');
     const c = service.connector(f), retentionToken = store.groupKey(f, g).toString('hex');
@@ -534,29 +654,27 @@ export async function createApp(
       requireOriginal(s, latest);
     };
     if (service.states.get(f)?.state !== 'connected') throw new AppError(409, 'NOT_CONNECTED');
-    if (attachment) capable(s, attachment.kind);
-    if (!attachment && !data.text) throw new AppError(400, 'EMPTY_MESSAGE');
-    const id = outgoingId(data.clientId), requestKey = outgoingKey(f, g, id);
-    rateSend(s);
-    const reply = data.replyId ? getMessage(s, g, data.replyId) : undefined;
-    if (reply) { capable(s, 'reply'); requireOriginal(s, reply); }
+    const plan = prepare();
+    const id = outgoingId(clientId), requestKey = outgoingKey(f, g, id);
     const label = s.user.role === 'child' ? store.identityLabel(f, s.user.id) : '';
-    const needsMarker = !!label && (attachment?.kind === 'audio' || attachment?.kind === 'sticker');
-    const wireText = label && !needsMarker ? `${label}: ${data.text}` : data.text;
-    store.putMessage(f, { id, groupId: g, sender: 'אני', fromMe: true, time: Date.now(), kind: attachment?.kind || 'text',
-      text: wireText, status: 'pending', reactions: {}, clientId: data.clientId, sendRequestHash: fingerprint,
-      retrySafe: false, replyId: reply?.id, authorUserId: s.user.id, authorLabel: label || undefined });
+    store.putMessage(f, { id, groupId: g, sender: 'אני', fromMe: true, time: Date.now(), kind: plan.kind,
+      text: plan.text, mentions: plan.mentions, mentioned: plan.mentions?.length ? true : undefined, forwarded: plan.forwarded, mime: plan.forwarded ? plan.mime : undefined,
+      filename: plan.forwarded ? plan.filename : undefined, status: 'pending', reactions: {}, clientId, sendRequestHash: fingerprint,
+      retrySafe: false, replyId: plan.reply?.id, authorUserId: s.user.id, authorLabel: label || undefined,
+      // The provider counts the poll's votes from the start; the options are word-checked with the question.
+      ...(plan.poll ? { poll: { options: plan.poll.options }, pollState: newPollState({ source: 'provider', creators: [],
+        selectable: plan.poll.multiple ? plan.poll.options.length : 1 }, plan.text, plan.poll.options) } : {}) });
     pending.set(requestKey, s.user.id); service.notify(f, g);
     let mainStarted = false, mainConfirmed = false, markerUncertain = false;
-    const submit = async (target: string, outgoing: Parameters<typeof c.send>[0]) => {
+    const submit = async (target: string, quoted: StoredMessage | undefined, call: (beforeSend: () => void) => Promise<Incoming>,
+      content: { bytes?: Buffer; mime?: string; filename?: string; mentions?: Mention[] }, gate?: () => void) => {
       let started = false, gateRejected = false;
       try {
         report('unknown');
-        const sent = await c.send({ ...outgoing, beforeSend: () => {
-          try { currentQuote(outgoing.reply); } catch (error) { gateRejected = true; throw error; }
+        const sent = await call(() => {
+          try { currentQuote(quoted); gate?.(); } catch (error) { gateRejected = true; throw error; }
           started = true;
-          if (target === id) mainStarted = true;
-        } });
+        });
         if (!sent || sent.id !== target || sent.groupId !== g || !sent.fromMe) throw new Error('No matching provider acknowledgement');
         const status = sent.status || 'unknown';
         // Retain a known acknowledgement for the parent even if the originating
@@ -566,15 +684,17 @@ export async function createApp(
           if (row && !row.deleted && !row.restricted) {
             store.putMessage(f, { ...row, sendAcknowledged: true, retrySafe: false,
               status: confirmedSend(row.status) ? row.status : status });
-            await service.ingest(f, { ...sent, id: target, status, bytes: outgoing.bytes,
-              mime: outgoing.mime || sent.mime, filename: outgoing.filename || sent.filename,
-              replyId: outgoing.reply?.id }, sameRetention);
+            await service.ingest(f, { ...sent, id: target, status, bytes: content.bytes,
+              mime: content.mime || sent.mime, filename: content.filename || sent.filename,
+              mentions: content.mentions, replyId: quoted?.id }, sameRetention);
           }
         }
         if (target === id) { mainConfirmed = true; report('confirmed'); }
         return sent;
       } catch (error) {
-        const safe = !started && (gateRejected || error instanceof SendNotSubmittedError);
+        // Not sent: stopped before submission (the gate, or the connector's own proof), or a
+        // refusal the provider gives only before sending anything.
+        const safe = !started && (gateRejected || error instanceof SendNotSubmittedError) || error instanceof ProviderRefusedError;
         if (sameRetention()) markUnconfirmed(f, g, target, safe);
         if (target === id && !safe) mainStarted = true;
         if (target !== id && !safe) markerUncertain = true;
@@ -582,38 +702,87 @@ export async function createApp(
       }
     };
     try {
-      currentSend(); let wireReply = reply;
-      if (needsMarker) {
-        const markerId = id + 'L'; let marker = store.getMessage(f, g, markerId);
-        if (marker && !acknowledgedSend(marker) && !(marker.status === 'failed' && marker.retrySafe === true)) {
+      currentSend(); let wireReply = plan.reply;
+      if (plan.marker) {
+        // The latest marker is reused only while it stands; a deleted one is replaced by the next.
+        const markers = markersOf((markerId) => store.getMessage(f, g, markerId), id);
+        let marker = markers.rows.at(-1);
+        if (marker && !marker.deleted && !acknowledgedSend(marker) && !(marker.status === 'failed' && marker.retrySafe === true)) {
           markerUncertain = true; throw new AppError(502, 'SEND_UNCERTAIN');
         }
-        if (!marker || !acknowledgedSend(marker)) {
+        if (!marker || marker.deleted || !acknowledgedSend(marker)) {
+          const markerId = !marker || marker.deleted ? markers.next : marker.id;
           marker = { id: markerId, groupId: g, sender: 'אני', fromMe: true, time: Date.now() - 1, kind: 'text',
-            text: `${label} · ${attachment?.kind === 'audio' ? 'הודעה קולית' : 'מדבקה'}`, status: 'pending',
-            reactions: {}, authorUserId: s.user.id, authorLabel: label, retrySafe: false };
+            text: plan.marker, status: 'pending', reactions: {}, authorUserId: s.user.id, authorLabel: label, retrySafe: false };
           store.putMessage(f, marker);
-          await submit(markerId, { id: markerId, groupId: g, text: marker.text, kind: 'text', reply });
+          const text = marker.text;
+          await submit(markerId, plan.reply, beforeSend => c.send({ id: markerId, groupId: g, text, kind: 'text', reply: plan.reply, beforeSend }), {}, plan.gate);
           currentSend(); marker = store.getMessage(f, g, markerId);
         }
-        if (!wireReply) wireReply = marker;
+        // A forward cannot quote; the other kinds answer the marker, which ties them to the name.
+        if (!wireReply && !plan.forwarded) wireReply = marker;
       }
       currentSend();
-      await submit(id, { id, groupId: g, text: wireText, kind: attachment?.kind || 'text', bytes: attachment?.bytes,
-        mime: attachment?.mime, filename: attachment?.filename, jpegThumbnail: attachment?.jpegThumbnail, reply: wireReply });
+      await submit(id, wireReply, beforeSend => plan.call(wireReply, beforeSend),
+        { bytes: plan.bytes, mime: plan.mime, filename: plan.filename, mentions: plan.mentions }, plan.gate);
       currentSend();
       return { outcome: 'confirmed' as const, message: service.public(f, store.getMessage(f, g, id)!) };
     } catch (error) {
       if (sameRetention() && !mainConfirmed) markUnconfirmed(f, g, id, !mainStarted && !markerUncertain);
       report(mainConfirmed ? 'confirmed' : store.getMessage(f, g, id)?.retrySafe === true ? 'failed' : 'unknown');
       if (error instanceof UsageError || error instanceof AppError) throw error;
-      const safe = error instanceof SendNotSubmittedError && store.getMessage(f, g, id)?.retrySafe === true;
+      const safe = (error instanceof SendNotSubmittedError || error instanceof ProviderRefusedError) && store.getMessage(f, g, id)?.retrySafe === true;
       throw new AppError(safe ? 409 : 502, safe ? 'SEND_NOT_SUBMITTED' : 'SEND_UNCERTAIN');
     } finally { pending.delete(requestKey); }
   }
+  /** Forwarding sends the stored original again, to another chat the account may use. Both chats
+   * are checked now and again right before submission; a child's name goes first, as a marker. */
+  app.post<{ Params: { g: string; id: string } }>('/api/groups/:g/messages/:id/forward', async req => {
+    const s = req.session, from = req.params.g;
+    const data = z.object({ to: z.string().min(1).max(180), clientId: z.uuid() }).strict().parse(req.body);
+    capable(s, 'forward');
+    group(s, from);
+    group(s, data.to);
+    const report = reportSend(req, data.to, data.clientId);
+    // A repeat of a recorded forward is answered from its record, even if the source changed since.
+    return deliver(s, data.to, data.clientId, forwardRequestHash(from, req.params.id), report, undefined, () => {
+      const f = s.user.familyId, c = service.connector(f);
+      if (!c.forward) throw new AppError(409, 'UNSUPPORTED');
+      const source = forwardable(s, from, req.params.id);
+      rateSend(s);
+      const media = source.mediaId ? store.getMedia(f, from, source.mediaId) : undefined;
+      const label = s.user.role === 'child' ? store.identityLabel(f, s.user.id) : '';
+      return {
+        kind: source.kind as SendKind, text: source.text, forwarded: true,
+        mime: source.mime, filename: source.filename, bytes: media?.bytes,
+        marker: label ? `${label} · הודעה מועברת` : undefined,
+        // The source chat is checked again with the target, right before submission.
+        gate: () => { current(s, from); const latest = forwardable(s, from, source.id); if (latest.text !== source.text) throw new AppError(409, 'ORIGINAL_UNAVAILABLE'); },
+        call: (_reply, beforeSend) => c.forward!(from, source, data.to, outgoingId(data.clientId), beforeSend),
+      };
+    });
+  });
+  /** A message that may be forwarded: readable here, an original the provider still holds, of a
+   * kind it forwards, settled if it is ours, and without mentions (the copy would show numbers). */
+  function forwardable(s: Session, g: string, id: string) {
+    const m = getMessage(s, g, id);
+    requireOriginal(s, m);
+    if (!(['text', 'image', 'video', 'document', 'audio', 'sticker'] as Kind[]).includes(m.kind) ||
+      carriesMentions(m) || m.fromMe && m.clientId && !acknowledgedSend(m) || m.status === 'pending' || m.status === 'failed')
+      throw new AppError(409, 'FORWARD_UNAVAILABLE');
+    return m;
+  }
   app.post<{ Params: { g: string } }>('/api/groups/:g/messages', async req => {
     const data = sendSchema.parse(req.body);
-    return send(req.session, req.params.g, data, undefined, undefined, reportSend(req, req.params.g, data.clientId));
+    // Members are read before the send starts: nothing awaits between its duplicate check and its pending row.
+    const members = data.mentions?.length ? await mentionMembers(req.session, req.params.g, true) : undefined;
+    return send(req.session, req.params.g, data, undefined, undefined, reportSend(req, req.params.g, data.clientId), undefined, members);
+  });
+  app.post<{ Params: { g: string } }>('/api/groups/:g/polls', async req => {
+    const { clientId, name, options, multiple } = pollSchema.parse(req.body), poll = { options, multiple };
+    const data = { clientId, text: name };
+    return send(req.session, req.params.g, data, undefined, sendRequestHash(data, undefined, poll),
+      reportSend(req, req.params.g, clientId), undefined, undefined, poll);
   });
   app.post<{ Params: { g: string } }>('/api/groups/:g/media', async (req) => {
     const s = req.session,
@@ -639,10 +808,14 @@ export async function createApp(
         } else fields[part.fieldname] = String(part.value);
       }
       if (!bytes?.length) throw new AppError(400, 'NO_FILE');
+      let mentions: unknown;
+      try { mentions = fields.mentions ? JSON.parse(fields.mentions) : undefined; }
+      catch { throw new AppError(400, 'INVALID_INPUT'); }
       const data = sendSchema.parse({
         clientId: fields.clientId,
         text: fields.text || '',
         replyId: fields.replyId || undefined,
+        mentions,
       });
       const fingerprint = sendRequestHash(data, { bytes, mime, filename, voice: fields.voice === 'true', sticker: fields.sticker === 'true' });
       const report = reportSend(req, g, data.clientId), prior = existingSend(s, g, data, fingerprint, report);
@@ -679,8 +852,9 @@ export async function createApp(
         if (!preview) throw new AppError(400, 'PREVIEW_REQUIRED');
         if (!validJpegPreview(preview)) throw new AppError(400, 'INVALID_PREVIEW');
       } else if (preview) throw new AppError(400, 'PREVIEW_UNEXPECTED');
+      const members = data.mentions?.length ? await mentionMembers(s, g, true) : undefined;
       current(s, g);
-      return await send(s, g, data, { bytes, mime, filename, kind, jpegThumbnail: preview }, fingerprint, report, reservation);
+      return await send(s, g, data, { bytes, mime, filename, kind, jpegThumbnail: preview }, fingerprint, report, reservation, members);
     } finally {
       if (preparationKey && preparing.get(preparationKey)?.token === reservation) preparing.delete(preparationKey);
       activeUploads.delete(req.id);
@@ -758,6 +932,41 @@ export async function createApp(
       return { ok: true };
     },
   );
+  /** The one place that decides whether this account may vote for the family. A vote is
+   * the family account's single vote, visible to the whole chat as the parent's. */
+  // A child votes only while the parent allows it; the vote is the family account's.
+  const allowsPollVote = (s: Session) => sharingAllows(store, s.user.familyId, s.user.id, 'polls');
+  app.post<{ Params: { g: string; id: string } }>('/api/groups/:g/messages/:id/vote', async (req) => {
+    const s = req.session, g = req.params.g, f = s.user.familyId;
+    const { options } = voteSchema.parse(req.body);
+    const m = getMessage(s, g, req.params.id), c = service.connector(f);
+    if (!c.capabilities.polls?.vote || !c.vote) throw new AppError(409, 'UNSUPPORTED');
+    if (m.kind !== 'poll' || m.restricted || !validChoice(m, [])) throw new AppError(409, 'ORIGINAL_UNAVAILABLE');
+    if (!validChoice(m, options)) throw new AppError(400, 'POLL_CHOICE_INVALID');
+    if (!allowsPollVote(s)) throw new AppError(403, 'POLL_VOTE_NOT_ALLOWED');
+    if (service.states.get(f)?.state !== 'connected') throw new AppError(409, 'NOT_CONNECTED');
+    rateSend(s);
+    const names = [...options].sort((a, b) => a - b).map((i) => m.poll!.options[i]);
+    let started = false;
+    try {
+      await c.vote(g, m, names, () => {
+        // Access, the switch and the poll itself are checked again at submission.
+        current(s, g);
+        if (!allowsPollVote(s)) throw new AppError(403, 'POLL_VOTE_NOT_ALLOWED');
+        const latest = getMessage(s, g, m.id);
+        if (latest.kind !== 'poll' || latest.restricted || latest.text !== m.text ||
+          JSON.stringify(latest.poll?.options) !== JSON.stringify(m.poll?.options) || !validChoice(latest, options))
+          throw new AppError(409, 'ORIGINAL_UNAVAILABLE');
+        started = true;
+      });
+    } catch (error) {
+      if (error instanceof AppError || error instanceof UsageError) throw error;
+      // A failure after submission may follow a vote that WhatsApp accepted: never retried here.
+      throw new AppError(started ? 502 : 409, started ? 'VOTE_UNCERTAIN' : 'VOTE_NOT_SUBMITTED');
+    }
+    const latest = store.getMessage(f, g, m.id);
+    return { ok: true, message: latest ? service.public(f, latest) : undefined };
+  });
   app.patch<{ Params: { g: string; id: string } }>('/api/groups/:g/messages/:id', async (req) => {
     const s = req.session,
       g = req.params.g;
@@ -765,6 +974,8 @@ export async function createApp(
     const m = own(s, g, req.params.id),
       c = service.connector(s.user.familyId);
       requireOriginal(s,m);
+    // A name marker says who sent the message after it; a child never rewrites it.
+    if (s.user.role === 'child' && markedId(m)) throw new AppError(409, 'NAME_MARKER_LOCKED');
     if (m.kind !== 'text' || Date.now() - m.time > c.capabilities.editWindowMs)
       throw new AppError(409, 'EDIT_WINDOW_CLOSED');
     const { text } = z.object({ text: textSchema.min(1) }).parse(req.body);
@@ -779,18 +990,31 @@ export async function createApp(
     const s = req.session,
       g = req.params.g;
     capable(s, 'delete');
-    const m = own(s, g, req.params.id);
+    const m = own(s, g, req.params.id), f = s.user.familyId, c = service.connector(f);
       requireOriginal(s,m);
+    // A child's name marker stays while the message it names stands; it goes with that message.
+    const marked = markedId(m);
+    if (s.user.role === 'child' && marked && standing(store.getMessage(f, g, marked))) throw new AppError(409, 'NAME_MARKER_LOCKED');
     rateSend(s);
-    await service.connector(s.user.familyId).delete(g, m);
-    return { ok: true };
+    await c.delete(g, m);
+    // The message first: if a marker's deletion then fails, a name is left without its message,
+    // never a message without its name. A marker left over may then be deleted on its own.
+    let markerRemaining = false;
+    if (!marked && m.clientId)
+      for (const marker of markersOf((id) => store.getMessage(f, g, id), m.id).rows) {
+        if (marker.deleted || !acknowledgedSend(marker)) continue;
+        try { current(s, g); await c.delete(g, marker); }
+        catch (error) { if (error instanceof AppError || error instanceof UsageError) throw error; markerRemaining = true; }
+      }
+    return markerRemaining ? { ok: true, markerRemaining: true } : { ok: true };
   });
   app.post<{ Params: { g: string } }>('/api/groups/:g/typing', async (req) => {
     const s = req.session,
       g = req.params.g;
     group(s, g);
     capable(s, 'typing');
-    const { active } = z.object({ active: z.boolean() }).parse(req.body);
+    requireSharing({ store }, s, 'typing');
+    const { active } = z.object({ active: z.boolean() }).strict().parse(req.body);
     await service.connector(s.user.familyId).presence(g, active);
     return { ok: true };
   });
@@ -809,9 +1033,12 @@ export async function createApp(
       g = req.params.g;
     group(s, g);
     capable(s, 'read');
-    const { ids } = z.object({ ids: z.array(z.string().max(180)).max(80) }).parse(req.body);
+    requireSharing({ store }, s, 'read');
+    const { ids } = z.object({ ids: z.array(z.string().min(1).max(180)).max(80) }).strict().parse(req.body);
     const messages = ids.map((id) => getMessage(s, g, id));
-    await service.connector(s.user.familyId).read(g, messages);
+    // The connector may wait on the provider before it sends; the chat, the session and the
+    // parent's switch are checked again right before each receipt, as sends are.
+    await service.connector(s.user.familyId).read(g, messages, () => { current(s, g); requireSharing({ store }, s, 'read'); });
     return { ok: true };
   });
   app.get<{ Params: { g: string } }>('/api/groups/:g/history', async req => {
@@ -1072,6 +1299,7 @@ export async function createApp(
   };
   registerFamilyRoutes(routeContext);
   registerSafetyRoutes(routeContext);
+  registerSharingRoutes(routeContext);
   // Word alerts run beside delivery, never in front of it (src/safety).
   const safetyWorker = new SafetyWorker(store, store.safety, store.safetyQueue, [new WordListDetector()],
     f => service.notify(f, undefined, 'alerts'));

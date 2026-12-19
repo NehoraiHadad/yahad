@@ -2,7 +2,7 @@
  * No DOM and no React, so they run in node tests. */
 import type { PublicMessage } from '../../src/service';
 
-export type Mention = { start: number; length: number; name: string };
+export type Mention = { start: number; length: number; name: string; self?: true };
 /** Optional field from the wave 2 server contract; older servers do not send it. */
 export type ConversationMessage = PublicMessage & { mentions?: unknown };
 
@@ -89,11 +89,11 @@ export function mentionRanges(text: string, raw: unknown): Mention[] {
   const out: Mention[] = [];
   for (const r of raw) {
     if (!r || typeof r !== 'object') continue;
-    const { start, length, name } = r as Record<string, unknown>;
+    const { start, length, name, self } = r as Record<string, unknown>;
     if (!Number.isInteger(start) || !Number.isInteger(length) || typeof name !== 'string') continue;
     const s = start as number, l = length as number;
     if (s < 0 || l <= 0 || s + l > text.length) continue;
-    out.push({ start: s, length: l, name });
+    out.push({ start: s, length: l, name, ...(self === true ? { self: true as const } : {}) });
   }
   out.sort((a, b) => a.start - b.start);
   return out.filter((r, i) => i === 0 || r.start >= out[i - 1].start + out[i - 1].length);
@@ -102,7 +102,7 @@ export function mentionRanges(text: string, raw: unknown): Mention[] {
 export type TextPart =
   | { type: 'text'; text: string }
   | { type: 'link'; text: string; href: string }
-  | { type: 'mention'; text: string; name: string };
+  | { type: 'mention'; text: string; name: string; self?: boolean };
 
 const urlPattern = /\bhttps?:\/\/[^\s<>"'`]+/gi;
 const trailing = /[.,!?;:'")\]}»״׳]+$/;
@@ -137,13 +137,17 @@ function linkify(text: string): TextPart[] {
   return parts;
 }
 
+/** The message mentions the family's own account (announced as "הזכירו אותך"). */
+export const mentionsMe = (m: Pick<PublicMessage, 'text' | 'mentions' | 'deleted'>) =>
+  !m.deleted && mentionRanges(m.text, m.mentions).some((r) => r.self);
+
 /** Message text as mentions, links and plain text, in order. */
 export function textParts(text: string, mentions: unknown): TextPart[] {
   const parts: TextPart[] = [];
   let at = 0;
   for (const r of mentionRanges(text, mentions)) {
     if (r.start > at) parts.push(...linkify(text.slice(at, r.start)));
-    parts.push({ type: 'mention', text: text.slice(r.start, r.start + r.length), name: r.name });
+    parts.push({ type: 'mention', text: text.slice(r.start, r.start + r.length), name: r.name, ...(r.self ? { self: true } : {}) });
     at = r.start + r.length;
   }
   if (at < text.length) parts.push(...linkify(text.slice(at)));

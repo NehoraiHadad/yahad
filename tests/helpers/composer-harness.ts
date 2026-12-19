@@ -4,6 +4,8 @@ import vm from 'node:vm';
 import ts from 'typescript';
 import * as voiceRecording from '../../web/voiceRecording.ts';
 import * as drafts from '../../web/chat/drafts.ts';
+import * as typingSignal from '../../web/chat/typingSignal.ts';
+import * as mentionEditing from '../../web/chat/mentionEditing.ts';
 import { VOICE_MAX_BYTES, VOICE_MAX_SECONDS } from '../../src/opus.ts';
 
 /** A localStorage for drafts.ts in Node (which has none without a flag). */
@@ -30,7 +32,7 @@ export function harness(extra: Record<string, unknown> = {}, initial: Record<str
   const start = source.indexOf('function Composer('), end = source.indexOf('  return (\n    <div className="composer-wrap"', start);
   assert.ok(end > start);
   const code = ts.transpileModule(`${source.slice(start, end)} return {text, setText, items, setItems, addFiles, removeItem, voice, setVoice, id, send, record,
-    sendUncertain, checkSend, settleUncertain, resendAnyway, queueNote, missing, unsure, canResend, busy, replyRestore}; }; Composer;`,
+    sendUncertain, checkSend, settleUncertain, resendAnyway, queueNote, missing, unsure, canResend, busy, replyRestore, typingNow}; }; Composer;`,
     { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText;
   let cursor = 0, nextId = 0; const slots: any[] = [], effects: (() => void)[] = [], cleanups = new Map<number, () => void>();
   const requests: Request[] = [];
@@ -39,6 +41,7 @@ export function harness(extra: Record<string, unknown> = {}, initial: Record<str
       return [slots[i], (v: any) => { slots[i] = typeof v === 'function' ? v(slots[i]) : v; }]; },
     useRef(value: any) { const i = cursor++; return slots[i] ||= { current: value }; },
     useCallback(fn: () => void) { return fn; },
+    useId: () => 'composer-synthetic',
     useEffect(fn: () => void, deps: any[]) { const i = cursor++, previous = slots[i]; slots[i] = deps;
       if (!previous || deps.some((d, j) => !Object.is(d, previous[j]))) effects.push(() => {
         cleanups.get(i)?.(); const cleanup = fn(); if (typeof cleanup === 'function') cleanups.set(i, cleanup); else cleanups.delete(i); }); },
@@ -48,7 +51,8 @@ export function harness(extra: Record<string, unknown> = {}, initial: Record<str
     URL: { createObjectURL() { return 'blob:synthetic'; }, revokeObjectURL() {} },
     requestAnimationFrame: (fn: () => void) => fn(),
     ...voiceRecording, VOICE_MAX_BYTES, VOICE_MAX_SECONDS, TRAY_LIMIT: 10,
-    ...drafts,
+    ...drafts, ...typingSignal,
+    ...mentionEditing,
     // Synthetic files are documents: no preview to make.
     attachmentPreviewKind: async () => undefined, makePreview: async () => { throw new Error('no preview for documents'); },
     ...extra,

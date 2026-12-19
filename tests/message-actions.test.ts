@@ -40,7 +40,7 @@ test('replies to unavailable originals are rejected before creating a pending me
   const response=await f.request('/messages','POST',{clientId,text:'Reply',replyId:'poll'});
   assert.equal(response.statusCode,409);assert.equal(response.json().error,'ORIGINAL_UNAVAILABLE');assert.equal(f.sent.length,0);
   assert.equal(f.get('FC'+clientId.replaceAll('-','').toUpperCase()),undefined);
-  const m=f.get('poll')!;assert.deepEqual(f.service.public(f.a.familyId,m).actions,{reply:false,reactions:false,edit:false,delete:false});
+  const m=f.get('poll')!;assert.deepEqual(f.service.public(f.a.familyId,m).actions,{reply:false,reactions:false,edit:false,delete:false,forward:false});
   await assert.rejects(f.connector.send({id:'direct',groupId:group,kind:'text',text:'Reply',reply:m}),/Original message unavailable/);assert.equal(f.sent.length,0);
  }finally{await f.close();}
 });
@@ -82,7 +82,9 @@ test('poll types are identified honestly without exposing results, voting, secre
    else assert.ok(!JSON.stringify(exposed).includes('Synthetic question'));
   }
   assert.deepEqual(f.connector.capabilities.polls,{identify:true,display:true,observedResults:true,create:false,vote:false,results:false});
-  assert.equal((await f.request('/polls','POST',poll)).statusCode,404);
+  // The poll route exists for WAHA; for this connector it creates nothing.
+  assert.equal((await f.request('/polls','POST',poll)).statusCode,400);
+  assert.equal((await f.request('/polls','POST',{clientId:randomUUID(),name:'Q',options:['A','B'],multiple:false})).json().error,'UNSUPPORTED');
   const temporary=normalizeIncoming(raw('temp',{ephemeralMessage:{message:{pollCreationMessageV3:poll}}}))!;assert.equal(temporary.restricted,true);assert.equal(temporary.unsupportedReason,undefined);assert.equal(temporary.raw,undefined);
   await f.ingest(raw('unknown',{interactiveResponseMessage:{}}));assert.equal(f.get('unknown')!.unsupportedReason,'interactive-variant');
  }finally{await f.close();}
