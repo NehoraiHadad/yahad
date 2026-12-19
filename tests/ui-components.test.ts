@@ -139,6 +139,15 @@ test('menu: keyboard navigation, typeahead, danger last, Escape and Tab close', 
   await page.waitForSelector('[role=menu]');
   await page.keyboard.press('Tab');
   await page.waitForSelector('[role=menu]', { state: 'detached' });
+  // Focus is inside the menu before the task that opened it ends (React renders it in a microtask),
+  // so the next key, even one pressed before the next frame, reaches the menu and not the trigger.
+  assert.equal(await page.evaluate(async () => {
+    (document.querySelector('[data-testid=open-menu]') as HTMLElement).click();
+    for (let i = 0; i < 5; i++) await Promise.resolve();
+    return !!document.activeElement?.closest('[role=menu]');
+  }), true, 'focus moves into the menu as it opens');
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('[role=menu]', { state: 'detached' });
   await page.getByTestId('open-menu').click();
   await page.getByRole('menuitem', { name: 'העתקה' }).click();
   assert.equal(await page.getByTestId('log').textContent(), 'copy');
