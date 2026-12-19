@@ -251,7 +251,10 @@ function AnchoredPopover({ onClose, anchor, label, children, kind = 'dialog', pr
         insetInlineStart: pos?.inlineStart ?? 0,
         insetBlockStart: pos?.blockStart ?? 0,
         maxBlockSize: pos?.maxBlockSize,
-        visibility: pos ? undefined : 'hidden',
+        // Placed by a layout effect before the first paint, so it is never seen unplaced. It must not
+        // be hidden meanwhile: a hidden popover cannot take focus, and a key pressed in that frame
+        // (Tab, which closes a menu) would go to the trigger instead. Hidden only with no anchor.
+        visibility: pos || anchor.current ? undefined : 'hidden',
         // Springs out of the side that faces the trigger.
         ['--pop-origin' as string]: pos?.side === 'block-end' ? '50% 0%' : '50% 100%',
       }}
