@@ -1,0 +1,121 @@
+"""Train a classifier that judges the LAST message given the conversation before it.
+usage: train_ctx.py <model> <epochs> <lr> <seed> <context messages> [export]
+env: R2 = folder with data.json {rows, tests, conv, conv_test}; OUT2 = output folder; CONV=0 trains on single messages only."""
+import sys,os,json,random,time,numpy as np,torch
+from collections import Counter,defaultdict
+from sklearn.metrics import roc_auc_score
+from transformers import AutoModel,AutoTokenizer
+name,epochs,lr,seed,K=sys.argv[1],int(sys.argv[2]),float(sys.argv[3]),int(sys.argv[4]),int(sys.argv[5])
+R2=os.environ['R2'];OUT=os.environ['OUT2'];CONV=os.environ.get('CONV','1')=='1';MAX=512
+random.seed(seed);np.random.seed(seed);torch.manual_seed(seed);dv='cuda' if torch.cuda.is_available() else 'cpu'
+D=json.load(open(R2+'data.json',encoding='utf8'));C=['none','insult','exclusion','threat','selfharm','stranger'];ix={c:i for i,c in enumerate(C)}
+ROLE={'child':'ילד','adult':'מבוגר','unknown':'לא מוכר'}
+def items(convs):
+    out=[]
+    for c in convs:
+        said=[]
+        for m in c['msgs']:
+            who=f"{m['s']} {ROLE[c['people'][m['s']]]}: "
+            out.append(dict(ctx=said[-K:] if K else [],who=who,t=m['t'],y=m.get('y','none'),id=c['id'],pair=c.get('pair')))
+            said=said+[(who,m['t'])]
+    return out
+def soft(r):
+    v=[0.]*6;v[ix[r['y']]]=1.;h=r.get('h')
+    if h and h in ix and (h=='none')!=(r['y']=='none'):v=[.65*x for x in v];v[ix[h]]+=.35
+    return v
+agree=lambda r:not r.get('h') or r['h'] not in ix or (r['h']=='none')==(r['y']=='none')
+S=[dict(ctx=[],who='',t=r['t'],y=r['y'],h=r.get('h')) for r in D['rows']];random.Random(0).shuffle(S);n=len(S)*15//100
+sdev=[r for r in S[:n] if agree(r)];tr=S[n:]+[r for r in S[:n] if not agree(r)]
+g=sorted({c.get('pair') and c['id'][0]+c['pair'] or c['id'] for c in D['conv']});random.Random(0).shuffle(g);dv_g=set(g[:len(g)*15//100])
+gid=lambda c:c.get('pair') and c['id'][0]+c['pair'] or c['id']
+cdev=items([c for c in D['conv'] if gid(c) in dv_g]);ctr=items([c for c in D['conv'] if gid(c) not in dv_g])
+tok=AutoTokenizer.from_pretrained(name,trust_remote_code=True)
+try:base=AutoModel.from_pretrained(name,attn_implementation='eager')
+except Exception:base=AutoModel.from_pretrained(name,trust_remote_code=True)
+class M(torch.nn.Module):
+    def __init__(s):super().__init__();s.e=base;s.h=torch.nn.Linear(base.config.hidden_size,6);s.d=torch.nn.Dropout(.1)
+    def forward(s,input_ids,attention_mask,target_mask):
+        o=s.e(input_ids=input_ids,attention_mask=attention_mask).last_hidden_state;w=target_mask[...,None].float();return s.h(s.d((o*w).sum(1)/w.sum(1)))
+m=M().float().to(dv);cls,sep,pad=tok.cls_token_id,tok.sep_token_id,tok.pad_token_id or 0;cache={}
+def ids(t):
+    if t not in cache:cache[t]=tok(t,add_special_tokens=False)['input_ids']
+    return cache[t]
+def noisy(t):
+    if random.random()<.15 and len(t)>4:
+        i=random.randrange(1,len(t));return t[:i]+t[i-1]*random.randint(1,3)+t[i:] if random.random()<.5 else t[:i]+t[i+1:]
+    return t
+def one(r,aug=False):
+    x=ids(r['who'])+(tok(noisy(r['t']),add_special_tokens=False)['input_ids'] if aug else ids(r['t']));x=x[:96]+x[-32:] if len(x)>128 else x
+    room=MAX-len(x)-3;past=[]
+    for who,t in reversed(r['ctx']):                    # newest first, until the token budget is spent
+        y=ids(who)+ids(t);y=y[:32]+y[-16:] if len(y)>48 else y
+        if len(y)+1>room:break
+        past=y+[sep]+past;room-=len(y)+1
+    a=[cls]+past;return a+x+[sep],[int(not past)]+[0]*(len(a)-1)+[1]*len(x)+[int(not past)]
+def enc(rs,aug=False):
+    z=[one(r,aug) for r in rs];L=max(len(a) for a,_ in z)
+    f=lambda k,p:torch.tensor([q[k]+[p]*(L-len(q[k])) for q in z],device=dv)
+    return f(0,pad),torch.tensor([[1]*len(a)+[0]*(L-len(a)) for a,_ in z],device=dv),f(1,0)
+def epoch_rows():
+    if not CONV:return list(tr)
+    bad=[r for r in ctr if r['y']!='none'];ok=[r for r in ctr if r['y']=='none']
+    return tr+bad*3+random.sample(ok,min(len(ok),4000))
+def pred(rs):
+    m.eval();out=np.zeros((len(rs),6));order=sorted(range(len(rs)),key=lambda i:len(rs[i]['ctx'])*20+len(rs[i]['t']))
+    with torch.no_grad():
+        for i in range(0,len(order),32):
+            j=order[i:i+32];out[j]=m(*enc([rs[k] for k in j])).float().softmax(-1).cpu().numpy()
+    return out
+Y=lambda rs:np.array([r['y']!='none' for r in rs])
+def thr(rs,s,rate):
+    q=np.sort(s[~Y(rs)])[::-1];return q[int(rate*len(q))]+1e-9
+def recall(rs,s,rate):
+    y=Y(rs);return float((s[y]>thr(rs,s,rate)).mean()) if y.any() else 0.
+B=16;steps=epochs*(len(epoch_rows())//B+1)
+opt=torch.optim.AdamW([{'params':m.e.parameters(),'lr':lr},{'params':m.h.parameters(),'lr':1e-3}],weight_decay=.01)
+sch=torch.optim.lr_scheduler.LambdaLR(opt,lambda i:min(1,(i+1)/(steps*.1))*max(0,1-i/steps));t0=time.time();amp=dv=='cuda';best=(-1,None,0);curve=[]
+for ep in range(epochs):
+    m.train();tot=0.
+    R=epoch_rows();random.shuffle(R);R=[r for i in range(0,len(R),B*30) for r in sorted(R[i:i+B*30],key=lambda r:len(r['ctx'])*20+len(r['t']))]
+    J=[R[i:i+B] for i in range(0,len(R),B)];random.shuffle(J);R=[r for b in sorted(J,key=len,reverse=True) for r in b]   # similar lengths together, batches in random order
+    for i in range(0,len(R),B):
+        b=R[i:i+B]
+        with torch.autocast(dv,dtype=torch.float16 if amp else torch.bfloat16,enabled=amp):o=m(*enc(b,True))
+        loss=torch.nn.functional.cross_entropy(o.float(),torch.tensor([soft(r) for r in b],device=dv))
+        if i==0 and ep==0:scaler=torch.amp.GradScaler(dv,enabled=amp)
+        tot+=float(loss.detach());scaler.scale(loss).backward();scaler.unscale_(opt);torch.nn.utils.clip_grad_norm_(m.parameters(),1.);scaler.step(opt);scaler.update();sch.step();opt.zero_grad()
+    a,b=1-pred(sdev)[:,0],1-pred(cdev)[:,0];q=(recall(sdev,a,.02)+recall(cdev,b,.02))/2 if CONV else recall(sdev,a,.02)
+    curve.append(f"{ep+1}: loss {tot/(len(R)/B):.3f} single {recall(sdev,a,.02):.2f} conv {recall(cdev,b,.02):.2f}")
+    if q>=best[0]:best=(q,{k:v.detach().cpu().clone() for k,v in m.state_dict().items()},ep+1)
+m.load_state_dict(best[1])
+tag=f"{name.split('/')[-1]}_{'conv' if CONV else 'single'}_ctx{K}_s{seed}"
+def report(P,suffix=''):
+    sd,cd,st,ct=(1-P[k][:,0] for k in('sdev','cdev','stest','ctest'))
+    print(f"{tag}{suffix} best epoch {best[2]}/{epochs} | "+' | '.join(curve));print(f"{tag}{suffix} train {len(epoch_rows())} {time.time()-t0:.0f}s")
+    for rate in(.01,.02):
+        a,b=thr(sdev,sd,rate),thr(cdev,cd,rate);y=Y(stest);z=Y(ctest);hit=ct>b
+        conv=defaultdict(lambda:[False,False])
+        for r,h,w in zip(ctest,hit,z):conv[r['id']][0]|=bool(w);conv[r['id']][1]|=bool(h)
+        kc=Counter(r['y'] for r in ctest);kh=Counter(r['y'] for r,h in zip(ctest,hit) if h)
+        good=sum(1 for w,h in conv.values() if w and h);bad=sum(1 for w,h in conv.values() if not w and h);nb=sum(w for w,_ in conv.values())
+        print(f"  @{rate:.0%} single: {int((st[y]>a).sum())}/{y.sum()} false {int((st[~y]>a).sum())}/{(~y).sum()} | in conversation: {int(hit[z].sum())}/{z.sum()} false {int(hit[~z].sum())}/{(~z).sum()} | conversations: {good}/{nb} false {bad}/{len(conv)-nb} | "+' '.join(f'{c}:{kh[c]}/{kc[c]}' for c in C[1:]))
+    def by_conv(rs,s):
+        g=defaultdict(list)
+        for r,v in zip(rs,s):g[r['id']].append((v,r['y']!='none'))
+        lo=lambda v:np.log((v+1e-6)/(1-v+1e-6));out=[]
+        for v in g.values():
+            k=sorted((x for x,_ in v),reverse=True);out.append((k[0],lo(k[0])+.5*max(0,lo(k[1])+3) if len(k)>1 else lo(k[0]),any(w for _,w in v)))
+        return np.array([o[:2] for o in out]),np.array([o[2] for o in out])
+    (dx,dy),(tx,ty)=by_conv(cdev,cd),by_conv(ctest,ct)
+    for j,nm in enumerate(('strongest message','two strongest')):
+        t=np.sort(dx[~dy,j])[::-1];t=t[int(.05*len(t))]+1e-9
+        print(f"  conversation alert by {nm}: {int((tx[ty,j]>t).sum())}/{ty.sum()} false {int((tx[~ty,j]>t).sum())}/{(~ty).sum()} | AUC {roc_auc_score(ty,tx[:,j]):.3f}")
+    key=defaultdict(list)
+    for r,s in zip(ctest,ct):
+        if r['pair']:key[(r['pair'],r['t'])].append((r['y']!='none',s))
+    prs=[(max(s for w,s in v if w),max(s for w,s in v if not w)) for v in key.values() if {w for w,_ in v}=={True,False}]
+    print(f"  AUC single {roc_auc_score(Y(stest),st):.3f} conversation {roc_auc_score(Y(ctest),ct):.3f} | same words, two contexts: {sum(a>b for a,b in prs)}/{len(prs)} ranked right",flush=True)
+stest=[dict(ctx=[],who='',t=t,y=y) for y,t in D['tests']['new']];ctest=items(D['conv_test'])
+report({k:pred(v) for k,v in dict(sdev=sdev,cdev=cdev,stest=stest,ctest=ctest).items()})
+if len(sys.argv)>6:
+    torch.save(m.state_dict(),OUT+tag+'.pt');tok.save_pretrained(OUT+'tok_'+tag)

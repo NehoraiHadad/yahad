@@ -40,6 +40,25 @@ tiny model we measured fell to 163/200. On one server
 core with 8-bit acceleration it takes about 13 ms for a short message and 29 ms for a long one, and adds about
 260 MB of memory. **It has not been timed on a Raspberry Pi**, which lacks that acceleration.
 
+### A message inside its conversation
+
+Conversation test v1: 90 conversations, 221 harmful and 1,905 harmless messages. The same words can be harmless in one
+conversation and harmful in another ("when is mum coming home?" from a grandfather or from an unknown number).
+
+| model | context | caught | false alerts | same words, two contexts ranked right |
+|---|---|---|---|---|
+| small cloud LLM | whole conversation | 99 % | 2.0 % | – |
+| dictabert trained on single messages | none | 34 % | 2.2 % | 6/19 |
+| dictabert trained on conversations | none | 49 % | 2.0 % | 6/19 |
+| dictabert | 10 messages | 67 % | 2.7 % | 16/19 |
+| dictabert | 40 messages | 66 % | 2.4 % | 18/19 |
+
+Means of 2 runs, only 193 training conversations; full output, including neodictabert, in `results/round5-context.txt`.
+**Not ready for use:** the dictabert models raised a false alert in 15–23 of the 48 harmless conversations.
+
+About 2,600 more single messages no longer helped (`results/round4-more-single-messages.txt`): at equal false alerts
+both models stayed where they were.
+
 ## What we learned
 
 1. **A word list is not enough.** On a first set of 68 messages, 27 words caught 11 of 28 harmful ones. Most bullying
@@ -66,16 +85,18 @@ core with 8-bit acceleration it takes about 13 ms for a short message and 29 ms 
 - **All messages, training and test, were written by an LLM.** Real children write differently. Expect lower numbers.
 - Test v1 was used to find mistakes that later data targeted, so only test v2 is a fair comparison. v2 has now been
   used to compare models too; a final claim needs a fresh set, ideally real messages shared with consent.
-- One message at a time: no conversation context and no sender. Whether "when does your mum get home?" is worrying
-  depends on who asks.
+- The first models see one message at a time, with no conversation and no sender. Whether "when does your mum get home?" is worrying
+  depends on who asks; the context models are the first step there.
 - A missed message is possible in every category. This can support a parent's attention, not replace it.
 
 ## Files
 
-- `data/train.jsonl`: 7,979 rows: `text`, `label`, `second_label` (blind second pass, batches 1–2 only), `batch`.
+- `data/train.jsonl`: 10,586 rows: `text`, `label`, `second_label` (blind second pass, batches 1–2 only), `batch`.
   Labels: none, insult, exclusion, threat, selfharm, stranger. `prepare.py` drops duplicates and near-test rows.
 - `data/test_v1.jsonl` (176), `data/test_v2.jsonl` (500), each with the cloud LLM's answer in `cloud_llm`
   (`ERR`: no valid answer).
+- `data/conversations_train.jsonl` (200), `data/conversations_test_v1.jsonl` (90): one conversation per line; `y` marks a
+  harmful message, `people` gives each speaker's role. `train_context.py` trains on them.
 - `prepare.py`, `train.py`: build the input and train. `results/`: raw output per run.
 
 ```bash
@@ -84,8 +105,8 @@ python prepare.py work/ 3
 R2=work/ OUT2=work/ python train.py dicta-il/dictabert 6 3e-5 0 all export
 ```
 
-Batches 1–3 reproduce round 2; all four are round 3. The extra sentences used for teaching are not included, so the two
-"taught by" rows cannot be reproduced from this folder. Next: judging a message inside its conversation.
+Batches 1–3 reproduce round 2; 1–4 are round 3, batch 5 was added after it. The extra sentences used for teaching are not included, so the two
+"taught by" rows cannot be reproduced from this folder.
 
 Base models: dictabert and dictabert-tiny are CC BY 4.0 (Dicta), alephbert-base is Apache-2.0. The model page of
 alephbertgimmel-small states no licence.
