@@ -14,7 +14,7 @@ export class QuietMock extends MockConnector {
 }
 export const [granted, shared, ungranted] = mockGroups.map(g => g.id);
 
-export async function familyFixture(options: { dir?: string; keep?: boolean; masterKey?: Buffer } = {}) {
+export async function familyFixture(options: { dir?: string; keep?: boolean; masterKey?: Buffer; ai?: import('../../src/ai/service.js').AiOptions } = {}) {
   const dir = options.dir ?? mkdtempSync(join(tmpdir(), 'yahad-family-'));
   const config: Config = { dataDir: dir, masterKey: options.masterKey ?? randomBytes(32), connector: 'mock', realAllowed: false,
     host: '127.0.0.1', port: 3000, origin: 'http://localhost:3000', secureCookie: false,
@@ -35,7 +35,7 @@ export async function familyFixture(options: { dir?: string; keep?: boolean; mas
     a = ids('Synthetic A'); b = ids('Synthetic B');
     siblingId = store.one("SELECT id FROM users WHERE name='a-sibling'").id;
   }
-  const { app, service, safetyWorker } = await createApp(config, { store, boot: false, factory: h => new QuietMock(h) });
+  const { app, service, safetyWorker } = await createApp(config, { store, boot: false, ai: options.ai, factory: h => new QuietMock(h) });
   await service.connect(a.familyId);
   if (!existing) {
     store.grant(a.familyId, a.childId, granted, true);

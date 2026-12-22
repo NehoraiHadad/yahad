@@ -1,5 +1,6 @@
 import { api } from '../api';
 import type { PublicMessage } from '../../src/service';
+import type { AiReason, AiResult, CliId, ProviderId } from '../../src/ai/types';
 
 /** The family routes: src/family-api.ts, src/safety/routes.ts and src/sharing/routes.ts. */
 export type SafetyEntry = { childId: string; enabled: boolean; words: string[] };
@@ -29,6 +30,16 @@ export const readAlerts = (kind: AlertKind | 'all', cursor?: string | null) => {
   return api<AlertPage>('/parent/alerts' + (text ? '?' + text : ''));
 };
 export const markAlertsRead = (ids: string[]) => api<{ unread: number }>('/parent/alerts/read', 'POST', { ids });
+/** A second opinion from an AI the parent connects (src/ai/routes.ts). */
+export type AiConnection = { provider: ProviderId; since: number; atHome: boolean; trouble: AiReason | null; usedToday: number; perDay: number };
+export type AiFound = { ollama: boolean; programs: { id: CliId; state: 'ready' | AiReason; command?: string }[] };
+export type AiChoice = { provider: ProviderId | 'ollama'; key?: string; url?: string; model?: string };
+export const readAi = () => api<{ connection: AiConnection | null }>('/parent/ai');
+export const findAi = () => api<AiFound>('/parent/ai/found');
+export const connectAi = (choice: AiChoice) => api<AiResult>('/parent/ai/connect', 'POST', { ...choice, agreed: true });
+export const testAi = () => api<AiResult>('/parent/ai/test', 'POST', {});
+export const disconnectAi = () => api<{ connection: null }>('/parent/ai', 'DELETE');
+export const signInCodex = () => api<{ ok: true; url: string; code: string } | { ok: false; reason: AiReason }>('/parent/ai/sign-in', 'POST', { provider: 'codex' });
 export const readStorage = () => api<StorageReport>('/parent/storage');
 export const lookupDirect = (phone: string) => api<DirectLookup>('/parent/direct-lookup', 'POST', { phone });
 export const grantDirect = (childId: string, phone: string) => api<{ id: string; title: string }>('/parent/direct-grant', 'POST', { childId, phone });

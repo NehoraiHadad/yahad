@@ -8,6 +8,7 @@ import { initializeMediaAttempts } from './media-attempts.js';
 import { fitMentions } from './mentions.js';
 import { initializeSafety, SafetyFindings } from './safety/findings.js';
 import { SafetyQueue, observeMessage } from './safety/queue.js';
+import { initializeAi } from './ai/service.js';
 import { initializeSharing, SharingSettings } from './sharing/settings.js';
 import { restrictedStoredMessage, restrictedPlaceholder } from './connectors/message-retention.js';
 import { Diagnostics } from './diagnostics.js';
@@ -119,6 +120,7 @@ export class Store {
       initializeSafety(this);
       this.safety = new SafetyFindings(this);
       this.safetyQueue = new SafetyQueue(this);
+      initializeAi(this);
       initializeSharing(this);
       this.sharing = new SharingSettings(this);
       this.cleanOrphans();
