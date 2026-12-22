@@ -18,7 +18,7 @@ training data (2 % false alerts), never on the test.
 | model | parameters | runs | caught | false alerts |
 |---|---|---|---|---|
 | small cloud LLM, prompt only | – | 1 | 97 % | 1.3 % |
-| **neodictabert** | 461M | 2 | **96 %** | 1.2 % |
+| **neodictabert** | 363M | 2 | **96 %** | 1.2 % |
 | **dictabert** | 184M | 3 | **95 %** | 1.4 % |
 | dictabert cut to 6 layers, taught by dictabert | 141M | 2 | 94 % | 1.7 % |
 | dictabert-tiny, taught by dictabert | 45M | 2 | 88 % | 1.2 % |
@@ -64,7 +64,27 @@ Means of 2 runs with 193 training conversations (`results/round5-context.txt`). 
 | dictabert-tiny | 40 | 67 % | 2.4 % | 36 and 37 of 42 | 8 and 7 of 48 |
 
 A conversation counts as flagged when its strongest message passes a threshold chosen on training conversations. This
-test has guided several choices by now; a separate locked test of 120 conversations will judge the final model.
+test has guided several choices by now, so a separate locked test judged the chosen models.
+
+Training longer (`round7`) and teaching the small models with the large one (`round8`) brought no clear gain.
+
+### Locked test
+
+120 new conversations, 48 harmful and 72 harmless, never used for any choice. One 8-bit model per size, 15 messages of
+context, threshold fixed beforehand at 4 % false alerts on other conversations (`results/final-test-int8.txt`):
+
+| model | file | harmful conversations caught | false alerts in harmless ones | one server core |
+|---|---|---|---|---|
+| dictabert | 184 MB | **43 of 48 (90 %)** | 6 of 72 (8 %) | 43 ms a message |
+| dictabert-tiny | 45 MB | 39 of 48 (81 %) | 4 of 72 (6 %) | 6 ms |
+| neodictabert | 365 MB | 38 of 48 (79 %) | 5 of 72 (7 %) | 130 ms |
+
+Our bar was 90 % caught with at most 5 % false, so no model fully meets it. With this few conversations, the gaps
+between models are within chance; what the test does show is that the largest model earned no advantage for its cost.
+Strangers (10 of 10) and threats (8 or 9 of 9) are caught best, insults (5 to 8 of 10) worst.
+
+neodictabert was run twice. The first run scored 3 of 48 because a newer transformers version turned every word into
+"unknown"; only the loading was fixed. An app should check a few known sentences before it claims to be protecting anyone.
 
 About 2,600 more single messages no longer helped (`results/round4-more-single-messages.txt`): at equal false alerts
 both models stayed where they were.
@@ -85,7 +105,7 @@ both models stayed where they were.
    a mixed target and stay out of threshold selection.
 7. **Learning from the large model helps a little.** Three dictabert models labelled 6,702 extra sentences for the small
    ones: tiny went from 85 % to 88 %, within the spread between runs. Training tiny twice as long did not help (84 %).
-8. **Newer is not always better.** neodictabert is the best local model so far, at 2.5 times the size; mmBERT-small, a
+8. **Newer is not always better.** neodictabert is the best local model so far, on single messages, at twice the size; mmBERT-small, a
    recent multilingual model, was the weakest.
 9. **Size is not speed.** Over half of dictabert is its 128k-word-piece vocabulary; removing layers speeds it up but
    barely shrinks it.
@@ -107,6 +127,8 @@ both models stayed where they were.
   (`ERR`: no valid answer).
 - `data/conversations_train.jsonl` (890), `data/conversations_test_v1.jsonl` (90): one conversation per line; `y` marks a
   harmful message, `people` gives each speaker's role. `train_context.py` trains on them.
+- `data/conversations_test_v2_final.jsonl` (120): the locked test. Never train on it or tune with it.
+- `export_context.py`, `evaluate_context.py`: 8-bit export and the locked evaluation, as run (paths need adapting).
 - `prepare.py`, `train.py`: build the input and train. `results/`: raw output per run.
 
 ```bash
