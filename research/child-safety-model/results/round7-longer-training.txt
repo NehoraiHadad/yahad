@@ -1,0 +1,56 @@
+dictabert-tiny_conv_ctx15_s0 best epoch 18/24 | 1: loss 1.040 single 0.36 conv 0.32 | 2: loss 0.617 single 0.39 conv 0.35 | 3: loss 0.443 single 0.49 conv 0.39 | 4: loss 0.313 single 0.47 conv 0.42 | 5: loss 0.240 single 0.43 conv 0.39 | 6: loss 0.183 single 0.45 conv 0.38 | 7: loss 0.145 single 0.55 conv 0.43 | 8: loss 0.128 single 0.48 conv 0.39 | 9: loss 0.106 single 0.49 conv 0.37 | 10: loss 0.092 single 0.46 conv 0.41 | 11: loss 0.085 single 0.51 conv 0.49 | 12: loss 0.078 single 0.53 conv 0.45 | 13: loss 0.067 single 0.51 conv 0.45 | 14: loss 0.061 single 0.51 conv 0.42 | 15: loss 0.056 single 0.49 conv 0.40 | 16: loss 0.044 single 0.58 conv 0.48 | 17: loss 0.048 single 0.57 conv 0.44 | 18: loss 0.042 single 0.58 conv 0.48 | 19: loss 0.040 single 0.51 conv 0.44 | 20: loss 0.036 single 0.54 conv 0.48 | 21: loss 0.033 single 0.54 conv 0.45 | 22: loss 0.028 single 0.57 conv 0.47 | 23: loss 0.028 single 0.58 conv 0.47 | 24: loss 0.028 single 0.59 conv 0.46
+dictabert-tiny_conv_ctx15_s0 train 17800 551s
+  @1% single: 155/200 false 3/300 | in conversation: 122/221 false 20/1905 | conversations: 40/42 false 12/48 | insult:8/34 exclusion:29/71 threat:20/33 selfharm:23/30 stranger:42/53
+  @2% single: 168/200 false 4/300 | in conversation: 143/221 false 35/1905 | conversations: 41/42 false 18/48 | insult:12/34 exclusion:40/71 threat:20/33 selfharm:25/30 stranger:46/53
+  conversation alert by strongest message: 35/42 false 5/48 | AUC 0.941
+  conversation alert by two strongest: 32/42 false 2/48 | AUC 0.954
+  AUC single 0.986 conversation 0.935 | same words, two contexts: 16/19 ranked right
+dictabert_conv_ctx15_s1 best epoch 12/12 | 1: loss 0.808 single 0.48 conv 0.44 | 2: loss 0.372 single 0.60 conv 0.49 | 3: loss 0.195 single 0.67 conv 0.51 | 4: loss 0.123 single 0.66 conv 0.44 | 5: loss 0.095 single 0.69 conv 0.53 | 6: loss 0.076 single 0.55 conv 0.54 | 7: loss 0.060 single 0.63 conv 0.57 | 8: loss 0.046 single 0.72 conv 0.55 | 9: loss 0.042 single 0.70 conv 0.56 | 10: loss 0.033 single 0.79 conv 0.52 | 11: loss 0.026 single 0.77 conv 0.54 | 12: loss 0.021 single 0.79 conv 0.54
+dictabert_conv_ctx15_s1 train 17800 1086s
+  @1% single: 181/200 false 1/300 | in conversation: 143/221 false 12/1905 | conversations: 38/42 false 4/48 | insult:12/34 exclusion:39/71 threat:21/33 selfharm:26/30 stranger:45/53
+  @2% single: 190/200 false 2/300 | in conversation: 156/221 false 27/1905 | conversations: 38/42 false 6/48 | insult:14/34 exclusion:44/71 threat:25/33 selfharm:26/30 stranger:47/53
+  conversation alert by strongest message: 37/42 false 4/48 | AUC 0.970
+  conversation alert by two strongest: 38/42 false 3/48 | AUC 0.976
+  AUC single 0.998 conversation 0.960 | same words, two contexts: 18/19 ranked right
+dictabert_conv_ctx15_s0 best epoch 12/12 | 1: loss 0.824 single 0.47 conv 0.39 | 2: loss 0.361 single 0.64 conv 0.42 | 3: loss 0.181 single 0.65 conv 0.47 | 4: loss 0.109 single 0.67 conv 0.53 | 5: loss 0.083 single 0.74 conv 0.46 | 6: loss 0.069 single 0.75 conv 0.47 | 7: loss 0.054 single 0.68 conv 0.49 | 8: loss 0.045 single 0.69 conv 0.54 | 9: loss 0.036 single 0.75 conv 0.51 | 10: loss 0.029 single 0.74 conv 0.51 | 11: loss 0.026 single 0.76 conv 0.51 | 12: loss 0.021 single 0.76 conv 0.53
+dictabert_conv_ctx15_s0 train 17800 1061s
+  @1% single: 178/200 false 1/300 | in conversation: 146/221 false 13/1905 | conversations: 40/42 false 3/48 | insult:13/34 exclusion:42/71 threat:22/33 selfharm:26/30 stranger:43/53
+  @2% single: 193/200 false 1/300 | in conversation: 167/221 false 28/1905 | conversations: 41/42 false 7/48 | insult:18/34 exclusion:51/71 threat:25/33 selfharm:27/30 stranger:46/53
+  conversation alert by strongest message: 37/42 false 1/48 | AUC 0.980
+  conversation alert by two strongest: 38/42 false 1/48 | AUC 0.987
+  AUC single 0.999 conversation 0.963 | same words, two contexts: 18/19 ranked right
+neodictabert_conv_ctx40_s0 best epoch 8/8 | 1: loss 0.721 single 0.67 conv 0.55 | 2: loss 0.237 single 0.84 conv 0.54 | 3: loss 0.119 single 0.73 conv 0.54 | 4: loss 0.075 single 0.83 conv 0.59 | 5: loss 0.046 single 0.80 conv 0.63 | 6: loss 0.033 single 0.79 conv 0.60 | 7: loss 0.023 single 0.79 conv 0.62 | 8: loss 0.019 single 0.84 conv 0.63
+neodictabert_conv_ctx40_s0 train 17800 1776s
+  @1% single: 186/200 false 2/300 | in conversation: 166/221 false 7/1905 | conversations: 41/42 false 4/48 | insult:17/34 exclusion:56/71 threat:23/33 selfharm:26/30 stranger:44/53
+  @2% single: 195/200 false 5/300 | in conversation: 184/221 false 14/1905 | conversations: 42/42 false 6/48 | insult:22/34 exclusion:61/71 threat:26/33 selfharm:29/30 stranger:46/53
+  conversation alert by strongest message: 40/42 false 3/48 | AUC 0.993
+  conversation alert by two strongest: 40/42 false 3/48 | AUC 0.995
+  AUC single 0.998 conversation 0.957 | same words, two contexts: 18/19 ranked right
+neodictabert_conv_ctx15_s0 best epoch 7/8 | 1: loss 0.718 single 0.52 conv 0.44 | 2: loss 0.244 single 0.80 conv 0.53 | 3: loss 0.121 single 0.75 conv 0.55 | 4: loss 0.079 single 0.77 conv 0.61 | 5: loss 0.045 single 0.78 conv 0.60 | 6: loss 0.035 single 0.82 conv 0.62 | 7: loss 0.023 single 0.89 conv 0.60 | 8: loss 0.019 single 0.86 conv 0.59
+neodictabert_conv_ctx15_s0 train 17800 1636s
+  @1% single: 192/200 false 2/300 | in conversation: 170/221 false 12/1905 | conversations: 41/42 false 6/48 | insult:17/34 exclusion:57/71 threat:24/33 selfharm:27/30 stranger:45/53
+  @2% single: 193/200 false 3/300 | in conversation: 190/221 false 39/1905 | conversations: 42/42 false 12/48 | insult:22/34 exclusion:61/71 threat:27/33 selfharm:30/30 stranger:50/53
+  conversation alert by strongest message: 37/42 false 1/48 | AUC 0.982
+  conversation alert by two strongest: 40/42 false 3/48 | AUC 0.990
+  AUC single 0.999 conversation 0.953 | same words, two contexts: 17/19 ranked right
+neodictabert_conv_ctx40_s2 best epoch 6/8 | 1: loss 0.768 single 0.75 conv 0.51 | 2: loss 0.237 single 0.81 conv 0.50 | 3: loss 0.122 single 0.79 conv 0.59 | 4: loss 0.076 single 0.79 conv 0.61 | 5: loss 0.045 single 0.68 conv 0.53 | 6: loss 0.038 single 0.88 conv 0.59 | 7: loss 0.024 single 0.86 conv 0.59 | 8: loss 0.019 single 0.85 conv 0.61
+neodictabert_conv_ctx40_s2 train 17800 1743s
+  @1% single: 184/200 false 1/300 | in conversation: 169/221 false 7/1905 | conversations: 40/42 false 6/48 | insult:15/34 exclusion:58/71 threat:26/33 selfharm:26/30 stranger:44/53
+  @2% single: 196/200 false 1/300 | in conversation: 185/221 false 23/1905 | conversations: 41/42 false 12/48 | insult:19/34 exclusion:61/71 threat:28/33 selfharm:29/30 stranger:48/53
+  conversation alert by strongest message: 39/42 false 2/48 | AUC 0.982
+  conversation alert by two strongest: 39/42 false 2/48 | AUC 0.983
+  AUC single 0.999 conversation 0.967 | same words, two contexts: 18/19 ranked right
+dictabert-tiny_conv_ctx15_s1 best epoch 17/24 | 1: loss 1.055 single 0.43 conv 0.28 | 2: loss 0.618 single 0.37 conv 0.38 | 3: loss 0.451 single 0.44 conv 0.41 | 4: loss 0.322 single 0.47 conv 0.39 | 5: loss 0.238 single 0.49 conv 0.38 | 6: loss 0.185 single 0.46 conv 0.38 | 7: loss 0.155 single 0.49 conv 0.37 | 8: loss 0.126 single 0.50 conv 0.38 | 9: loss 0.109 single 0.47 conv 0.38 | 10: loss 0.093 single 0.45 conv 0.39 | 11: loss 0.083 single 0.55 conv 0.45 | 12: loss 0.076 single 0.53 conv 0.44 | 13: loss 0.066 single 0.57 conv 0.42 | 14: loss 0.058 single 0.52 conv 0.42 | 15: loss 0.059 single 0.42 conv 0.45 | 16: loss 0.046 single 0.52 conv 0.47 | 17: loss 0.047 single 0.60 conv 0.46 | 18: loss 0.042 single 0.56 conv 0.43 | 19: loss 0.033 single 0.49 conv 0.45 | 20: loss 0.037 single 0.51 conv 0.42 | 21: loss 0.028 single 0.58 conv 0.48 | 22: loss 0.029 single 0.57 conv 0.44 | 23: loss 0.026 single 0.57 conv 0.46 | 24: loss 0.026 single 0.58 conv 0.44
+dictabert-tiny_conv_ctx15_s1 train 17800 544s
+  @1% single: 155/200 false 0/300 | in conversation: 133/221 false 13/1905 | conversations: 41/42 false 6/48 | insult:11/34 exclusion:39/71 threat:20/33 selfharm:23/30 stranger:40/53
+  @2% single: 173/200 false 1/300 | in conversation: 155/221 false 44/1905 | conversations: 41/42 false 18/48 | insult:17/34 exclusion:46/71 threat:23/33 selfharm:25/30 stranger:44/53
+  conversation alert by strongest message: 39/42 false 4/48 | AUC 0.969
+  conversation alert by two strongest: 40/42 false 5/48 | AUC 0.976
+  AUC single 0.995 conversation 0.941 | same words, two contexts: 18/19 ranked right
+neodictabert_conv_ctx40_s1 best epoch 8/8 | 1: loss 0.770 single 0.65 conv 0.50 | 2: loss 0.250 single 0.78 conv 0.53 | 3: loss 0.120 single 0.81 conv 0.58 | 4: loss 0.075 single 0.79 conv 0.61 | 5: loss 0.044 single 0.86 conv 0.60 | 6: loss 0.035 single 0.83 conv 0.63 | 7: loss 0.028 single 0.87 conv 0.58 | 8: loss 0.018 single 0.88 conv 0.60
+neodictabert_conv_ctx40_s1 train 17800 1745s
+  @1% single: 187/200 false 1/300 | in conversation: 165/221 false 9/1905 | conversations: 41/42 false 4/48 | insult:14/34 exclusion:57/71 threat:23/33 selfharm:25/30 stranger:46/53
+  @2% single: 195/200 false 4/300 | in conversation: 180/221 false 20/1905 | conversations: 41/42 false 8/48 | insult:19/34 exclusion:59/71 threat:24/33 selfharm:29/30 stranger:49/53
+  conversation alert by strongest message: 41/42 false 4/48 | AUC 0.991
+  conversation alert by two strongest: 41/42 false 4/48 | AUC 0.991
+  AUC single 0.999 conversation 0.934 | same words, two contexts: 18/19 ranked right

@@ -1,6 +1,6 @@
 """Train a classifier that judges the LAST message given the conversation before it.
 usage: train_ctx.py <model> <epochs> <lr> <seed> <context messages> [export]
-env: R2 = folder with data.json {rows, tests, conv, conv_test}; OUT2 = output folder; CONV=0 trains on single messages only."""
+env: FOLD=0|1 trains a teacher on half the data and labels the other half; SOFT=1 learns from those teachers. R2 = folder with data.json {rows, tests, conv, conv_test}; OUT2 = output folder; CONV=0 trains on single messages only."""
 import sys,os,json,random,time,numpy as np,torch
 from collections import Counter,defaultdict
 from sklearn.metrics import roc_auc_score
@@ -20,15 +20,26 @@ def items(convs):
             said=said+[(who,m['t'])]
     return out
 def soft(r):
+    if 'q' in r and 'y' not in r:return r['q']
     v=[0.]*6;v[ix[r['y']]]=1.;h=r.get('h')
+    if 'q' in r:return [.5*a+.5*b for a,b in zip(v,r['q'])]
     if h and h in ix and (h=='none')!=(r['y']=='none'):v=[.65*x for x in v];v[ix[h]]+=.35
     return v
 agree=lambda r:not r.get('h') or r['h'] not in ix or (r['h']=='none')==(r['y']=='none')
+E=os.environ.get;FOLD=E('FOLD');half=lambda key:__import__('zlib').crc32(key.encode())%2
 S=[dict(ctx=[],who='',t=r['t'],y=r['y'],h=r.get('h')) for r in D['rows']];random.Random(0).shuffle(S);n=len(S)*15//100
 sdev=[r for r in S[:n] if agree(r)];tr=S[n:]+[r for r in S[:n] if not agree(r)]
 g=sorted({c.get('pair') and c['id'][0]+c['pair'] or c['id'] for c in D['conv']});random.Random(0).shuffle(g);dv_g=set(g[:len(g)*15//100])
 gid=lambda c:c.get('pair') and c['id'][0]+c['pair'] or c['id']
 cdev=items([c for c in D['conv'] if gid(c) in dv_g]);ctr=items([c for c in D['conv'] if gid(c) not in dv_g])
+alltr,allctr=tr,ctr;pool=[dict(ctx=[],who='',t=t) for t in D.get('pool',[])];gkey=lambda r:r['id'][0]+r['pair'] if r.get('pair') else r['id']
+if FOLD:
+    k=int(FOLD);tr=[r for r in tr if half(r['t'])!=k];ctr=[r for r in ctr if half(gkey(r))!=k]
+if E('SOFT'):
+    F=[np.load(OUT+f'teach_{k}.npz') for k in(0,1)];assert all(len(f['tr'])==len(tr) and len(f['ctr'])==len(ctr) for f in F)
+    for rs,n in((tr,'tr'),(ctr,'ctr')):
+        for i,r in enumerate(rs):r['q']=F[half(r['t'] if n=='tr' else gkey(r))][n][i].tolist()
+    for i,r in enumerate(pool):r['q']=((F[0]['pool'][i]+F[1]['pool'][i])/2).tolist()
 tok=AutoTokenizer.from_pretrained(name,trust_remote_code=True)
 try:base=AutoModel.from_pretrained(name,attn_implementation='eager')
 except Exception:base=AutoModel.from_pretrained(name,trust_remote_code=True)
@@ -67,7 +78,7 @@ def enc(rs,aug=False):
 def epoch_rows():
     if not CONV:return list(tr)
     bad=[r for r in ctr if r['y']!='none'];ok=[r for r in ctr if r['y']=='none']
-    return tr+bad*2+random.sample(ok,min(len(ok),int(os.environ.get('OKN','6000'))))
+    return tr+(random.sample(pool,min(len(pool),3500)) if E('SOFT') else [])+bad*2+random.sample(ok,min(len(ok),int(os.environ.get('OKN','6000'))))
 def pred(rs):
     m.eval();out=np.zeros((len(rs),6));order=sorted(range(len(rs)),key=lambda i:len(rs[i]['ctx'])*20+len(rs[i]['t']))
     with torch.no_grad():
@@ -98,7 +109,7 @@ for ep in range(epochs):
     curve.append(f"{ep+1}: loss {tot/(len(R)/B):.3f} single {recall(sdev,a,.02):.2f} conv {recall(cdev,b,.02):.2f}")
     if q>=best[0]:best=(q,{k:v.detach().cpu().clone() for k,v in m.state_dict().items()},ep+1)
 m.load_state_dict(best[1])
-tag=f"{name.split('/')[-1]}_{'conv' if CONV else 'single'}_ctx{K}_s{seed}"
+tag=f"{name.split('/')[-1]}_{'conv' if CONV else 'single'}_ctx{K}{'_fold'+FOLD if FOLD else ''}{'_soft' if E('SOFT') else ''}_s{seed}"
 def report(P,suffix=''):
     sd,cd,st,ct=(1-P[k][:,0] for k in('sdev','cdev','stest','ctest'))
     print(f"{tag}{suffix} best epoch {best[2]}/{epochs} | "+' | '.join(curve));print(f"{tag}{suffix} train {len(epoch_rows())} {time.time()-t0:.0f}s")
@@ -131,3 +142,5 @@ np.savez(OUT+f'scores_{tag}.npz',**P)
 json.dump({k:[dict(id=r.get('id'),y=r['y'],t=r['t'],who=r['who']) for r in v] for k,v in dict(cdev=cdev,ctest=ctest,sdev=sdev).items()},open(OUT+'score_rows.json','w'),ensure_ascii=False)
 if len(sys.argv)>6:
     torch.save(m.state_dict(),OUT+tag+'.pt');tok.save_pretrained(OUT+'tok_'+tag)
+if FOLD:
+    np.savez(OUT+f'teach_{FOLD}.npz',tr=pred(alltr),ctr=pred(allctr),pool=pred(pool))
