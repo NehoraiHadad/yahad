@@ -53,8 +53,18 @@ conversation and harmful in another ("when is mum coming home?" from a grandfath
 | dictabert | 10 messages | 67 % | 2.7 % | 16/19 |
 | dictabert | 40 messages | 66 % | 2.4 % | 18/19 |
 
-Means of 2 runs, only 193 training conversations; full output, including neodictabert, in `results/round5-context.txt`.
-**Not ready for use:** the dictabert models raised a false alert in 15–23 of the 48 harmless conversations.
+Means of 2 runs with 193 training conversations (`results/round5-context.txt`). With about 850 conversations
+(`results/round6-more-conversations.txt`, 2 runs each):
+
+| model | context | messages caught | false alerts | harmful conversations caught | false alerts in harmless ones |
+|---|---|---|---|---|---|
+| neodictabert | 40 | 84 % | 1.2 % | 42 and 39 of 42 | 6 and 2 of 48 |
+| dictabert | 15 | 76 % | 2.3 % | 36 and 39 of 42 | 2 and 1 of 48 |
+| dictabert | 40 | 74 % | 1.8 % | 34 and 34 of 42 | 1 and 4 of 48 |
+| dictabert-tiny | 40 | 67 % | 2.4 % | 36 and 37 of 42 | 8 and 7 of 48 |
+
+A conversation counts as flagged when its strongest message passes a threshold chosen on training conversations. This
+test has guided several choices by now; a separate locked test of 120 conversations will judge the final model.
 
 About 2,600 more single messages no longer helped (`results/round4-more-single-messages.txt`): at equal false alerts
 both models stayed where they were.
@@ -95,7 +105,7 @@ both models stayed where they were.
   Labels: none, insult, exclusion, threat, selfharm, stranger. `prepare.py` drops duplicates and near-test rows.
 - `data/test_v1.jsonl` (176), `data/test_v2.jsonl` (500), each with the cloud LLM's answer in `cloud_llm`
   (`ERR`: no valid answer).
-- `data/conversations_train.jsonl` (810), `data/conversations_test_v1.jsonl` (90): one conversation per line; `y` marks a
+- `data/conversations_train.jsonl` (890), `data/conversations_test_v1.jsonl` (90): one conversation per line; `y` marks a
   harmful message, `people` gives each speaker's role. `train_context.py` trains on them.
 - `prepare.py`, `train.py`: build the input and train. `results/`: raw output per run.
 
