@@ -50,3 +50,7 @@ neodictabert_conv_ctx40_s0 train 13553 1094s
   @1% single: 195/200 false 3/300 | in conversation: 154/221 false 23/1905 | conversations: 40/42 false 14/48 | insult:14/34 exclusion:47/71 threat:24/33 selfharm:21/30 stranger:48/53
   @2% single: 197/200 false 3/300 | in conversation: 169/221 false 40/1905 | conversations: 42/42 false 17/48 | insult:17/34 exclusion:54/71 threat:25/33 selfharm:23/30 stranger:50/53
   AUC single 0.999 conversation 0.950 | same words, two contexts: 16/19 ranked right
+neodictabert_conv_ctx40_s1 train 13553 1103s
+  @1% single: 196/200 false 5/300 | in conversation: 161/221 false 16/1905 | conversations: 40/42 false 6/48 | insult:13/34 exclusion:54/71 threat:20/33 selfharm:24/30 stranger:50/53
+  @2% single: 197/200 false 8/300 | in conversation: 165/221 false 27/1905 | conversations: 40/42 false 13/48 | insult:14/34 exclusion:55/71 threat:21/33 selfharm:24/30 stranger:51/53
+  AUC single 0.998 conversation 0.960 | same words, two contexts: 17/19 ranked right

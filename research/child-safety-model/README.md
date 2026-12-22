@@ -95,7 +95,7 @@ both models stayed where they were.
   Labels: none, insult, exclusion, threat, selfharm, stranger. `prepare.py` drops duplicates and near-test rows.
 - `data/test_v1.jsonl` (176), `data/test_v2.jsonl` (500), each with the cloud LLM's answer in `cloud_llm`
   (`ERR`: no valid answer).
-- `data/conversations_train.jsonl` (200), `data/conversations_test_v1.jsonl` (90): one conversation per line; `y` marks a
+- `data/conversations_train.jsonl` (810), `data/conversations_test_v1.jsonl` (90): one conversation per line; `y` marks a
   harmful message, `people` gives each speaker's role. `train_context.py` trains on them.
 - `prepare.py`, `train.py`: build the input and train. `results/`: raw output per run.
 

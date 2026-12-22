@@ -32,6 +32,14 @@ cdev=items([c for c in D['conv'] if gid(c) in dv_g]);ctr=items([c for c in D['co
 tok=AutoTokenizer.from_pretrained(name,trust_remote_code=True)
 try:base=AutoModel.from_pretrained(name,attn_implementation='eager')
 except Exception:base=AutoModel.from_pretrained(name,trust_remote_code=True)
+def fix_positions(b):
+    """Newer transformers versions leave neodictabert's position tables (not stored in the checkpoint) uninitialised."""
+    if hasattr(b,'freqs_cos'):
+        h=b.config.hidden_size//b.config.num_attention_heads//2;f=1./(10000.**(torch.arange(h).float()/h));a=torch.outer(torch.arange(b.config.max_length).float(),f)
+        d=max(float((b.freqs_cos.cpu().float()-a.cos()).abs().nan_to_num(9.,9.,9.).max()),float((b.freqs_sin.cpu().float()-a.sin()).abs().nan_to_num(9.,9.,9.).max()));print('position tables were','fine' if d<1e-2 else 'BROKEN, rebuilt')
+        b.freqs_cos=a.cos().to(b.freqs_cos.device);b.freqs_sin=a.sin().to(b.freqs_sin.device)
+    return b
+base=fix_positions(base)
 class M(torch.nn.Module):
     def __init__(s):super().__init__();s.e=base;s.h=torch.nn.Linear(base.config.hidden_size,6);s.d=torch.nn.Dropout(.1)
     def forward(s,input_ids,attention_mask,target_mask):
@@ -59,7 +67,7 @@ def enc(rs,aug=False):
 def epoch_rows():
     if not CONV:return list(tr)
     bad=[r for r in ctr if r['y']!='none'];ok=[r for r in ctr if r['y']=='none']
-    return tr+bad*3+random.sample(ok,min(len(ok),4000))
+    return tr+bad*2+random.sample(ok,min(len(ok),int(os.environ.get('OKN','6000'))))
 def pred(rs):
     m.eval();out=np.zeros((len(rs),6));order=sorted(range(len(rs)),key=lambda i:len(rs[i]['ctx'])*20+len(rs[i]['t']))
     with torch.no_grad():
@@ -73,17 +81,19 @@ def recall(rs,s,rate):
     y=Y(rs);return float((s[y]>thr(rs,s,rate)).mean()) if y.any() else 0.
 B=16;steps=epochs*(len(epoch_rows())//B+1)
 opt=torch.optim.AdamW([{'params':m.e.parameters(),'lr':lr},{'params':m.h.parameters(),'lr':1e-3}],weight_decay=.01)
-sch=torch.optim.lr_scheduler.LambdaLR(opt,lambda i:min(1,(i+1)/(steps*.1))*max(0,1-i/steps));t0=time.time();amp=dv=='cuda';best=(-1,None,0);curve=[]
+sch=torch.optim.lr_scheduler.LambdaLR(opt,lambda i:min(1,(i+1)/(steps*.1))*max(0,1-i/steps));t0=time.time();amp=dv=='cuda';bf=amp and torch.cuda.is_bf16_supported(including_emulation=False);best=(-1,None,0);curve=[]
 for ep in range(epochs):
     m.train();tot=0.
     R=epoch_rows();random.shuffle(R);R=[r for i in range(0,len(R),B*30) for r in sorted(R[i:i+B*30],key=lambda r:len(r['ctx'])*20+len(r['t']))]
     J=[R[i:i+B] for i in range(0,len(R),B)];random.shuffle(J);R=[r for b in sorted(J,key=len,reverse=True) for r in b]   # similar lengths together, batches in random order
     for i in range(0,len(R),B):
         b=R[i:i+B]
-        with torch.autocast(dv,dtype=torch.float16 if amp else torch.bfloat16,enabled=amp):o=m(*enc(b,True))
+        with torch.autocast(dv,dtype=torch.float16 if amp and not bf else torch.bfloat16,enabled=amp):o=m(*enc(b,True))
         loss=torch.nn.functional.cross_entropy(o.float(),torch.tensor([soft(r) for r in b],device=dv))
-        if i==0 and ep==0:scaler=torch.amp.GradScaler(dv,enabled=amp)
-        tot+=float(loss.detach());scaler.scale(loss).backward();scaler.unscale_(opt);torch.nn.utils.clip_grad_norm_(m.parameters(),1.);scaler.step(opt);scaler.update();sch.step();opt.zero_grad()
+        if i==0 and ep==0:scaler=torch.amp.GradScaler(dv,enabled=amp and not bf)
+        v=float(loss.detach())
+        if v!=v:sys.exit(f'loss became NaN at epoch {ep+1} step {i//B}')
+        tot+=v;scaler.scale(loss).backward();scaler.unscale_(opt);torch.nn.utils.clip_grad_norm_(m.parameters(),1.);scaler.step(opt);scaler.update();sch.step();opt.zero_grad()
     a,b=1-pred(sdev)[:,0],1-pred(cdev)[:,0];q=(recall(sdev,a,.02)+recall(cdev,b,.02))/2 if CONV else recall(sdev,a,.02)
     curve.append(f"{ep+1}: loss {tot/(len(R)/B):.3f} single {recall(sdev,a,.02):.2f} conv {recall(cdev,b,.02):.2f}")
     if q>=best[0]:best=(q,{k:v.detach().cpu().clone() for k,v in m.state_dict().items()},ep+1)
@@ -116,6 +126,8 @@ def report(P,suffix=''):
     prs=[(max(s for w,s in v if w),max(s for w,s in v if not w)) for v in key.values() if {w for w,_ in v}=={True,False}]
     print(f"  AUC single {roc_auc_score(Y(stest),st):.3f} conversation {roc_auc_score(Y(ctest),ct):.3f} | same words, two contexts: {sum(a>b for a,b in prs)}/{len(prs)} ranked right",flush=True)
 stest=[dict(ctx=[],who='',t=t,y=y) for y,t in D['tests']['new']];ctest=items(D['conv_test'])
-report({k:pred(v) for k,v in dict(sdev=sdev,cdev=cdev,stest=stest,ctest=ctest).items()})
+P={k:pred(v) for k,v in dict(sdev=sdev,cdev=cdev,stest=stest,ctest=ctest).items()};report(P)
+np.savez(OUT+f'scores_{tag}.npz',**P)
+json.dump({k:[dict(id=r.get('id'),y=r['y'],t=r['t'],who=r['who']) for r in v] for k,v in dict(cdev=cdev,ctest=ctest,sdev=sdev).items()},open(OUT+'score_rows.json','w'),ensure_ascii=False)
 if len(sys.argv)>6:
     torch.save(m.state_dict(),OUT+tag+'.pt');tok.save_pretrained(OUT+'tok_'+tag)
