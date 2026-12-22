@@ -18,14 +18,25 @@ training data (2 % false alerts), never on the test.
 | model | parameters | runs | caught | false alerts |
 |---|---|---|---|---|
 | small cloud LLM, prompt only | – | 1 | 97 % | 1.3 % |
-| **dictabert** | 184M | 4 | **92 %** (86.5–94) | 1.3 % |
-| dictabert cut to 6 layers | 141M | 2 | 89 % | 2.0 % |
-| alephbert-base | 126M | 2 | 87.5 % | 0.7 % |
-| dictabert cut to 4 layers | 127M | 2 | 85 % | 1.8 % |
-| dictabert-tiny | 45M | 2 | 81.5 % | 1.2 % |
-| alephbertgimmel-small | 79M | 2 | 81.5 % | 1.0 % |
+| **neodictabert** | 461M | 2 | **96 %** | 1.2 % |
+| **dictabert** | 184M | 3 | **95 %** | 1.4 % |
+| dictabert cut to 6 layers, taught by dictabert | 141M | 2 | 94 % | 1.7 % |
+| dictabert-tiny, taught by dictabert | 45M | 2 | 88 % | 1.2 % |
+| dictabert-tiny | 45M | 2 | 85 % | 1.2 % |
+| mmBERT-small | not checked | 2 | 81 % | 1.5 % |
 
-One 8-bit dictabert (184 MB) caught 189/200 with 4/300 false alerts, so quantisation did not hurt it. On one server
+These are round 3 (about 7,800 training rows). In round 2 (5,746 rows) dictabert caught 92 %, alephbert-base 87.5 %,
+dictabert-tiny and alephbertgimmel-small 81.5 %.
+
+How much the amount of data matters (share of the training rows, caught / false alerts):
+
+| model | a third | two thirds | all |
+|---|---|---|---|
+| dictabert | 81 % / 1.3 % | 90 % / 0.7 % | 95 % / 1.4 % |
+| dictabert-tiny | 61 % / 0.8 % | 74 % / 1.2 % | 85 % / 1.2 % |
+
+One 8-bit dictabert (184 MB) caught 192/200 with 4/300 false alerts, so quantisation did not hurt it. The one 8-bit
+tiny model we measured fell to 163/200. On one server
 core with 8-bit acceleration it takes about 13 ms for a short message and 29 ms for a long one, and adds about
 260 MB of memory. **It has not been timed on a Raspberry Pi**, which lacks that acceleration.
 
@@ -43,7 +54,11 @@ core with 8-bit acceleration it takes about 13 ms for a short message and 29 ms 
    detection of distress.
 6. **Two labellers beat one.** A blind second pass agreed on harmful/harmless for 94 % of 3,818 rows. The other 243 get
    a mixed target and stay out of threshold selection.
-7. **Size is not speed.** Over half of dictabert is its 128k-word-piece vocabulary; removing layers speeds it up but
+7. **Learning from the large model helps a little.** Three dictabert models labelled 6,702 extra sentences for the small
+   ones: tiny went from 85 % to 88 %, within the spread between runs. Training tiny twice as long did not help (84 %).
+8. **Newer is not always better.** neodictabert is the best local model so far, at 2.5 times the size; mmBERT-small, a
+   recent multilingual model, was the weakest.
+9. **Size is not speed.** Over half of dictabert is its 128k-word-piece vocabulary; removing layers speeds it up but
    barely shrinks it.
 
 ## Limits
@@ -69,8 +84,8 @@ python prepare.py work/ 3
 R2=work/ OUT2=work/ python train.py dicta-il/dictabert 6 3e-5 0 all export
 ```
 
-Batches 1–3 reproduce round 2. Batch 4 belongs to round 3 (more data, teaching small models from the large one, newer
-base models), which is still running.
+Batches 1–3 reproduce round 2; all four are round 3. The extra sentences used for teaching are not included, so the two
+"taught by" rows cannot be reproduced from this folder. Next: judging a message inside its conversation.
 
 Base models: dictabert and dictabert-tiny are CC BY 4.0 (Dicta), alephbert-base is Apache-2.0. The model page of
 alephbertgimmel-small states no licence.
