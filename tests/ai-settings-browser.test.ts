@@ -29,9 +29,30 @@ const open = async (viewport?: { width: number; height: number }) => {
   return page;
 };
 
+/** Programs and subscriptions are folded away behind a warning. */
+const advanced = (page: Awaited<ReturnType<typeof open>>) => page.getByText('מתקדם: תוכנות AI ומנויים').click();
+
+test('a key and a home server come first; programs are folded away with a warning', { skip }, async () => {
+  const page = await open(), fold = page.locator('.ai-advanced');
+  await page.getByText('לא צריך לחבר AI כדי לקבל אותן').waitFor();
+  await fold.locator('.ai-program').first().waitFor({ state: 'attached' });
+  assert.equal(await fold.locator('.ai-program').first().isVisible(), false);
+  await page.getByRole('radio', { name: 'שרת בבית' }).click();
+  await page.getByLabel('כתובת', { exact: true }).fill('http://127.0.0.1:9/v1');
+  await page.getByRole('button', { name: 'המשך' }).click();
+  assert.match(await page.locator('dialog[open]').innerText(), /לשרת שבכתובת שהזנתם/);
+  await page.locator('dialog[open]').getByRole('button', { name: 'ביטול' }).click();
+  await advanced(page);
+  assert.equal(await fold.locator('.ai-program').first().isVisible(), true);
+  await fold.getByText('לא ברור שזה מותר').waitFor();
+  assert.deepEqual(page.errors, []);
+  await page.context().close();
+});
+
 test('a program found on the computer: connect, agree, connected, disconnect', { skip }, async () => {
   programs.control({ codex: { signedOut: true }, opencode: { version: '0.1.0' } });
   const page = await open();
+  await advanced(page);
   const claude = page.locator('.ai-program', { hasText: 'Claude Code' });
   await claude.getByRole('button', { name: 'חיבור', exact: true }).click();
   const dialog = page.locator('dialog[open]');
@@ -42,7 +63,7 @@ test('a program found on the computer: connect, agree, connected, disconnect', {
   await dialog.getByRole('button', { name: 'הבנתי, לחבר' }).click();
   await page.getByRole('heading', { name: /מחובר:\s*Claude Code/ }).waitFor();
   await page.getByRole('button', { name: 'ניתוק' }).click();
-  await page.getByRole('heading', { name: 'חיבור עם מפתח' }).waitFor();
+  await page.getByRole('heading', { name: 'איך לחבר?' }).waitFor();
   assert.deepEqual(page.errors, []);
   await page.context().close();
 });
@@ -50,6 +71,7 @@ test('a program found on the computer: connect, agree, connected, disconnect', {
 test('signing in to Codex shows the company\'s page and code, then offers to connect', { skip }, async () => {
   programs.control({ codex: { signedOut: true, signInMs: 3000 } });
   const page = await open();
+  await advanced(page);
   const codex = page.locator('.ai-program', { hasText: 'Codex' });
   await codex.getByRole('button', { name: 'כניסה לחשבון' }).click();
   await codex.getByText('ABCD-12345').waitFor();

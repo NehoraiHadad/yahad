@@ -5,6 +5,11 @@ then ask it whether one suspicious message is really a concern. **Nothing calls 
 the word alerts in `src/safety` are unchanged. When a caller is added, also update the
 "not used yet" sentence in `web/parent/AiSettings.tsx`.
 
+The screen leads with a key or a server at home. Installed programs and subscriptions are
+under a closed "מתקדם" section with a warning, because the companies' terms are unclear about
+this use. It also says that Yahad's own alerts, checked on the computer, are the main ones and
+need no AI. Today those are the word alerts and "show my parent"; keep that text true.
+
 ## For the caller
 
 `createApp()` returns `ai` (`AiConnections`, `src/ai/service.ts`):

@@ -398,3 +398,6 @@ ul.parent-card > li + li { border-block-start: 1px solid var(--line); }
 .ai-program h3, .ai-program p { margin: 0; }
 .ai-command { display: block; padding: var(--s3); border-radius: var(--r-m); background: var(--sunken); font-size: var(--fs-small); text-align: start; overflow-wrap: anywhere; user-select: all; }
 .ai-code { font-size: var(--fs-heading); font-weight: 700; letter-spacing: 0.08em; user-select: all; }
+.ai-advanced:not([open]) { gap: 0; }
+.ai-advanced > summary { min-block-size: 44px; align-content: center; font-weight: 600; cursor: pointer; }
+.ai-advanced > * + * { margin-block-start: var(--s3); }

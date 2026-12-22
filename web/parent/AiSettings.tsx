@@ -61,7 +61,8 @@ export function AiSettings() {
   return <>
     <section className="parent-card" aria-labelledby="ai-title">
       <h2 id="ai-title" className="t-title">יש לכם כבר AI? אפשר לבקש ממנו דעה נוספת</h2>
-      <p>כשיחד יחשוד בהודעה, הוא יוכל לשאול גם את ה־AI שלכם אם היא באמת מדאיגה. זו תוספת בלבד: יחד עובד גם בלעדיה.</p>
+      <p>ההתראות של יחד נבדקות במחשב שבו הוא מותקן, והן העיקר. לא צריך לחבר AI כדי לקבל אותן.</p>
+      <p>מי שרוצה יוכל לשאול גם AI משלו אם הודעה חשודה באמת מדאיגה.</p>
       <p className="t-small t-muted">כרגע אפשר לחבר ולבדוק את החיבור. יחד יתחיל להשתמש בו רק בעדכון עתידי של זיהוי ההודעות, ועד אז שום הודעה לא נשלחת.</p>
     </section>
     {connection ? <Connected connection={connection} onChange={load} onGone={() => setConnection(null)}/> : <Options onChoose={setChoice}/>}
@@ -108,14 +109,15 @@ function Options({ onChoose }: { onChoose: (choice: AiChoice) => void }) {
       <div className="settings-actions"><Button variant="primary" onClick={() => onChoose({ provider: 'ollama' })}>חיבור</Button></div>
     </section>}
     <KeyForm onChoose={onChoose}/>
-    <section className="parent-card" aria-labelledby="ai-programs">
-      <h2 id="ai-programs" className="t-title">תוכנות AI במחשב שבו מותקן יחד</h2>
+    <details className="parent-card ai-advanced">
+      <summary>מתקדם: תוכנות AI ומנויים</summary>
+      <Banner tone="warning" title="לא ברור שזה מותר">התנאים של החברות לא אומרים בבירור שמותר להשתמש כך במנוי, והן עלולות להגביל את החשבון. עדיף מפתח או שרת בבית.</Banner>
       {!found && <p className="t-small t-muted" role="status">מחפשים…</p>}
       {found === 'failed' && <p className="t-small" role="status">החיפוש לא הצליח.</p>}
       {list && !list.programs.length && <p className="t-small t-muted">לא מצאנו <bdi>Claude Code</bdi>, <bdi>Codex</bdi> או <bdi>OpenCode</bdi>. תוכנה שהותקנה רק למשתמש אחר במחשב לא נראית מכאן.</p>}
       {list?.programs.map(program => <Program key={program.id} program={program} onChoose={onChoose} onRefresh={look}/>)}
       {found && <div className="settings-actions"><Button variant="quiet" onClick={() => { setFound(null); void look(); }}>חיפוש נוסף</Button></div>}
-    </section>
+    </details>
   </>;
 }
 
@@ -177,8 +179,11 @@ function KeyForm({ onChoose }: { onChoose: (choice: AiChoice) => void }) {
     onChoose({ provider, key: clean });
   };
   return <section className="parent-card" aria-labelledby="ai-key">
-    <h2 id="ai-key" className="t-title"><KeyRound aria-hidden/> חיבור עם מפתח</h2>
-    <p className="t-small t-muted">מפתח API הוא קוד שיוצרים בחשבון של חברת ה־AI. הוא נשמר מוצפן במחשב שלכם ולא מוצג שוב.</p>
+    <h2 id="ai-key" className="t-title"><KeyRound aria-hidden/> איך לחבר?</h2>
+    <SegmentedControl label="איך לחבר?" value={other ? 'home' : 'key'} options={[{ id: 'key', label: 'מפתח' }, { id: 'home', label: 'שרת בבית' }]}
+      onChange={value => { setOther(value === 'home'); setKey(''); setError(undefined); }}/>
+    <p className="t-small t-muted">{other ? <>כתובת של <bdi>Ollama</bdi> או של שרת תואם. כשהשרת נמצא בבית, ההודעות לא יוצאות ממנו.</>
+      : 'מפתח API הוא קוד שיוצרים בחשבון של חברת ה־AI. הוא נשמר מוצפן במחשב שלכם ולא מוצג שוב.'}</p>
     <form className="ai-form" onSubmit={event => { event.preventDefault(); submit(); }}>
       {other && <Field label="כתובת" dir="ltr" inputMode="url" value={url} placeholder="http://192.168.1.10:11434/v1" autoComplete="off" spellCheck={false}
         error={error} onChange={event => { setUrl(event.target.value); setError(undefined); }}/>}
@@ -190,7 +195,6 @@ function KeyForm({ onChoose }: { onChoose: (choice: AiChoice) => void }) {
         onChange={value => { setCompany(value as typeof companies[number]['id']); setError(undefined); }}/>}
       <div className="settings-actions">
         <Button type="submit" variant="primary">המשך</Button>
-        <Button variant="quiet" onClick={() => { setOther(!other); setError(undefined); }}>{other ? 'חזרה למפתח רגיל' : 'יש לי שרת AI משלי'}</Button>
       </div>
     </form>
   </section>;
