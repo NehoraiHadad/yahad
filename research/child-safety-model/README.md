@@ -1,0 +1,76 @@
+# A local model that spots harm in children's Hebrew group chats
+
+Research log, December 2026. Nothing here is wired into Yahad yet.
+
+**Content warning:** the data contains insults, threats, expressions of self-harm and grooming-style messages
+(no sexual content, no self-harm methods). It exists to train and test a detector that alerts a parent.
+
+## Question
+
+Can a model small enough for a family's own computer flag bullying, exclusion, threats, distress and suspicious
+strangers about as well as a cloud LLM, so that messages never leave the home?
+
+## Answer so far
+
+Close, on synthetic data. Test v2 has 200 harmful and 300 harmless messages; the threshold is always chosen on
+training data (2 % false alerts), never on the test.
+
+| model | parameters | runs | caught | false alerts |
+|---|---|---|---|---|
+| small cloud LLM, prompt only | – | 1 | 97 % | 1.3 % |
+| **dictabert** | 184M | 4 | **92 %** (86.5–94) | 1.3 % |
+| dictabert cut to 6 layers | 141M | 2 | 89 % | 2.0 % |
+| alephbert-base | 126M | 2 | 87.5 % | 0.7 % |
+| dictabert cut to 4 layers | 127M | 2 | 85 % | 1.8 % |
+| dictabert-tiny | 45M | 2 | 81.5 % | 1.2 % |
+| alephbertgimmel-small | 79M | 2 | 81.5 % | 1.0 % |
+
+One 8-bit dictabert (184 MB) caught 189/200 with 4/300 false alerts, so quantisation did not hurt it. On one server
+core with 8-bit acceleration it takes about 13 ms for a short message and 29 ms for a long one, and adds about
+260 MB of memory. **It has not been timed on a Raspberry Pi**, which lacks that acceleration.
+
+## What we learned
+
+1. **A word list is not enough.** On a first set of 68 messages, 27 words caught 11 of 28 harmful ones. Most bullying
+   uses no bad word: "tell everyone that from today she is air".
+2. **Existing toxicity models do not fit.** Trained on public comments, they flag slang and miss exclusion.
+3. **Contrast pairs matter.** Every harmful idea was written next to harmless look-alikes ("I'm dying of laughter",
+   "you are not ugly, don't listen to them").
+4. **More data helped only once it targeted the mistakes.** Round 1 doubled the data for the tiny model with no clear
+   gain. Round 2 added about 2,000 rows aimed at observed errors plus a second labelling pass, and dictabert went from
+   87 % caught / 2.3 % false to 92 % / 1.3 %. The two changes were not measured separately.
+5. **Unrelated data can hurt.** Rows holding only insults, threats and neutral text improved threats but halved the
+   detection of distress.
+6. **Two labellers beat one.** A blind second pass agreed on harmful/harmless for 94 % of 3,818 rows. The other 243 get
+   a mixed target and stay out of threshold selection.
+7. **Size is not speed.** Over half of dictabert is its 128k-word-piece vocabulary; removing layers speeds it up but
+   barely shrinks it.
+
+## Limits
+
+- **All messages, training and test, were written by an LLM.** Real children write differently. Expect lower numbers.
+- Test v1 was used to find mistakes that later data targeted, so only test v2 is a fair comparison. v2 has now been
+  used to compare models too; a final claim needs a fresh set, ideally real messages shared with consent.
+- One message at a time: no conversation context and no sender. Whether "when does your mum get home?" is worrying
+  depends on who asks.
+- A missed message is possible in every category. This can support a parent's attention, not replace it.
+
+## Files
+
+- `data/train.jsonl`: 7,979 rows: `text`, `label`, `second_label` (blind second pass, batches 1–2 only), `batch`.
+  Labels: none, insult, exclusion, threat, selfharm, stranger. `prepare.py` drops duplicates and near-test rows.
+- `data/test_v1.jsonl` (176), `data/test_v2.jsonl` (500), each with the cloud LLM's answer in `cloud_llm`
+  (`ERR`: no valid answer).
+- `prepare.py`, `train.py`: build the input and train. `results/`: raw output per run.
+
+```bash
+pip install torch transformers scikit-learn numpy onnx onnxruntime
+python prepare.py work/ 3
+R2=work/ OUT2=work/ python train.py dicta-il/dictabert 6 3e-5 0 all export
+```
+
+Batches 1–3 reproduce round 2. Batch 4 belongs to round 3 (more data, teaching small models from the large one, newer
+base models), which is still running.
+
+Base models: dictabert and dictabert-tiny are CC BY 4.0 (Dicta), alephbert-base is Apache-2.0. The model page of
+alephbertgimmel-small states no licence.
