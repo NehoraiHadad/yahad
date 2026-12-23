@@ -1309,7 +1309,7 @@ export async function createApp(
   registerFamilyRoutes(routeContext);
   const model = options.model ?? new ModelManager(resolve(config.dataDir, 'models'));
   const modelWorker = new ModelWorker(store, store.safety, store.safetyModelQueue, model, f => service.notify(f, undefined, 'alerts'));
-  registerSafetyRoutes(routeContext, { status: () => model.status, sync: () => modelWorker.sync(), score: (f, m) => modelWorker.score(f, m), send: options.reports });
+  registerSafetyRoutes(routeContext, { status: () => model.status, sync: () => modelWorker.sync(), score: (f, m) => modelWorker.score(f, m), example: () => modelWorker.example(), send: options.reports });
   registerSharingRoutes(routeContext);
   registerAiRoutes(routeContext, ai);
   // Word alerts run beside delivery, never in front of it (src/safety).

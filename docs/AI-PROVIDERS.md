@@ -3,7 +3,8 @@
 Optional, off by default, parent only. A parent connects an AI they already use; Yahad can
 then ask it whether one suspicious message is really a concern. **Nothing calls it yet**:
 the word alerts in `src/safety` are unchanged. When a caller is added, also update the
-"not used yet" sentence in `web/parent/AiSettings.tsx`.
+"not used yet" sentence in `web/parent/AiSettings.tsx`, and show the screen in the settings menu
+again: until then `web/parent/Settings.tsx` lists it only for a family that already connected one.
 
 The screen leads with a key or a server at home. Installed programs and subscriptions are
 under a closed "מתקדם" section with a warning, because the companies' terms are unclear about

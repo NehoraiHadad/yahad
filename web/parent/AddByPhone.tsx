@@ -68,7 +68,7 @@ export function AddByPhone({ open, onClose, child, disabled, onGranted }: {
         <Button variant="primary" loading={busy} onClick={() => void grant()}>הוספת השיחה</Button>
       </>}>
       <ul>
-        <li><bdi>{child.name}</bdi> יוכלו לקרוא ולכתוב בשיחה הזו, מהמספר שלך.</li>
+        <li>מהחשבון של <bdi>{child.name}</bdi> יהיה אפשר לקרוא ולכתוב בשיחה הזו, מהמספר שלך.</li>
         <li>יחד לא שולח שום הודעה ל־<bdi>{found?.title}</bdi>.</li>
         <li>אפשר לכבות את השיחה בכל רגע ברשימת השיחות.</li>
       </ul>

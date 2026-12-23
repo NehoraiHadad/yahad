@@ -1,5 +1,5 @@
-import type { ReactNode } from 'react';
-import { Activity, ArrowLeft, ChevronRight, Database, Download, Home as HomeIcon, Info, KeyRound, LogOut, MessageCircle, Moon, Sparkles, Trash2, Wifi } from 'lucide-react';
+import { useEffect, useState, type ReactNode } from 'react';
+import { Activity, ArrowLeft, ChevronRight, Database, Download, Home as HomeIcon, Info, KeyRound, LogOut, MessageCircle, Moon, ShieldCheck, Sparkles, Trash2, Wifi } from 'lucide-react';
 import type { Me } from '../app/types';
 import type { ActionOutcome } from '../childManagementState';
 import { DiagnosticsPanel } from '../DiagnosticsPanel';
@@ -9,6 +9,8 @@ import { Banner, Button, EmptyState, IconButton, Meter, SegmentedControl, cx, us
 import { UpdatesPanel } from '../UpdatesPanel';
 import { WahaUpgrade } from '../WahaUpgrade';
 import { AiSettings } from './AiSettings';
+import { readAi } from './familyApi';
+import { MessageCheckSettings } from './MessageCheck';
 import { ConnectionCard, connectionHealthy, connectionLabel } from './ConnectionCard';
 import { DangerZone } from './DangerZone';
 import { bytes } from './format';
@@ -16,7 +18,7 @@ import { useStorage } from './Home';
 import { formatRoute, type ParentRoute, type SettingsSection } from './route';
 
 const titles: Record<SettingsSection, string> = {
-  connection: 'חיבור WhatsApp', storage: 'אחסון', updates: 'עדכונים', ai: 'בדיקה נוספת עם AI', appearance: 'מראה', account: 'החשבון שלי',
+  connection: 'חיבור WhatsApp', storage: 'אחסון', updates: 'עדכונים', check: 'בדיקת הודעות', ai: 'בדיקה נוספת עם AI', appearance: 'מראה', account: 'החשבון שלי',
   address: 'כתובת למכשירים אחרים', diagnostics: 'מצב המערכת', about: 'מה חשוב לדעת', danger: 'מחיקה',
 };
 
@@ -27,6 +29,10 @@ export function SettingsScreen({ me, route, navigate, data, qr, busy, stale, fai
 }) {
   const scheme = useScheme();
   const showAddress = homeAddressVisible(me.siteOrigin, location.origin);
+  // Yahad does not use a connected AI yet, so only a family that already connected one is
+  // shown the screen: to disconnect it. The address #/settings/ai keeps working.
+  const [ai, setAi] = useState(false);
+  useEffect(() => { readAi().then(({ connection }) => setAi(!!connection), () => {}); }, [route.section]);
   const healthy = connectionHealthy(data, failed, browserOnline);
   const section = route.section ?? (wide ? 'connection' : undefined);
   const groups: { title: string; rows: { id: SettingsSection; icon: ReactNode; hint?: string; tone?: 'warning' | 'danger' }[] }[] = [
@@ -34,7 +40,8 @@ export function SettingsScreen({ me, route, navigate, data, qr, busy, stale, fai
       { id: 'connection', icon: <Wifi aria-hidden/>, hint: healthy ? 'מחובר' : connectionLabel(data, failed, browserOnline), tone: healthy ? undefined : 'warning' },
       { id: 'storage', icon: <Database aria-hidden/> },
       { id: 'updates', icon: <Download aria-hidden/> },
-      { id: 'ai', icon: <Sparkles aria-hidden/> },
+      { id: 'check', icon: <ShieldCheck aria-hidden/>, hint: 'התראות על הודעות שנראות פוגעות' },
+      ...(ai || section === 'ai' ? [{ id: 'ai' as const, icon: <Sparkles aria-hidden/> }] : []),
       ...(showAddress ? [{ id: 'address' as const, icon: <HomeIcon aria-hidden/> }] : []),
       { id: 'diagnostics', icon: <Activity aria-hidden/> },
     ] },
@@ -70,6 +77,10 @@ export function SettingsScreen({ me, route, navigate, data, qr, busy, stale, fai
     </>; break;
     case 'storage': body = <StorageCard/>; break;
     case 'updates': body = <UpdatesPanel />; break;
+    case 'check': body = <MessageCheckSettings children={data?.children ?? null} childLink={childId => {
+      const target: ParentRoute = { view: 'child', childId, tab: 'account' };
+      return { href: formatRoute(target), onClick: event => { event.preventDefault(); navigate(target); } };
+    }}/>; break;
     case 'ai': body = <AiSettings/>; break;
     case 'address': body = <HomeAddress siteOrigin={me.siteOrigin} homeNetwork={me.homeNetwork} currentOrigin={location.origin} />; break;
     case 'diagnostics': body = <DiagnosticsPanel />; break;

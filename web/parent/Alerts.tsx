@@ -16,7 +16,7 @@ export const worries: Record<WorryLabel, string> = {
 };
 export function alertTitle(alert: AlertItem, name: string) {
   if (alert.kind === 'model') return `${worries[alert.label ?? 'insult'] ?? 'כדאי לבדוק'}, אצל ${name}`;
-  return alert.kind === 'word' ? `מילה במעקב אצל ${name}` : `${name} שיתפו איתך הודעה`;
+  return alert.kind === 'word' ? `מילה במעקב אצל ${name}` : `שיתוף הודעה מ${name}`;
 }
 
 /** The message text with the matched words marked (case-insensitive, whole text kept). */
@@ -147,9 +147,9 @@ function AlertDetail({ alert, data, onJudged, onClose, openChat }: { alert: Aler
           <ContextMessage message={alert.message} words={alert.words} current/>
         </ol>}
     {alert.kind === 'model' && <Judge alert={alert} onJudged={onJudged}/>}
-    <p className="t-small t-muted">{alert.kind === 'model' ? `המחשב שבבית סימן את ההודעה הזו, והוא עלול לטעות. ${name} רואים בטאבלט שההתראות פועלות, אבל לא את ההתראה הזו.`
-      : alert.kind === 'shown' ? `${name} בחרו להראות לך את ההודעה הזו. אף אחד אחר לא יודע.`
-      : `${name} רואים בטאבלט שההתראות על מילים פועלות, אבל לא את הרשימה ולא את ההתראה הזו.`}</p>
+    <p className="t-small t-muted">{alert.kind === 'model' ? `המחשב שבבית סימן את ההודעה הזו, והוא עלול לטעות. בטאבלט של ${name} כתוב שההתראות פועלות, אבל ההתראה הזו לא מופיעה שם.`
+      : alert.kind === 'shown' ? `ההודעה הזו נשלחה אליך מהטאבלט של ${name}. אף אחד אחר לא יודע.`
+      : `בטאבלט של ${name} כתוב שההתראות פועלות, אבל הרשימה וההתראה הזו לא מופיעות שם.`}</p>
   </Sheet>;
 }
 

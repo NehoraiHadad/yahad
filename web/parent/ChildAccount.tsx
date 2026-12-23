@@ -78,7 +78,7 @@ export function WordAlerts({ child, entry, disabled, onSaved }: { child: { id: s
     <h2 id="word-alerts-title" className="parent-subhead">התראות על מילים</h2>
     <div className="parent-card">
       <Switch label="התראה כשמופיעה מילה מהרשימה" checked={value.enabled} busy={saving} disabled={disabled}
-        description={<>ההתראה מגיעה רק אליך. <bdi>{child.name}</bdi> רואים בטאבלט שההתראות פועלות, אבל לא את הרשימה.</>}
+        description={<>ההתראה מגיעה רק אליך. בטאבלט של <bdi>{child.name}</bdi> כתוב שההתראות פועלות, אבל הרשימה לא מופיעה שם.</>}
         error={error ? <>{error.text}</> : undefined}
         onChange={enabled => void save({ ...value, enabled }, value)}/>
       <ul className="word-chips" aria-label="המילים ברשימה">
@@ -99,9 +99,9 @@ export function WordAlerts({ child, entry, disabled, onSaved }: { child: { id: s
 
 export const sharingRows: { key: keyof Sharing; label: string; consequence: (name: React.ReactNode) => React.ReactNode }[] = [
   { key: 'read', label: 'אישורי קריאה',
-    consequence: name => <>כש<bdi>{name}</bdi> קוראים, האחרים בשיחה רואים שהחשבון שלך קרא, וההודעות מסומנות כנקראו גם בטלפון שלך.</> },
+    consequence: name => <>אחרי קריאה מהטאבלט של <bdi>{name}</bdi>, האחרים בשיחה רואים שהחשבון שלך קרא, וההודעות מסומנות כנקראו גם בטלפון שלך.</> },
   { key: 'typing', label: 'מקלידים…',
-    consequence: name => <>כש<bdi>{name}</bdi> כותבים, האחרים בשיחה רואים שהחשבון שלך מקליד.</> },
+    consequence: name => <>בזמן כתיבה מהטאבלט של <bdi>{name}</bdi>, האחרים בשיחה רואים שהחשבון שלך מקליד.</> },
   { key: 'polls', label: 'הצבעה בסקרים',
     consequence: name => <>הצבעה של <bdi>{name}</bdi> נספרת כהצבעה של החשבון שלך, וכולם בקבוצה רואים אותה, גם בטלפון שלך.</> },
 ];
@@ -166,7 +166,7 @@ export function DeleteChildDialog({ open, child, onClose, onDeleted }: {
     </>}>
     <p>אי אפשר לבטל את זה.</p>
     <ul>
-      <li><bdi>{child.name}</bdi> ייצאו מיד מכל מכשיר, והשם והסיסמה לא יעבדו יותר.</li>
+      <li>החשבון של <bdi>{child.name}</bdi> ינותק מיד מכל מכשיר, והשם והסיסמה לא יעבדו יותר.</li>
       <li>ההרשאות לשיחות ({chatCount(child.groups.length)}), הגדרות הזמן וההתראות יימחקו.</li>
       <li>השיחות עצמן נשארות ב־WhatsApp שלך. הילדים האחרים לא מושפעים.</li>
     </ul>

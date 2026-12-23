@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { familyFixture, granted, shared, ungranted } from './helpers/family-fixture.js';
 import { ModelManager, ModelUnavailable, type ModelStatus } from '../src/safety/model/manager.js';
 import { encodeInput, reading, worrying, type ModelInput } from '../src/safety/model/input.js';
-import { CHECKS, PACKS, RUNTIME, type Pack } from '../src/safety/model/packs.js';
+import { CHECKS, EXAMPLE, PACKS, RUNTIME, type Pack } from '../src/safety/model/packs.js';
 import { readReport } from '../src/safety/report-format.js';
 import { REPORT_URL } from '../src/safety/report.js';
 import { Tokenizer } from '../src/safety/model/tokenizer.js';
@@ -50,9 +50,9 @@ test('off by default: nothing is prepared or read; the parent turns it on, a chi
     const child = f.session(f.a.childId), other = f.session(f.b.parentId);
     await f.incoming(granted, 'STRONG'); await f.settle();
     assert.equal(f.model.seen.length, 0);
-    assert.deepEqual((await f.req(f.parent, '/api/parent/message-check')).json(), { children: [], model: { state: 'off' } });
+    assert.deepEqual((await f.req(f.parent, '/api/parent/message-check')).json(), { children: [], model: { state: 'off' }, seen: { count: 0, at: null } });
     for (const [method, url, body] of [['GET', '/api/parent/message-check', undefined], ['PUT', `/api/parent/message-check/${f.a.childId}`, { enabled: true }],
-      ['POST', `/api/parent/alerts/${f.a.childId}/feedback`, { answer: 'none' }], ['GET', '/api/parent/message-check/report', undefined],
+      ['POST', `/api/parent/alerts/${f.a.childId}/feedback`, { answer: 'none' }], ['GET', '/api/parent/message-check/report', undefined], ['POST', '/api/parent/message-check/try', {}],
       ['POST', `/api/groups/${encodeURIComponent(granted)}/messages/X/missed`, { answer: 'insult' }]] as const)
       assert.equal((await f.req(child, url, method, body)).statusCode, 403, url);
     assert.equal((await f.req(other, `/api/parent/message-check/${f.a.childId}`, 'PUT', { enabled: true })).statusCode, 404);
@@ -113,6 +113,30 @@ test('history and old messages are not read; work waits while the model is not r
     assert.equal(f.store.safetyModelQueue.refresh(), 1, 'kept for another try');
     f.store.run('UPDATE safety_model_queue SET next_at=0'); await f.settle();
     assert.deepEqual((await f.alerts()).map(a => a.messageId), ['W']);
+  } finally { await f.close(); }
+});
+
+test('the parent sees how much was read, and can check now without a message, an alert or a count', async () => {
+  const f = await checked(false);
+  try {
+    const attempt = () => f.req(f.parent, '/api/parent/message-check/try', 'POST', {});
+    assert.equal((await attempt()).json().error, 'CHECK_NOT_READY');
+    await f.set(true);
+    const seen = async () => (await f.req(f.parent, '/api/parent/message-check')).json().seen;
+    assert.deepEqual(await seen(), { count: 0, at: null });
+    const from = Date.now();
+    await f.incoming(granted, 'hello'); await f.incoming(ungranted, 'hello'); await f.settle();
+    const { count, at } = await seen(); assert.equal(count, 1); assert.ok(at >= from && at <= Date.now());
+    assert.deepEqual((await f.req(f.session(f.b.parentId), '/api/parent/message-check')).json().seen, { count: 0, at: null });
+    const calm = (await attempt()).json(); // The stand-in knows only its marker words.
+    assert.deepEqual([calm.text, calm.told], [EXAMPLE.line.text, false]);
+    f.model.read = async input => { assert.deepEqual(input, EXAMPLE); return logit(10, 3); };
+    const { label, told, ms } = (await attempt()).json(); assert.deepEqual([label, told, Number.isInteger(ms)], ['threat', true, true]);
+    f.model.read = async () => { throw new ModelUnavailable('check'); };
+    assert.equal((await attempt()).json().error, 'CHECK_FAILED');
+    assert.equal((await seen()).count, 1); assert.equal((await f.alerts()).length, 0);
+    for (let i = 0; i < 7; i++) await attempt();
+    assert.equal((await attempt()).json().error, 'CHECK_WAIT');
   } finally { await f.close(); }
 });
 

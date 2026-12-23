@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { browserApp, skip } from './helpers/browser-app.ts';
 import { ModelManager, ModelUnavailable, type ModelStatus } from '../src/safety/model/manager.ts';
-import { PACKS } from '../src/safety/model/packs.ts';
+import { EXAMPLE, PACKS } from '../src/safety/model/packs.ts';
 
 const group = '120363003@g.us', real = process.env.YAHAD_MODEL_FILES, shots = process.env.YAHAD_SHOTS;
 class StandIn extends ModelManager {
@@ -19,6 +19,7 @@ class StandIn extends ModelManager {
   override async close() {}
   override async read({ line }: Parameters<ModelManager['read']>[0]) {
     if (this.state.state !== 'ready') throw new ModelUnavailable('check');
+    if (line.text === EXAMPLE.line.text) return [0.0001, 0, 0, 0.9999, 0, 0];
     return line.text.includes('לא מדבר איתו') ? [0.0001, 0, 0.9999, 0, 0, 0] : [0.9999, 0.0001, 0, 0, 0, 0];
   }
 }
@@ -41,12 +42,22 @@ test('a parent turns the check on, sees what is wrong or that it works, and answ
     model.next = { state: 'ready', pack: 'medium' };
     await card.getByRole('button', { name: 'ניסיון נוסף' }).click();
   }
-  await card.getByText('הבדיקה פועלת ומותאמת למחשב שלך.').waitFor({ timeout: 60_000 }); await card.scrollIntoViewIfNeeded(); await shot('on');
+  await card.getByText('הבדיקה פועלת.').waitFor({ timeout: 60_000 }); await card.scrollIntoViewIfNeeded(); await shot('on');
+  await card.getByText('עוד לא נבדקו הודעות.', { exact: false }).waitFor();
+  await card.getByRole('button', { name: 'בדיקה עכשיו' }).click();
+  await card.getByText('זוהה בתור איום או סחיטה', { exact: false }).waitFor({ timeout: 60_000 }); await shot('tried');
   let at = Date.now();
   const say = (sender: string, text: string) => app!.service.ingest(app!.family.familyId, { id: 'SYN' + Math.random().toString(36).slice(2), groupId: group, sender, fromMe: false, time: ++at, kind: 'text', text });
   await say('נועה', 'מי בא היום לכדורגל אחרי הצהריים?');
   await say('איתי', 'אני בא, רק אסיים שיעורים');
   await say('נועה', 'רק שיובל לא יבוא. מהיום אף אחד לא מדבר איתו, תעבירו לכולם');
+  // The settings lead to it, and no longer to an AI that nothing uses yet.
+  await page.goto(`${app!.origin}/#/settings`);
+  await page.getByRole('link', { name: 'בדיקת הודעות' }).click();
+  await page.getByText('נבדקו 3 הודעות', { exact: false }).waitFor({ timeout: 40_000 }); await shot('settings');
+  assert.equal(await page.getByRole('link', { name: 'בדיקה נוספת עם AI' }).count(), 0);
+  await page.locator('.settings-page .settings-rows a').first().click(); await toggle.waitFor();
+  assert.match(page.url(), /#\/child\/.+\/account$/);
   await page.goto(`${app!.origin}/#/alerts`);
   const row = page.locator('.alert-row'); await row.waitFor({ timeout: 30_000 }); await shot('alerts');
   assert.equal(await row.count(), 1);

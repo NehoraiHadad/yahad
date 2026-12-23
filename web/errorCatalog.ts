@@ -120,6 +120,9 @@ export const errorCatalog: Record<string, CatalogEntry> = {
   // The message check's report
   REPORT_CHANGED: { category: 'TRANSIENT', retry: true, text: 'הדוח השתנה בזמן שהמסך היה פתוח, ולכן לא נשלח. הנה הנוסח המעודכן.' },
   REPORT_NOT_SENT: { category: 'TRANSIENT', retry: true, text: 'הדוח לא נשלח. בדקו שיש אינטרנט ונסו שוב. אם יש סינון, ייתכן שהוא חוסם את yahad-reports.nehoraihadad.com.' },
+  CHECK_NOT_READY: { category: 'TRANSIENT', retry: true, text: 'הבדיקה עוד לא מוכנה במחשב שבבית. נסו שוב בעוד כמה דקות.' },
+  CHECK_FAILED: { category: 'TRANSIENT', retry: true, text: 'המודל לא ענה. ייתכן שהמחשב שבבית עמוס כרגע. נסו שוב בעוד דקה.' },
+  CHECK_WAIT: { category: 'TRANSIENT', retry: true, text: 'כבר נעשו כמה ניסיונות בדקה האחרונה. נסו שוב בעוד דקה.' },
   REPORT_WAIT: { category: 'TRANSIENT', retry: true, text: 'כבר נשלחו כמה דוחות בשעה האחרונה. אפשר לשלוח שוב מאוחר יותר.' },
 
   // Messages
