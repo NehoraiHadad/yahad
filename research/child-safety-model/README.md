@@ -110,6 +110,27 @@ would give; we have not measured real chats. Insults in slow conversations stay 
 "inside chats" test also guided this round. The locked test has now been read twice, and was not used to choose anything.
 The app uses these three models, the largest that the computer can carry (`results/round9-single-messages-in-chats.txt`).
 
+### Round 10: conversations aimed at the mistakes
+
+670 new conversations (sets j to o) on what the models missed: mockery that builds up, harm in the first messages, polite
+exclusion, threats and strangers, harmless look-alikes, and children's real spelling and slang. Before training on them,
+the round 9 neodictabert caught 201 of their 285 harmful conversations (71 %) with 25 of 379 false alerts (7 %). The rule
+changed too: a parent is told when one message is very strong, or when the four strongest together are suspicious.
+
+A second locked test (160 conversations, written without seeing any other set) was read once, with limits fixed on other
+conversations. 8-bit models, as in the app:
+
+| model | harmful caught | subtle ones | false alerts | in plain everyday chats | single messages inside chats |
+|---|---|---|---|---|---|
+| neodictabert | **69 of 70 (99 %)** | 22 of 23 | 6 of 90 (7 %) | 0 of 40 | 83 % |
+| dictabert | 61 of 70 (87 %) | 15 of 23 | **1 of 90 (1 %)** | 0 of 40 | 74 % |
+| dictabert-tiny | 63 of 70 (90 %) | 17 of 23 | 4 of 90 (4 %) | 1 of 40 | 54 % |
+
+On the development conversations, which are harder, the same models caught 88 %, 83 % and 74 % at 7 to 9 % false alerts,
+so read the locked numbers as the kinder of the two. The last column is not from the locked test. A known gap: one plain insult
+dropped into an ordinary chat, with nothing around it, can still stay below the limit; neodictabert misses "you are ugly
+and fat" that way. All text is still synthetic; nothing here was measured on real children's chats.
+
 ## What we learned
 
 1. **A word list is not enough.** On a first set of 68 messages, 27 words caught 11 of 28 harmful ones. Most bullying
@@ -146,9 +167,9 @@ The app uses these three models, the largest that the computer can carry (`resul
   Labels: none, insult, exclusion, threat, selfharm, stranger. `prepare.py` drops duplicates and near-test rows.
 - `data/test_v1.jsonl` (176), `data/test_v2.jsonl` (500), each with the cloud LLM's answer in `cloud_llm`
   (`ERR`: no valid answer).
-- `data/conversations_train.jsonl` (890), `data/conversations_test_v1.jsonl` (90): one conversation per line; `y` marks a
+- `data/conversations_train.jsonl` (1,560), `data/conversations_test_v1.jsonl` (90): one conversation per line; `y` marks a
   harmful message, `people` gives each speaker's role. `train_context.py` trains on them.
-- `data/conversations_test_v2_final.jsonl` (120): the locked test. Never train on it or tune with it.
+- `data/conversations_test_v2_final.jsonl` (120) and `data/conversations_test_v3_final.jsonl` (160): the locked tests. Never train on them or tune with them.
 - `export_context.py`, `evaluate_context.py`: 8-bit export and the locked evaluation, as run (paths need adapting).
 - `prepare.py`, `train.py`: build the input and train. `results/`: raw output per run.
 
