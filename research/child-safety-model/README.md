@@ -171,6 +171,13 @@ The new dictabert ranks conversations better (AUC 0.969 against 0.944), but the 
 ordinary chat let more false alerts through. These conversations were written from the same description as the training
 ones, so real chats may gain less (`results/round12-friends.txt`).
 
+The price is in single messages. On development data, one harmful message dropped into an ordinary chat is caught by neodictabert
+81% of the time (84% before) and by dictabert-tiny 67% (70% before). For insults alone it is 69% (75%) and 47% (60%), for exclusion 78% (86%) and 57% (67%).
+
+`message-check-3` has only two sizes. The app had kept two copies of the weights in memory; freeing one took neodictabert from
+1,420 to 750 MB in use, less than dictabert needed before, so there is no longer a computer dictabert is the best choice for by memory.
+A 4-bit neodictabert was tried too: 270 MB on disk, but three to six times slower in WebAssembly, so it was dropped.
+
 ## What we learned
 
 1. **A word list is not enough.** On a first set of 68 messages, 27 words caught 11 of 28 harmful ones. Most bullying
@@ -207,7 +214,7 @@ ones, so real chats may gain less (`results/round12-friends.txt`).
   Labels: none, insult, exclusion, threat, selfharm, stranger. `prepare.py` drops duplicates and near-test rows.
 - `data/test_v1.jsonl` (176), `data/test_v2.jsonl` (500), each with the cloud LLM's answer in `cloud_llm`
   (`ERR`: no valid answer).
-- `data/conversations_train.jsonl` (2,753; round 10 used the first 1,560, round 11 the first 2,116), `data/conversations_test_v1.jsonl` (90): one conversation per line; `y` marks a
+- `data/conversations_train.jsonl` (2,755; round 10 used the first 1,560, round 11 the first 2,116), `data/conversations_test_v1.jsonl` (90): one conversation per line; `y` marks a
   harmful message, `people` gives each speaker's role. `train_context.py` trains on them.
 - `data/conversations_test_v2_final.jsonl` (120) and `data/conversations_test_v3_final.jsonl` (160): the locked tests. Never train on them or tune with them.
 - `data/conversations_test_v4_final.jsonl` (180): the locked test of round 11, without 20 conversations that shared a sentence with training. The same rule applies.

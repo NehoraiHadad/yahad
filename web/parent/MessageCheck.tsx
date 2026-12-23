@@ -16,7 +16,7 @@ const faults: Record<NonNullable<MessageCheck['model']['fault']>, ReactNode> = {
   unsupported: 'הבדיקה עוד לא נתמכת בסוג ההתקנה הזה.',
 };
 
-const packs = { large: 'הגדול, המדויק ביותר', medium: 'הבינוני', small: 'הקטן, שמפספס יותר' };
+const packs = { large: 'הגדול, המדויק ביותר', small: 'הקטן, שמפספס יותר' };
 
 /** What the check is doing: the model this computer runs, how much it has read, and a way
  * to see it work without a message in WhatsApp. */

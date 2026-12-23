@@ -6,7 +6,7 @@ import { open } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { reading, type ModelInput } from './input.js';
-import { CHECKS, PACKS, RUNTIME, SOURCE, type Pack, type PackFile, type PackName } from './packs.js';
+import { CHECKS, MODELS, PACKS, RUNTIME, SOURCE, type Pack, type PackFile, type PackName } from './packs.js';
 
 export type ModelState = 'off' | 'downloading' | 'checking' | 'ready' | 'failed';
 /** `offline`: no internet at all. `blocked`: the internet works, but something (usually home
@@ -34,7 +34,7 @@ export interface ModelOptions {
 const defaults: ModelOptions = {
   packs: PACKS, runtime: RUNTIME, source: SOURCE, fetch: (...args) => fetch(...args),
   online: () => lookup('web.whatsapp.com').then(() => true, () => false), memory: () => process.availableMemory(),
-  checks: CHECKS, slowMs: 4_000, idleMs: 10 * 60_000, answerMs: 60_000, stallMs: 60_000,
+  checks: CHECKS, slowMs: 6_000, idleMs: 10 * 60_000, answerMs: 180_000, stallMs: 60_000,
 };
 
 /** The one local model of this server: fetched when a parent first turns the check on,
@@ -84,7 +84,7 @@ export class ModelManager {
       const median = await this.check(name).catch(() => undefined);
       if (this.closed) return;
       if (median !== undefined && (median <= this.options.slowMs || name === 'small')) {
-        writeFileSync(join(this.dir, 'chosen'), name, { mode: 0o600 });
+        writeFileSync(join(this.dir, 'chosen'), `${MODELS} ${name}`, { mode: 0o600 });
         this.tidy(name);
         this.set({ state: 'ready', pack: name });
         this.rest();
@@ -96,12 +96,14 @@ export class ModelManager {
     throw new ModelUnavailable(fault);
   }
   private remembered() {
-    try { return readFileSync(join(this.dir, 'chosen'), 'utf8').trim(); } catch { return; }
+    // A choice made for older models says nothing about these.
+    try { const [models, name] = readFileSync(join(this.dir, 'chosen'), 'utf8').trim().split(' '); return models === MODELS ? name : undefined; } catch { return; }
   }
-  /** The other models' files are not kept: they are large and can be fetched again. */
+  /** The other models' files are not kept: they are large and can be fetched again.
+   * `medium` was a size until message-check-2. */
   private tidy(keep: PackName) {
     for (const entry of readdirSync(this.dir)) {
-      if (entry.endsWith('.part') || (entry in this.options.packs && entry !== keep)) rmSync(join(this.dir, entry), { recursive: true, force: true });
+      if (entry.endsWith('.part') || ((entry in this.options.packs || entry === 'medium') && entry !== keep)) rmSync(join(this.dir, entry), { recursive: true, force: true });
     }
   }
   private files(name: PackName) {

@@ -13,7 +13,7 @@ const group = '120363003@g.us', real = process.env.YAHAD_MODEL_FILES, shots = pr
 class StandIn extends ModelManager {
   state: ModelStatus = { state: 'off' }; next: ModelStatus = { state: 'failed', fault: 'blocked' };
   override get status() { return this.state; }
-  override get pack() { return PACKS.medium; }
+  override get pack() { return PACKS.small; }
   override async prepare() { this.state = this.next; this.onChange?.(); }
   override release() { this.state = { state: 'off' }; }
   override async close() {}
@@ -39,7 +39,7 @@ test('a parent turns the check on, sees what is wrong or that it works, and answ
   await toggle.click();
   if (model instanceof StandIn) {
     await card.getByText('huggingface.co', { exact: false }).waitFor(); await shot('failed');
-    model.next = { state: 'ready', pack: 'medium' };
+    model.next = { state: 'ready', pack: 'small' };
     await card.getByRole('button', { name: 'ניסיון נוסף' }).click();
   }
   await card.getByText('הבדיקה פועלת.').waitFor({ timeout: 60_000 }); await card.scrollIntoViewIfNeeded(); await shot('on');
