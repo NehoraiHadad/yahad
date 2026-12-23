@@ -25,7 +25,7 @@ class StandIn extends ModelManager {
 const dir = mkdtempSync(join(tmpdir(), 'yahad-model-'));
 const model = real ? new ModelManager(dir, { fetch: (async (url: string) => new Response(new Uint8Array(readFileSync(join(real, url.split('/').at(-1)!))))) as typeof fetch }) : new StandIn(dir);
 let app: Awaited<ReturnType<typeof browserApp>> | undefined;
-before(async () => { if (!skip) app = await browserApp(group, model); });
+before(async () => { if (!skip) app = await browserApp(group, undefined, model); });
 after(async () => { await app?.close(); rmSync(dir, { recursive: true, force: true }); });
 
 test('a parent turns the check on, sees what is wrong or that it works, and answers an alert', { skip }, async () => {

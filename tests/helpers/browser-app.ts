@@ -16,7 +16,7 @@ const executablePath = [process.env.CHROMIUM_PATH, '/opt/pw-browsers/chromium', 
 export const skip = executablePath ? false : 'no Chromium (set CHROMIUM_PATH)';
 export type TestPage = Page & { errors: string[] };
 
-export async function browserApp(group: string, model?: ModelManager) {
+export async function browserApp(group: string, ai?: import('../../src/ai/service.ts').AiOptions, model?: ModelManager) {
   const dir = mkdtempSync(join(tmpdir(), 'yahad-browser-')), dist = join(dir, 'dist');
   await build({ configFile: 'vite.config.ts', logLevel: 'silent', build: { outDir: dist, emptyOutDir: true } });
   // The server fixes its accepted origin at creation, so the port is chosen first.
@@ -24,7 +24,7 @@ export async function browserApp(group: string, model?: ModelManager) {
   const origin = `http://127.0.0.1:${port}`;
   const config: Config = { dataDir: join(dir, 'data'), masterKey: randomBytes(32), connector: 'mock', realAllowed: false, host: '127.0.0.1', port,
     origin, secureCookie: false, maxMedia: 16 * 1024 ** 2, maxStorage: 64 * 1024 ** 2, childIdleMs: 900000, sessionMs: 3600000 };
-  const { app, store, service } = await createApp(config, { staticRoot: dist, model });
+  const { app, store, service } = await createApp(config, { staticRoot: dist, ai, model });
   const password = randomBytes(24).toString('hex');
   const family = await store.createFamily('Synthetic', { name: 'synthetic-parent', password }, { name: 'synthetic-child', password });
   await service.connect(family.familyId);
