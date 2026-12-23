@@ -42,6 +42,7 @@ import { registerSafetyRoutes } from './safety/routes.js';
 import { registerSharingRoutes, requireSharing } from './sharing/routes.js';
 import { sharingAllows } from './sharing/settings.js';
 import { AiConnections, type AiOptions } from './ai/service.js';
+import { registerNewsRoutes } from './news.js';
 import { registerAiRoutes } from './ai/routes.js';
 import { SafetyWorker } from './safety/worker.js';
 import { WordListDetector } from './safety/lexicon.js';
@@ -1309,8 +1310,9 @@ export async function createApp(
   registerFamilyRoutes(routeContext);
   const model = options.model ?? new ModelManager(resolve(config.dataDir, 'models'));
   const modelWorker = new ModelWorker(store, store.safety, store.safetyModelQueue, model, f => service.notify(f, undefined, 'alerts'));
-  registerSafetyRoutes(routeContext, { status: () => model.status, sync: () => modelWorker.sync(), score: (f, m) => modelWorker.score(f, m), example: () => modelWorker.example(), send: options.reports });
+  registerSafetyRoutes(routeContext, { status: () => model.status, sync: () => modelWorker.sync(), score: (f, m) => modelWorker.score(f, m), example: text => modelWorker.example(text), send: options.reports });
   registerSharingRoutes(routeContext);
+  registerNewsRoutes(routeContext);
   registerAiRoutes(routeContext, ai);
   // Word alerts run beside delivery, never in front of it (src/safety).
   const safetyWorker = new SafetyWorker(store, store.safety, store.safetyQueue, [new WordListDetector()],

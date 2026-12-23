@@ -56,8 +56,9 @@ test('a parent turns the check on, sees what is wrong or that it works, and answ
   await page.getByRole('link', { name: 'בדיקת הודעות' }).click();
   await page.getByText('נבדקו 3 הודעות', { exact: false }).waitFor({ timeout: 40_000 }); await shot('settings');
   assert.equal(await page.getByRole('link', { name: 'בדיקה נוספת עם AI' }).count(), 0);
-  await page.locator('.settings-page .settings-rows a').first().click(); await toggle.waitFor();
-  assert.match(page.url(), /#\/child\/.+\/account$/);
+  const own = page.getByLabel('ניסיון: כתבו הודעה ובדקו'); await own.fill('מחר יש חוג בארבע');
+  await page.getByRole('button', { name: 'בדיקת ההודעה' }).click(); await page.getByText('לא הייתה מגיעה התראה').waitFor({ timeout: 60_000 });
+  const here = page.locator('.settings-page').getByRole('switch'); assert.equal(await here.getAttribute('aria-checked'), 'true');
   await page.goto(`${app!.origin}/#/alerts`);
   const row = page.locator('.alert-row'); await row.waitFor({ timeout: 30_000 }); await shot('alerts');
   assert.equal(await row.count(), 1);

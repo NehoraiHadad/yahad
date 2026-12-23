@@ -14,7 +14,7 @@ const childName = (data: FamilyOverview | null, id: string) => data?.children.fi
 export const worries: Record<WorryLabel, string> = {
   insult: 'אולי עלבון', exclusion: 'אולי חרם או הדרה', threat: 'אולי איום', selfharm: 'אולי מצוקה', stranger: 'אולי פנייה חשודה',
 };
-export function alertTitle(alert: AlertItem, name: string) {
+export function alertTitle(alert: Pick<AlertItem, 'kind' | 'label'>, name: string) {
   if (alert.kind === 'model') return `${worries[alert.label ?? 'insult'] ?? 'כדאי לבדוק'}, אצל ${name}`;
   return alert.kind === 'word' ? `מילה במעקב אצל ${name}` : `שיתוף הודעה מ${name}`;
 }

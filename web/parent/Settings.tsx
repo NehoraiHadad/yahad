@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { Activity, ArrowLeft, ChevronRight, Database, Download, Home as HomeIcon, Info, KeyRound, LogOut, MessageCircle, Moon, ShieldCheck, Sparkles, Trash2, Wifi } from 'lucide-react';
+import { Activity, ArrowLeft, ChevronRight, Database, Download, Home as HomeIcon, Info, KeyRound, LogOut, MessageCircle, Moon, Lightbulb, ShieldCheck, Sparkles, Trash2, Wifi } from 'lucide-react';
 import type { Me } from '../app/types';
 import type { ActionOutcome } from '../childManagementState';
 import { DiagnosticsPanel } from '../DiagnosticsPanel';
@@ -10,6 +10,7 @@ import { UpdatesPanel } from '../UpdatesPanel';
 import { WahaUpgrade } from '../WahaUpgrade';
 import { AiSettings } from './AiSettings';
 import { readAi } from './familyApi';
+import { Features } from './Features';
 import { MessageCheckSettings } from './MessageCheck';
 import { ConnectionCard, connectionHealthy, connectionLabel } from './ConnectionCard';
 import { DangerZone } from './DangerZone';
@@ -18,7 +19,7 @@ import { useStorage } from './Home';
 import { formatRoute, type ParentRoute, type SettingsSection } from './route';
 
 const titles: Record<SettingsSection, string> = {
-  connection: 'חיבור WhatsApp', storage: 'אחסון', updates: 'עדכונים', check: 'בדיקת הודעות', ai: 'בדיקה נוספת עם AI', appearance: 'מראה', account: 'החשבון שלי',
+  connection: 'חיבור WhatsApp', storage: 'אחסון', updates: 'עדכונים', check: 'בדיקת הודעות', features: 'מה אפשר לעשות ביחד', ai: 'בדיקה נוספת עם AI', appearance: 'מראה', account: 'החשבון שלי',
   address: 'כתובת למכשירים אחרים', diagnostics: 'מצב המערכת', about: 'מה חשוב לדעת', danger: 'מחיקה',
 };
 
@@ -48,6 +49,7 @@ export function SettingsScreen({ me, route, navigate, data, qr, busy, stale, fai
     { title: 'אישי', rows: [
       { id: 'account', icon: <KeyRound aria-hidden/>, hint: me.user.name },
       { id: 'appearance', icon: <Moon aria-hidden/>, hint: { system: 'לפי המכשיר', light: 'בהיר', dark: 'כהה' }[scheme.preference] },
+      { id: 'features', icon: <Lightbulb aria-hidden/> },
       { id: 'about', icon: <Info aria-hidden/> },
       { id: 'danger', icon: <Trash2 aria-hidden/>, tone: 'danger' },
     ] },
@@ -77,10 +79,8 @@ export function SettingsScreen({ me, route, navigate, data, qr, busy, stale, fai
     </>; break;
     case 'storage': body = <StorageCard/>; break;
     case 'updates': body = <UpdatesPanel />; break;
-    case 'check': body = <MessageCheckSettings children={data?.children ?? null} childLink={childId => {
-      const target: ParentRoute = { view: 'child', childId, tab: 'account' };
-      return { href: formatRoute(target), onClick: event => { event.preventDefault(); navigate(target); } };
-    }}/>; break;
+    case 'check': body = <MessageCheckSettings children={data?.children ?? null} disabled={busy || stale}/>; break;
+    case 'features': body = <Features children={data?.children ?? null} navigate={navigate}/>; break;
     case 'ai': body = <AiSettings/>; break;
     case 'address': body = <HomeAddress siteOrigin={me.siteOrigin} homeNetwork={me.homeNetwork} currentOrigin={location.origin} />; break;
     case 'diagnostics': body = <DiagnosticsPanel />; break;

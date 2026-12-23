@@ -27,7 +27,10 @@ export const readMessageCheck = () => api<MessageCheck>('/parent/message-check')
 export const saveMessageCheck = (childId: string, enabled: boolean) => api<MessageCheck>('/parent/message-check/' + encodeURIComponent(childId), 'PUT', { enabled });
 /** "Check now": the model reads a sentence that comes with Yahad, not a family message. */
 export type CheckTry = { text: string; label: WorryLabel; told: boolean; ms: number };
-export const tryMessageCheck = () => api<CheckTry>('/parent/message-check/try', 'POST', {});
+export const tryMessageCheck = (text?: string) => api<CheckTry>('/parent/message-check/try', 'POST', text ? { text } : {});
+/** Which "what's new" this parent was already shown (src/news.ts). */
+export const readNews = () => api<{ seen: number }>('/parent/news');
+export const saveNews = (seen: number) => api<{ seen: number }>('/parent/news', 'PUT', { seen });
 /** What was really there; `none`: nothing worth an alert. */
 export type Answer = WorryLabel | 'none';
 export const judgeAlert = (id: string, answer: Answer) => api<{ ok: true }>('/parent/alerts/' + encodeURIComponent(id) + '/feedback', 'POST', { answer });

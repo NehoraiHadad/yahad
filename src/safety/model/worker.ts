@@ -130,12 +130,13 @@ export class ModelWorker {
     try { return await Promise.race([this.model.read(this.input(f, m)).then(p => reading(p).score), late]); }
     catch { return null; } finally { clearTimeout(timer); }
   }
-  /** The parent's "check now": the example, read and judged as a real message would be. */
-  async example() {
+  /** The parent's "check now": the example, or a sentence they typed, judged as one real
+   * message would be. It is never stored or logged. */
+  async example(text = EXAMPLE.line.text) {
     const { pack } = this.model;
     if (!pack) throw new ModelUnavailable('check');
-    const from = performance.now(), { score, label } = reading(await this.model.read(EXAMPLE));
-    return { text: EXAMPLE.line.text, label, told: worrying([score], pack.limits), ms: Math.round(performance.now() - from) };
+    const from = performance.now(), { score, label } = reading(await this.model.read({ past: [], line: { ...EXAMPLE.line, text } }));
+    return { text, label, told: worrying([score], pack.limits), ms: Math.round(performance.now() - from) };
   }
   private async check(row: QueueRow) {
     const { familyId: f, groupId: g, messageId: id } = row, key = `${f}\n${g}`;

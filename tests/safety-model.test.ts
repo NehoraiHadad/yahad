@@ -10,6 +10,7 @@ import { encodeInput, reading, worrying, type ModelInput } from '../src/safety/m
 import { CHECKS, EXAMPLE, PACKS, RUNTIME, type Pack } from '../src/safety/model/packs.js';
 import { readReport } from '../src/safety/report-format.js';
 import { REPORT_URL } from '../src/safety/report.js';
+import { demoScenes } from '../web/parent/demoScenes.js';
 import { Tokenizer } from '../src/safety/model/tokenizer.js';
 import { ModelWorker, modelInput } from '../src/safety/model/worker.js';
 
@@ -130,12 +131,15 @@ test('the parent sees how much was read, and can check now without a message, an
     assert.deepEqual((await f.req(f.session(f.b.parentId), '/api/parent/message-check')).json().seen, { count: 0, at: null });
     const calm = (await attempt()).json(); // The stand-in knows only its marker words.
     assert.deepEqual([calm.text, calm.told], [EXAMPLE.line.text, false]);
+    const own = (text: string) => f.req(f.parent, '/api/parent/message-check/try', 'POST', { text });
+    const typed = (await own(` STRONG ${SECRET} `)).json(); assert.deepEqual([typed.text, typed.label, typed.told], [`STRONG ${SECRET}`, 'exclusion', true]);
+    for (const bad of ['', '  ', 'x'.repeat(501)]) assert.equal((await own(bad)).statusCode, 400);
     f.model.read = async input => { assert.deepEqual(input, EXAMPLE); return logit(10, 3); };
     const { label, told, ms } = (await attempt()).json(); assert.deepEqual([label, told, Number.isInteger(ms)], ['threat', true, true]);
     f.model.read = async () => { throw new ModelUnavailable('check'); };
     assert.equal((await attempt()).json().error, 'CHECK_FAILED');
     assert.equal((await seen()).count, 1); assert.equal((await f.alerts()).length, 0);
-    for (let i = 0; i < 7; i++) await attempt();
+    for (let i = 0; i < 6; i++) await attempt();
     assert.equal((await attempt()).json().error, 'CHECK_WAIT');
   } finally { await f.close(); }
 });
@@ -276,4 +280,23 @@ test('the real models load here and read known sentences', { skip: real ? false 
       assert.ok(reading(p).score > 0); }
     finally { await model.close(); rmSync(dir, { recursive: true, force: true }); }
   }
+});
+
+test('the demonstration shows what the published models really do', { skip: real ? false : 'set YAHAD_MODEL_FILES', timeout: 170_000 }, async () => {
+  const answer = async (url: string) => new Response(new Uint8Array(readFileSync(join(real!, url.split('/').at(-1)!))));
+  await Promise.all((['large', 'medium', 'small'] as const).map(async size => {
+    const dir = mkdtempSync(join(tmpdir(), 'yahad-demo-')), model = new ModelManager(dir, { packs: { [size]: PACKS[size] } as typeof PACKS, memory: () => 8 * 1024 ** 3, slowMs: 60_000, fetch: answer as typeof fetch });
+    try {
+      await model.prepare(); assert.equal(model.status.state, 'ready', size);
+      for (const scene of demoScenes) {
+        const lines = scene.lines.map(({ who, text, own }) => ({ who: who === scene.lines[0].who ? 'A' : own ? 'B' : 'C', text, role: scene.id === 'stranger' && !own ? 'unknown' as const : 'child' as const }));
+        const scores: number[] = []; let told: string | null = null;
+        for (let i = 0; i < lines.length; i++) {
+          const { score, label } = reading(await model.read({ past: lines.slice(0, i), line: lines[i] })); scores.push(score);
+          if (!told && worrying(scores, PACKS[size].limits)) told = label;
+        }
+        assert.equal(told, scene.alert, `${size}: ${scene.id}`);
+      }
+    } finally { await model.close(); rmSync(dir, { recursive: true, force: true }); }
+  }));
 });

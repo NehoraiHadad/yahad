@@ -16,6 +16,7 @@ import { readSafety, type Safety } from './familyApi';
 import { HomeScreen } from './Home';
 import { formatRoute, useParentRoute, type ParentRoute } from './route';
 import { SettingsScreen } from './Settings';
+import { NewsSheet } from './NewsSheet';
 
 /** Word alerts for the family: `safety` is null until it was read; `failed` says the last read did not work. */
 export type FamilyFeatures = { safety: Safety | null; failed: boolean; refresh: () => void; setUnread: (n: number) => void };
@@ -210,6 +211,7 @@ export function Parent({
         if (id) { setCreatedChild(id); navigate({ view: 'child', childId: id, tab: 'chats' }); }
         void load();
       }} onClose={() => { setAddingChild(false); setOverviewStale(true); void load(); }} />}
+      <NewsSheet navigate={navigate} ready={!!data && familyProgress(data).completed === 3 && !addingChild && !settings}/>
       {settings && (
         <AccountSettings
           children={data?.children}
