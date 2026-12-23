@@ -117,6 +117,11 @@ export const errorCatalog: Record<string, CatalogEntry> = {
   SHARING_OFF: { category: 'USER_ACTION', retry: false, text: 'ההורה כיבה את האפשרות הזאת בהגדרות של החשבון שלך.',
     parent: 'האפשרות הזאת כבויה לילד או לילדה בהגדרות "מה אחרים רואים".' },
 
+  // The message check's report
+  REPORT_CHANGED: { category: 'TRANSIENT', retry: true, text: 'הדוח השתנה בזמן שהמסך היה פתוח, ולכן לא נשלח. הנה הנוסח המעודכן.' },
+  REPORT_NOT_SENT: { category: 'TRANSIENT', retry: true, text: 'הדוח לא נשלח. בדקו שיש אינטרנט ונסו שוב. אם יש סינון, ייתכן שהוא חוסם את yahad-reports.nehoraihadad.com.' },
+  REPORT_WAIT: { category: 'TRANSIENT', retry: true, text: 'כבר נשלחו כמה דוחות בשעה האחרונה. אפשר לשלוח שוב מאוחר יותר.' },
+
   // Messages
   SEND_RATE_LIMIT: { category: 'TRANSIENT', retry: true,
     text: 'נשלחו או שונו הרבה הודעות בדקה האחרונה, והפעולה הזאת לא בוצעה. חכו דקה ונסו שוב.' },

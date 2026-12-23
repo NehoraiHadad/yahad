@@ -5,7 +5,8 @@ import { parseWord } from './lexicon.js';
 import type { StoredMessage } from '../connectors/types.js';
 import type { ModelStatus } from './model/manager.js';
 import { LABELS, type Label } from './model/input.js';
-import { report } from './report.js';
+import { report, sendReport } from './report.js';
+import { REPORT_BYTES } from './report-format.js';
 import { FINDING_KINDS, SAFETY_LIMITS, type FindingKind } from './types.js';
 
 export const wordsSchema = z.array(z.string().max(400)).max(SAFETY_LIMITS.words).transform((words, ctx) => {
@@ -22,7 +23,8 @@ const PAGE = 30;
 
 /** Parent: settings, inbox and read state. Child: "show my parent" only. A child's routes
  * never return words or findings; `/api/me` tells a child only whether alerts are on. */
-export function registerSafetyRoutes(ctx: RouteContext, model: { status: () => ModelStatus; sync: () => void; score: (f: string, m: StoredMessage) => Promise<number | null> }) {
+export function registerSafetyRoutes(ctx: RouteContext, model: { status: () => ModelStatus; sync: () => void; score: (f: string, m: StoredMessage) => Promise<number | null>; send?: typeof fetch }) {
+  const reports = new RateWindows([[5, 3600_000]], 'REPORT_WAIT');
   const { app, store, service } = ctx;
   const shows = new RateWindows([[30, 60_000]], 'SEND_RATE_LIMIT');
   const child = (f: string, c: string) => {
@@ -89,10 +91,21 @@ export function registerSafetyRoutes(ctx: RouteContext, model: { status: () => M
     store.safety.putMissed(f, g, m.id, m.time, { answer: answer as Label, score, also });
     return { ok: true };
   });
-  // Shown to the parent word for word; the server itself never sends it anywhere.
+  // Shown to the parent word for word. It leaves the home only when the parent presses send,
+  // and only if it is still exactly the text they saw.
   app.get('/api/parent/message-check/report', async req => {
     ctx.parent(req.session);
     return report(store, req.session.user.familyId, model.status().pack);
+  });
+  app.post('/api/parent/message-check/report', async req => {
+    ctx.parent(req.session);
+    const f = req.session.user.familyId, at = Date.now();
+    const { text } = z.object({ text: z.string().max(REPORT_BYTES) }).strict().parse(req.body);
+    if (report(store, f, model.status().pack, at).text !== text) throw new AppError(409, 'REPORT_CHANGED');
+    reports.take(f);
+    if (!await sendReport(text, model.send)) throw new AppError(502, 'REPORT_NOT_SENT');
+    store.safety.reported(f, at);
+    return { ok: true };
   });
 
   app.get<{ Querystring: { cursor?: string; kind?: string } }>('/api/parent/alerts', async req => {

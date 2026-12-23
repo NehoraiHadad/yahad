@@ -50,6 +50,9 @@ export function initializeSafety(store: Store) {
     PRIMARY KEY(family_id,group_id,message_id),
     FOREIGN KEY(family_id,group_id,message_id) REFERENCES messages(family_id,group_id,id) ON DELETE CASCADE
   );
+  CREATE TABLE IF NOT EXISTS safety_reported (
+    family_id TEXT PRIMARY KEY REFERENCES families(id) ON DELETE CASCADE, at INTEGER NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS safety_checked (
     family_id TEXT NOT NULL REFERENCES families(id) ON DELETE CASCADE, day INTEGER NOT NULL, count INTEGER NOT NULL,
     PRIMARY KEY(family_id,day)
@@ -178,6 +181,12 @@ export class SafetyFindings {
     const day = Math.floor(now / DAY);
     this.store.run('INSERT INTO safety_checked VALUES(?,?,1) ON CONFLICT(family_id,day) DO UPDATE SET count=count+1', f, day);
     this.store.run('DELETE FROM safety_checked WHERE family_id=? AND day<?', f, day - 60);
+  }
+  /** When the parent last sent a report: the next one starts there, so nothing counts twice. */
+  reportedAt(f: string) { return Number(this.store.one('SELECT at FROM safety_reported WHERE family_id=?', f)?.at || 0); }
+  reported(f: string, at: number) {
+    this.store.run('INSERT INTO safety_reported VALUES(?,?) ON CONFLICT(family_id) DO UPDATE SET at=excluded.at', f, at);
+    this.store.run('DELETE FROM safety_checked WHERE family_id=?', f);
   }
   checkedSince(f: string, from: number) {
     return Number(this.store.one('SELECT sum(count) AS n FROM safety_checked WHERE family_id=? AND day>=?', f, Math.floor(from / DAY))?.n || 0);

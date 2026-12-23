@@ -53,6 +53,7 @@ export function MessageCheckCard({ child, disabled }: { child: { id: string; nam
           {on && <Button variant="quiet" onClick={() => setReporting(true)}>עזרה בשיפור הבדיקה</Button>}
           {!on && <p className="t-small t-muted">בהפעלה הראשונה השרת מוריד עד 385MB מ־Hugging Face.</p>}
         </div>}
+    {/* Outside the card: its margins would reach into the sheet. */}
     <ReportSheet open={reporting} onClose={() => setReporting(false)}/>
   </section>;
 }

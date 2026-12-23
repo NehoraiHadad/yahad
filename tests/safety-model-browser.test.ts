@@ -22,10 +22,11 @@ class StandIn extends ModelManager {
     return line.text.includes('לא מדבר איתו') ? [0.0001, 0, 0.9999, 0, 0, 0] : [0.9999, 0.0001, 0, 0, 0, 0];
   }
 }
+const sent: string[] = [];
 const dir = mkdtempSync(join(tmpdir(), 'yahad-model-'));
 const model = real ? new ModelManager(dir, { fetch: (async (url: string) => new Response(new Uint8Array(readFileSync(join(real, url.split('/').at(-1)!))))) as typeof fetch }) : new StandIn(dir);
 let app: Awaited<ReturnType<typeof browserApp>> | undefined;
-before(async () => { if (!skip) app = await browserApp(group, undefined, model); });
+before(async () => { if (!skip) app = await browserApp(group, undefined, model, (async (_: string, init: RequestInit) => { sent.push(String(init.body)); return new Response(null, { status: 204 }); }) as typeof fetch); });
 after(async () => { await app?.close(); rmSync(dir, { recursive: true, force: true }); });
 
 test('a parent turns the check on, sees what is wrong or that it works, and answers an alert', { skip }, async () => {
@@ -68,9 +69,9 @@ test('a parent turns the check on, sees what is wrong or that it works, and answ
   const report = page.locator('.message-report'); await report.waitFor(); await shot('report');
   assert.equal((await page.locator('dialog[open] .y-modal__panel').boundingBox())!.x, 0, 'the sheet fills the screen');
   assert.match(await report.innerText(), /told=exclusion parent=insult[\s\S]*told=none parent=selfharm/);
-  const link = new URL((await page.getByRole('link', { name: 'פתיחה ב־GitHub' }).getAttribute('href'))!);
-  assert.equal(link.origin + link.pathname, 'https://github.com/NehoraiHadad/yahad/issues/new');
-  assert.ok(link.searchParams.get('body')!.includes((await report.innerText()).trim()));
+  const shown = (await report.innerText()).trim();
+  await page.getByRole('button', { name: 'שליחה' }).click(); await page.getByText('הדוח נשלח. תודה!').waitFor();
+  assert.deepEqual(sent, [shown]);
   assert.deepEqual(page.errors, []);
   await page.context().close();
 });

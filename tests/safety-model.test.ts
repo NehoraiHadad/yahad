@@ -8,6 +8,8 @@ import { familyFixture, granted, shared, ungranted } from './helpers/family-fixt
 import { ModelManager, ModelUnavailable, type ModelStatus } from '../src/safety/model/manager.js';
 import { encodeInput, reading, worrying, type ModelInput } from '../src/safety/model/input.js';
 import { CHECKS, PACKS, RUNTIME, type Pack } from '../src/safety/model/packs.js';
+import { readReport } from '../src/safety/report-format.js';
+import { REPORT_URL } from '../src/safety/report.js';
 import { Tokenizer } from '../src/safety/model/tokenizer.js';
 import { ModelWorker, modelInput } from '../src/safety/model/worker.js';
 
@@ -32,8 +34,8 @@ class FakeModel extends ModelManager {
     return text.includes('STRONG') ? logit(10, 2) : text.includes('THREAT') ? logit(10, 3) : text.includes('HALF') ? logit(6, 1) : logit(-9, 1);
   }
 }
-async function checked(on = true) {
-  const model = new FakeModel(), f = await familyFixture({ model });
+async function checked(on = true, reports?: typeof fetch) {
+  const model = new FakeModel(), f = await familyFixture({ model, reports });
   const parent = f.session(f.a.parentId);
   const set = (enabled: boolean, child = f.a.childId) => f.req(parent, `/api/parent/message-check/${child}`, 'PUT', { enabled });
   if (on) assert.equal((await set(true)).statusCode, 200);
@@ -115,7 +117,8 @@ test('history and old messages are not read; work waits while the model is not r
 });
 
 test('the report holds kinds and numbers only, and a parent can point out what was missed', async () => {
-  const f = await checked();
+  const sent: [string, RequestInit][] = []; let status = 204;
+  const f = await checked(true, (async (url: string, init: RequestInit) => { sent.push([url, init]); if (!status) throw new TypeError('offline'); return new Response(null, { status }); }) as typeof fetch);
   try {
     const now = Date.now(), url = '/api/parent/message-check/report', text = async () => (await f.req(f.parent, url)).json().text as string;
     const missed = (id: string, answer: string, group = granted, who = f.parent) => f.req(who, `/api/groups/${encodeURIComponent(group)}/messages/${id}/missed`, 'POST', { answer });
@@ -132,13 +135,24 @@ test('the report holds kinds and numbers only, and a parent can point out what w
     const lines = (await text()).split('\n');
     assert.deepEqual(lines.slice(2), ['models message-check-1 medium', 'days 30', 'messages checked up to 100',
       'told=exclusion parent=insult score=10 x1', 'told=none parent=selfharm score=-9 chat-alerted x1', 'told=none parent=threat score=6 x1']);
-    // Nothing else can be in it: every line is one of these shapes.
-    for (const line of lines) assert.match(line, /^(yahad message check report 1|app [\w.+-]+|models message-check-\d+ (large|medium|small|none)|days 30|messages checked (0|up to \d+|over 10000)|told=[a-z]+ parent=[a-z]+( score=-?\d+)?( chat-alerted)? x\d+)$/);
+    assert.ok(readReport(await text()));
     const other = (await f.req(f.session(f.b.parentId), url)).json();
     assert.equal(other.answers, 0); assert.doesNotMatch(other.text, /told=/);
     for (const row of f.store.all('SELECT body FROM safety_missed')) assert.doesNotMatch(Buffer.from(row.body).toString('latin1'), /selfharm|threat/);
     await missed('M2', 'none'); assert.doesNotMatch(await text(), /selfharm/);
     f.model.broken = 1; await missed('M2', 'insult'); assert.match(await text(), /told=none parent=insult chat-alerted x1/, 'saved even when the model cannot answer');
+    // Sent only by the parent, only as they saw it, and never counted twice.
+    const send = (body: string, who = f.parent) => f.req(who, url, 'POST', { text: body });
+    assert.equal(sent.length, 0);
+    const seen = await text();
+    assert.equal((await send(seen, f.session(f.a.childId))).statusCode, 403);
+    assert.deepEqual([(await send(seen + SECRET)).statusCode, (await send(seen.replace('x1', 'x2'))).statusCode], [409, 409]);
+    assert.equal(sent.length, 0);
+    status = 0; assert.equal((await send(seen)).statusCode, 502); assert.equal(await text(), seen, 'a failed report is kept');
+    status = 204; assert.equal((await send(seen)).statusCode, 200);
+    const [to, init] = sent[1];
+    assert.equal(to, REPORT_URL); assert.equal(init.body, seen); assert.deepEqual(init.headers, { 'Content-Type': 'text/plain' });
+    assert.doesNotMatch(await text(), /told=/); assert.match(await text(), /days 1\nmessages checked 0$/);
   } finally { await f.close(); }
 });
 

@@ -29,6 +29,7 @@ export const judgeAlert = (id: string, answer: Answer) => api<{ ok: true }>('/pa
 export const reportMissed = (groupId: string, messageId: string, answer: Answer) =>
   api<{ ok: true }>(`/groups/${encodeURIComponent(groupId)}/messages/${encodeURIComponent(messageId)}/missed`, 'POST', { answer });
 export const readReport = () => api<{ text: string; answers: number }>('/parent/message-check/report');
+export const sendReport = (text: string) => api<{ ok: true }>('/parent/message-check/report', 'POST', { text });
 /** The kinds a parent chooses from, in plain words. */
 export const worryNames: Record<WorryLabel, string> = {
   insult: 'עלבון או לעג', exclusion: 'חרם או הדרה', threat: 'איום או סחיטה', selfharm: 'מצוקה', stranger: 'פנייה חשודה',
