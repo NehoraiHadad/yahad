@@ -172,12 +172,15 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
+      actions: read
       contents: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
       - run: node .github/release/policy.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
   sign:
     needs: [policy, build]
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish && github.run_attempt == 1
@@ -224,6 +227,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
+      actions: read
       contents: write
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
@@ -240,6 +244,8 @@ jobs:
           merge-multiple: true
           path: ${{ runner.temp }}/packages
       - run: node .github/release/policy.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
       - name: Verify signature and all assets before publishing the draft
         env:
           VERSION: ${{ needs.build.outputs.version }}
