@@ -358,6 +358,8 @@ export async function createApp(
       homeNetwork: s.user.role === 'parent' ? config.homeNetwork : undefined,
       // A child sees that word alerts are on, never the words or what they found.
       safetyActive: s.user.role === 'child' ? store.safety.active(s.user.familyId, s.user.id) : undefined,
+      // A parent may point out a message the local check should have told them about.
+      messageCheck: s.user.role === 'parent' && !!store.safety.modelChildren(s.user.familyId).length || undefined,
       // What this child's use shows other people (the parent's switches); a parent shows all.
       sharing: s.user.role === 'child' ? store.sharing.get(s.user.familyId, s.user.id) : undefined,
     };
@@ -1307,7 +1309,7 @@ export async function createApp(
   registerFamilyRoutes(routeContext);
   const model = options.model ?? new ModelManager(resolve(config.dataDir, 'models'));
   const modelWorker = new ModelWorker(store, store.safety, store.safetyModelQueue, model, f => service.notify(f, undefined, 'alerts'));
-  registerSafetyRoutes(routeContext, { status: () => model.status, sync: () => modelWorker.sync() });
+  registerSafetyRoutes(routeContext, { status: () => model.status, sync: () => modelWorker.sync(), score: (f, m) => modelWorker.score(f, m) });
   registerSharingRoutes(routeContext);
   registerAiRoutes(routeContext, ai);
   // Word alerts run beside delivery, never in front of it (src/safety).

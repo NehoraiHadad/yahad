@@ -114,16 +114,28 @@ export class ModelWorker {
     return this.findings.modelChildren(f).filter(({ childId, since }) => time >= since &&
       this.store.allowed({ id: childId, familyId: f, role: 'child', name: '' } as User, g));
   }
+  private input(f: string, m: StoredMessage) {
+    const g = m.groupId;
+    const before = this.store.messages(f, g, { time: m.time, id: m.id }, CONTEXT_MESSAGES)
+      .filter(other => m.time - other.time <= CONTEXT_MS && checkedText(other).trim());
+    const children = new Set(this.store.all("SELECT id FROM users WHERE family_id=? AND role='child'", f).map(user => user.id));
+    return modelInput([...before, m], userId => children.has(userId), this.store.groupTitles(f).get(g) ?? '');
+  }
+  /** What the model thinks of one message, when it can say so soon; for the parent's report. */
+  async score(f: string, m: StoredMessage): Promise<number | null> {
+    if (this.model.status.state !== 'ready' || !checkedText(m).trim()) return null;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), 10_000); });
+    try { return await Promise.race([this.model.read(this.input(f, m)).then(p => reading(p).score), late]); }
+    catch { return null; } finally { clearTimeout(timer); }
+  }
   private async check(row: QueueRow) {
     const { familyId: f, groupId: g, messageId: id } = row, key = `${f}\n${g}`;
     const m = this.store.getMessage(f, g, id), text = m ? checkedText(m) : '';
     const forget = () => { const kept = this.marks.get(key)?.filter(mark => mark.id !== id); if (kept) this.marks.set(key, kept); };
     if (!m || !text.trim() || this.clock() - m.time > STALE_MS || !this.readers(f, g, m.time).length) { forget(); return false; }
-    const before = this.store.messages(f, g, { time: m.time, id }, CONTEXT_MESSAGES)
-      .filter(other => m.time - other.time <= CONTEXT_MS && checkedText(other).trim());
-    const children = new Set(this.store.all("SELECT id FROM users WHERE family_id=? AND role='child'", f).map(user => user.id));
-    const input = modelInput([...before, m], userId => children.has(userId), this.store.groupTitles(f).get(g) ?? '');
-    const mark: Mark = { id, time: m.time, ...reading(await this.model.read(input)) };
+    const mark: Mark = { id, time: m.time, ...reading(await this.model.read(this.input(f, m))) };
+    this.findings.countChecked(f, this.clock());
     const limits = this.model.pack?.limits;
     if (!limits) throw new ModelUnavailable('check');
     // Everything is read again where the alert is written: the message, the grant, the setting.
@@ -144,7 +156,7 @@ export class ModelWorker {
         // worry that is strong by itself is told as well.
         if (alerted.length && (alerted.includes(mark.label) || mark.score <= limits.one)) continue;
         const strongest = alerted.length ? mark : recent.reduce((a, b) => b.score > a.score ? b : a);
-        changed = this.findings.putModel(f, childId, g, strongest.id, strongest.time, strongest.label) || changed;
+        changed = this.findings.putModel(f, childId, g, strongest.id, strongest.time, strongest.label, strongest.score) || changed;
       }
       return changed;
     });

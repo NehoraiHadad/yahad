@@ -50,7 +50,8 @@ test('off by default: nothing is prepared or read; the parent turns it on, a chi
     assert.equal(f.model.seen.length, 0);
     assert.deepEqual((await f.req(f.parent, '/api/parent/message-check')).json(), { children: [], model: { state: 'off' } });
     for (const [method, url, body] of [['GET', '/api/parent/message-check', undefined], ['PUT', `/api/parent/message-check/${f.a.childId}`, { enabled: true }],
-      ['POST', `/api/parent/alerts/${f.a.childId}/feedback`, { correct: true }]] as const)
+      ['POST', `/api/parent/alerts/${f.a.childId}/feedback`, { answer: 'none' }], ['GET', '/api/parent/message-check/report', undefined],
+      ['POST', `/api/groups/${encodeURIComponent(granted)}/messages/X/missed`, { answer: 'insult' }]] as const)
       assert.equal((await f.req(child, url, method, body)).statusCode, 403, url);
     assert.equal((await f.req(other, `/api/parent/message-check/${f.a.childId}`, 'PUT', { enabled: true })).statusCode, 404);
     assert.deepEqual((await f.set(true)).json().children, [f.a.childId]);
@@ -71,7 +72,7 @@ test('one alert for a conversation, on its strongest message; another strong kin
     await say(granted, 'hello', 'A0'); await say(granted, 'HALF one', 'A1'); await say(granted, 'HALF two', 'A2'); await f.settle();
     assert.equal((await f.alerts()).length, 0, 'two doubtful messages are not enough');
     await say(granted, 'HALF more', 'A2b'); await say(granted, 'HALF more', 'A2c'); await f.settle();
-    assert.deepEqual((await f.alerts()).map(a => [a.messageId, a.label, a.childId, a.correct]), [['A1', 'insult', f.a.childId, null]]);
+    assert.deepEqual((await f.alerts()).map(a => [a.messageId, a.label, a.childId, a.answer]), [['A1', 'insult', f.a.childId, null]]);
     await say(granted, 'HALF three', 'A3'); await say(granted, 'STRONG', 'A4'); await say(granted, 'STRONG again', 'A5'); await f.settle();
     assert.deepEqual((await f.alerts()).map(a => a.messageId).sort(), ['A1', 'A4']);
     await say(ungranted, 'STRONG', 'B1'); await say(shared, 'THREAT', 'C1'); await f.settle();
@@ -86,14 +87,14 @@ test('an edit is judged afresh, a deletion removes the alert, and feedback belon
     await f.incoming(granted, 'STRONG', { id: 'E' }); await f.incoming(shared, 'THREAT', { id: 'D' }); await f.settle();
     const items = await f.alerts(); assert.equal(items.length, 2);
     const url = `/api/parent/alerts/${items.find(a => a.messageId === 'D').id}/feedback`;
-    assert.equal((await f.req(f.session(f.b.parentId), url, 'POST', { correct: true })).statusCode, 404);
-    assert.equal((await f.req(f.parent, url, 'POST', { correct: false })).statusCode, 200);
-    assert.equal((await f.alerts()).find(a => a.messageId === 'D').correct, false);
+    assert.equal((await f.req(f.session(f.b.parentId), url, 'POST', { answer: 'insult' })).statusCode, 404);
+    assert.equal((await f.req(f.parent, url, 'POST', { answer: 'none' })).statusCode, 200);
+    assert.equal((await f.alerts()).find(a => a.messageId === 'D').answer, 'none');
     f.service.update(f.a.familyId, granted, 'E', { text: 'fine now', edited: true }); await f.settle();
     assert.deepEqual((await f.alerts()).map(a => a.messageId), ['D']);
     f.service.update(f.a.familyId, shared, 'D', { deleted: true });
     assert.equal((await f.alerts()).length, 0);
-    assert.equal(f.store.one('SELECT count(*) AS n FROM safety_feedback').n, 0);
+    assert.equal(f.store.one('SELECT count(*) AS n FROM safety_answers').n, 0);
   } finally { await f.close(); }
 });
 
@@ -110,6 +111,34 @@ test('history and old messages are not read; work waits while the model is not r
     assert.equal(f.store.safetyModelQueue.refresh(), 1, 'kept for another try');
     f.store.run('UPDATE safety_model_queue SET next_at=0'); await f.settle();
     assert.deepEqual((await f.alerts()).map(a => a.messageId), ['W']);
+  } finally { await f.close(); }
+});
+
+test('the report holds kinds and numbers only, and a parent can point out what was missed', async () => {
+  const f = await checked();
+  try {
+    const now = Date.now(), url = '/api/parent/message-check/report', text = async () => (await f.req(f.parent, url)).json().text as string;
+    const missed = (id: string, answer: string, group = granted, who = f.parent) => f.req(who, `/api/groups/${encodeURIComponent(group)}/messages/${id}/missed`, 'POST', { answer });
+    assert.equal((await missed('M1', 'threat')).statusCode, 404);
+    await f.incoming(granted, `STRONG ${SECRET}`, { id: 'M0', time: now, sender: SECRET }); await f.incoming(shared, `HALF ${SECRET}`, { id: 'M1', time: now + 1 });
+    await f.incoming(granted, SECRET, { id: 'M2', time: now + 2 }); await f.settle();
+    const [alert] = await f.alerts();
+    assert.match(await text(), /told=exclusion parent=unanswered score=10 x1/);
+    await f.req(f.parent, `/api/parent/alerts/${alert.id}/feedback`, 'POST', { answer: 'insult' });
+    assert.equal((await missed('M1', 'threat', shared)).statusCode, 200);
+    assert.equal((await missed('M2', 'selfharm')).statusCode, 200);
+    assert.equal((await missed('M2', 'nonsense')).statusCode, 400);
+    assert.equal((await missed('M2', 'insult', granted, f.session(f.b.parentId))).statusCode >= 403, true);
+    const lines = (await text()).split('\n');
+    assert.deepEqual(lines.slice(2), ['models message-check-1 medium', 'days 30', 'messages checked up to 100',
+      'told=exclusion parent=insult score=10 x1', 'told=none parent=selfharm score=-9 chat-alerted x1', 'told=none parent=threat score=6 x1']);
+    // Nothing else can be in it: every line is one of these shapes.
+    for (const line of lines) assert.match(line, /^(yahad message check report 1|app [\w.+-]+|models message-check-\d+ (large|medium|small|none)|days 30|messages checked (0|up to \d+|over 10000)|told=[a-z]+ parent=[a-z]+( score=-?\d+)?( chat-alerted)? x\d+)$/);
+    const other = (await f.req(f.session(f.b.parentId), url)).json();
+    assert.equal(other.answers, 0); assert.doesNotMatch(other.text, /told=/);
+    for (const row of f.store.all('SELECT body FROM safety_missed')) assert.doesNotMatch(Buffer.from(row.body).toString('latin1'), /selfharm|threat/);
+    await missed('M2', 'none'); assert.doesNotMatch(await text(), /selfharm/);
+    f.model.broken = 1; await missed('M2', 'insult'); assert.match(await text(), /told=none parent=insult chat-alerted x1/, 'saved even when the model cannot answer');
   } finally { await f.close(); }
 });
 

@@ -3,6 +3,7 @@ import { open, seal } from '../crypto.js';
 import type { Store } from '../store.js';
 import type { ChildSafety, FindingKind } from './types.js';
 import type { Label } from './model/input.js';
+import type { Answer } from './report.js';
 import { FINDING_KINDS } from './types.js';
 
 /** Additive tables only (DATABASE_SCHEMA unchanged): an older release opens the database
@@ -41,9 +42,17 @@ export function initializeSafety(store: Store) {
     FOREIGN KEY(family_id,group_id,message_id) REFERENCES messages(family_id,group_id,id) ON DELETE CASCADE
   );
   CREATE INDEX IF NOT EXISTS safety_model_queue_due ON safety_model_queue(next_at);
-  CREATE TABLE IF NOT EXISTS safety_feedback (
-    finding_id TEXT PRIMARY KEY REFERENCES safety_findings(id) ON DELETE CASCADE,
-    correct INTEGER NOT NULL CHECK(correct IN (0,1))
+  CREATE TABLE IF NOT EXISTS safety_answers (
+    finding_id TEXT PRIMARY KEY REFERENCES safety_findings(id) ON DELETE CASCADE, body BLOB NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS safety_missed (
+    family_id TEXT NOT NULL, group_id TEXT NOT NULL, message_id TEXT NOT NULL, time INTEGER NOT NULL, body BLOB NOT NULL,
+    PRIMARY KEY(family_id,group_id,message_id),
+    FOREIGN KEY(family_id,group_id,message_id) REFERENCES messages(family_id,group_id,id) ON DELETE CASCADE
+  );
+  CREATE TABLE IF NOT EXISTS safety_checked (
+    family_id TEXT NOT NULL REFERENCES families(id) ON DELETE CASCADE, day INTEGER NOT NULL, count INTEGER NOT NULL,
+    PRIMARY KEY(family_id,day)
   );
   CREATE INDEX IF NOT EXISTS safety_findings_order ON safety_findings(family_id,time,id);
   CREATE INDEX IF NOT EXISTS safety_findings_message ON safety_findings(family_id,group_id,message_id);`);
@@ -52,10 +61,12 @@ export function initializeSafety(store: Store) {
 export interface FindingRow {
   id: string; kind: FindingKind; childId: string; groupId: string; messageId: string;
   time: number; read: boolean; words?: string[];
-  /** `model` only: the likeliest kind of worry, and the parent's answer to "was this right?". */
-  label?: Label; correct?: boolean | null;
+  /** `model` only: the likeliest kind of worry, how sure the model was, and the parent's answer. */
+  label?: Label; score?: number; answer?: Answer | null;
 }
 const wordsAad = (f: string, c: string) => `${f}:safety-words:${c}`;
+const DAY = 86_400_000;
+const missedAad = (f: string, g: string, m: string) => `${f}:${g}:missed:${m}`;
 const findingAad = (f: string, g: string, id: string) => `${f}:${g}:finding:${id}`;
 
 export class SafetyFindings {
@@ -120,10 +131,10 @@ export class SafetyFindings {
     else this.store.run('DELETE FROM safety_model_children WHERE family_id=? AND child_id=?', f, c);
     this.modelArmed.delete(f);
   }
-  putModel(f: string, c: string, g: string, messageId: string, time: number, label: Label) {
+  putModel(f: string, c: string, g: string, messageId: string, time: number, label: Label, score: number) {
     const id = randomUUID();
     return Number(this.store.run('INSERT OR IGNORE INTO safety_findings SELECT ?,?,?,?,?,?,?,0,? WHERE EXISTS(SELECT 1 FROM messages WHERE family_id=? AND group_id=? AND id=?)',
-      id, f, c, g, messageId, 'model', time, seal(this.store.groupKey(f, g), JSON.stringify({ label }), findingAad(f, g, id)), f, g, messageId).changes) > 0;
+      id, f, c, g, messageId, 'model', time, seal(this.store.groupKey(f, g), JSON.stringify({ label, score }), findingAad(f, g, id)), f, g, messageId).changes) > 0;
   }
   removeModel(f: string, c: string, g: string, messageId: string) {
     return Number(this.store.run(`DELETE FROM safety_findings WHERE family_id=? AND child_id=? AND group_id=?
@@ -135,9 +146,41 @@ export class SafetyFindings {
       AND kind='model' AND time>=?`, f, c, g, after).flatMap(row => this.body(f, row).label ?? []);
   }
   /** The parent's answer about a `model` alert; stays on this server. */
-  judge(f: string, id: string, correct: boolean) {
-    return Number(this.store.run(`INSERT INTO safety_feedback SELECT id,? FROM safety_findings WHERE family_id=? AND id=? AND kind='model'
-      ON CONFLICT(finding_id) DO UPDATE SET correct=excluded.correct`, Number(correct), f, id).changes) > 0;
+  judge(f: string, id: string, answer: Answer) {
+    const row = this.store.one("SELECT group_id FROM safety_findings WHERE family_id=? AND id=? AND kind='model'", f, id);
+    if (!row) return false;
+    this.store.run('INSERT INTO safety_answers VALUES(?,?) ON CONFLICT(finding_id) DO UPDATE SET body=excluded.body',
+      id, seal(this.store.groupKey(f, row.group_id), JSON.stringify({ answer }), findingAad(f, row.group_id, id) + ':answer'));
+    return true;
+  }
+  /** A message the parent would have wanted to hear about. `score`: what the model thought of it. */
+  putMissed(f: string, g: string, messageId: string, time: number, value: { answer: Label; score: number | null; also: boolean }) {
+    this.store.run('INSERT INTO safety_missed VALUES(?,?,?,?,?) ON CONFLICT(family_id,group_id,message_id) DO UPDATE SET body=excluded.body',
+      f, g, messageId, time, seal(this.store.groupKey(f, g), JSON.stringify(value), missedAad(f, g, messageId)));
+  }
+  removeMissed(f: string, g: string, messageId: string) {
+    this.store.run('DELETE FROM safety_missed WHERE family_id=? AND group_id=? AND message_id=?', f, g, messageId);
+  }
+  missedSince(f: string, from: number): { answer: Label; score: number | null; also: boolean }[] {
+    return this.store.all('SELECT group_id,message_id,body FROM safety_missed WHERE family_id=? AND time>=?', f, from).flatMap(row => {
+      try { return [JSON.parse(open(this.store.groupKey(f, row.group_id), row.body, missedAad(f, row.group_id, row.message_id)).toString())]; } catch { return []; }
+    });
+  }
+  modelSince(f: string, from: number) {
+    return this.store.all(`SELECT id,group_id,body,(SELECT body FROM safety_answers WHERE finding_id=safety_findings.id) AS answer
+      FROM safety_findings WHERE family_id=? AND kind='model' AND time>=?`, f, from).map(row => ({ ...this.body(f, row), answer: this.answer(f, row) }));
+  }
+  private answer(f: string, row: any): Answer | null {
+    try { return row.answer ? JSON.parse(open(this.store.groupKey(f, row.group_id), row.answer, findingAad(f, row.group_id, row.id) + ':answer').toString()).answer : null; } catch { return null; }
+  }
+  /** How many messages the model read, by day; only for the report's rough total. */
+  countChecked(f: string, now: number) {
+    const day = Math.floor(now / DAY);
+    this.store.run('INSERT INTO safety_checked VALUES(?,?,1) ON CONFLICT(family_id,day) DO UPDATE SET count=count+1', f, day);
+    this.store.run('DELETE FROM safety_checked WHERE family_id=? AND day<?', f, day - 60);
+  }
+  checkedSince(f: string, from: number) {
+    return Number(this.store.one('SELECT sum(count) AS n FROM safety_checked WHERE family_id=? AND day>=?', f, Math.floor(from / DAY))?.n || 0);
   }
   /** Turning alerts on starts a new `since`; changing words while on keeps it. */
   save(f: string, c: string, enabled: boolean, words: string[], now = Date.now()) {
@@ -191,7 +234,7 @@ export class SafetyFindings {
   list(f: string, options: { kind?: FindingKind; before?: { time: number; id: string }; limit: number }): FindingRow[] {
     const kinds = options.kind ? [options.kind] : FINDING_KINDS;
     const rows = this.store.all(`SELECT id,kind,child_id,group_id,message_id,time,read,body,
-        (SELECT correct FROM safety_feedback WHERE finding_id=safety_findings.id) AS correct FROM safety_findings
+        (SELECT body FROM safety_answers WHERE finding_id=safety_findings.id) AS answer FROM safety_findings
       WHERE family_id=? AND kind IN (${kinds.map(() => '?')}) AND (?=0 OR time<? OR (time=? AND id<?))
       ORDER BY time DESC,id DESC LIMIT ?`, f, ...kinds,
       options.before ? 1 : 0, options.before?.time ?? 0, options.before?.time ?? 0, options.before?.id ?? '', options.limit);
@@ -199,10 +242,10 @@ export class SafetyFindings {
       id: row.id, kind: row.kind, childId: row.child_id, groupId: row.group_id, messageId: row.message_id,
       time: Number(row.time), read: !!row.read,
       ...(row.kind === 'word' ? { words: this.body(f, row).words ?? [] } : {}),
-      ...(row.kind === 'model' ? { label: this.body(f, row).label, correct: row.correct === null ? null : !!row.correct } : {}),
+      ...(row.kind === 'model' ? { label: this.body(f, row).label, answer: this.answer(f, row) } : {}),
     }));
   }
-  private body(f: string, row: any): { words?: string[]; label?: Label } {
+  private body(f: string, row: any): { words?: string[]; label?: Label; score?: number } {
     try { return JSON.parse(open(this.store.groupKey(f, row.group_id), row.body, findingAad(f, row.group_id, row.id)).toString()); }
     catch { return {}; }
   }

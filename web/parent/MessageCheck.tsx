@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { shownError, type ShownError } from '../api';
 import { Banner, Button, EmptyState, Switch } from '../ui';
+import { ReportSheet } from './ReportSheet';
 import { readMessageCheck, saveMessageCheck, type MessageCheck } from './familyApi';
 
 const faults: Record<NonNullable<MessageCheck['model']['fault']>, ReactNode> = {
@@ -17,6 +18,7 @@ const faults: Record<NonNullable<MessageCheck['model']['fault']>, ReactNode> = {
  * whether the check works, and is told plainly when it does not. */
 export function MessageCheckCard({ child, disabled }: { child: { id: string; name: string }; disabled: boolean }) {
   const [value, setValue] = useState<MessageCheck | null>(null), [failed, setFailed] = useState(false);
+  const [reporting, setReporting] = useState(false);
   const [saving, setSaving] = useState(false), [error, setError] = useState<ShownError | null>(null);
   const load = () => { readMessageCheck().then(next => { setValue(next); setFailed(false); }, () => setFailed(true)); };
   useEffect(load, [child.id]);
@@ -48,7 +50,9 @@ export function MessageCheckCard({ child, disabled }: { child: { id: string; nam
           {on && state === 'failed' && <Banner tone="error" title="הבדיקה לא פועלת"
             action={<Button loading={saving} disabled={disabled} onClick={() => void save(true)}>ניסיון נוסף</Button>}>{faults[fault ?? 'check']}</Banner>}
           <p className="t-small t-muted">ההודעות נבדקות במחשב שבבית ולא נשלחות לשום מקום. הבדיקה מפספסת חלק מההודעות ולפעמים טועה, אז היא לא מחליפה שיחה עם הילדים. היא מתאימה לעברית.</p>
+          {on && <Button variant="quiet" onClick={() => setReporting(true)}>עזרה בשיפור הבדיקה</Button>}
           {!on && <p className="t-small t-muted">בהפעלה הראשונה השרת מוריד עד 385MB מ־Hugging Face.</p>}
         </div>}
+    <ReportSheet open={reporting} onClose={() => setReporting(false)}/>
   </section>;
 }

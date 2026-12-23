@@ -29,7 +29,7 @@ before(async () => { if (!skip) app = await browserApp(group, undefined, model);
 after(async () => { await app?.close(); rmSync(dir, { recursive: true, force: true }); });
 
 test('a parent turns the check on, sees what is wrong or that it works, and answers an alert', { skip }, async () => {
-  const page = await app!.open('parent'), shot = async (name: string) => { if (shots) await page.screenshot({ path: join(shots, name + '.png') }); };
+  const page = await app!.open('parent'), shot = async (name: string) => { if (shots) await page.waitForTimeout(700); if (shots) await page.screenshot({ path: join(shots, name + '.png') }); };
   await page.goto(`${app!.origin}/#/child/${app!.family.childId}/account`);
   const card = page.locator('.message-check'), toggle = card.getByRole('switch');
   await toggle.waitFor(); await card.scrollIntoViewIfNeeded(); await shot('off');
@@ -55,6 +55,22 @@ test('a parent turns the check on, sees what is wrong or that it works, and answ
   await wrong.click(); await sheet.locator('[aria-pressed=true]', { hasText: 'טעות' }).waitFor(); await shot('detail');
   await page.reload(); await row.click();
   assert.equal(await wrong.getAttribute('aria-pressed'), 'true');
+  await sheet.getByLabel('מה באמת היה כאן?').selectOption('insult'); await shot('kind');
+  // A message the check missed, pointed out from the chat.
+  await sheet.getByRole('button', { name: 'מעבר לשיחות של ההורה' }).click();
+  await page.locator('.chat-row').first().click();
+  const message = page.locator('[data-message-id]', { hasText: 'רק אסיים שיעורים' }).first(); await message.waitFor();
+  await message.getByText('רק אסיים שיעורים').click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'היה צריך להתריע' }).click(); await shot('missed');
+  await page.getByRole('button', { name: 'מצוקה' }).click(); await page.getByText('נשמר במחשב שבבית.').waitFor();
+  await page.goto(`${app!.origin}/#/child/${app!.family.childId}/account`); await page.reload();
+  await card.getByRole('button', { name: 'עזרה בשיפור הבדיקה' }).click();
+  const report = page.locator('.message-report'); await report.waitFor(); await shot('report');
+  assert.equal((await page.locator('dialog[open] .y-modal__panel').boundingBox())!.x, 0, 'the sheet fills the screen');
+  assert.match(await report.innerText(), /told=exclusion parent=insult[\s\S]*told=none parent=selfharm/);
+  const link = new URL((await page.getByRole('link', { name: 'פתיחה ב־GitHub' }).getAttribute('href'))!);
+  assert.equal(link.origin + link.pathname, 'https://github.com/NehoraiHadad/yahad/issues/new');
+  assert.ok(link.searchParams.get('body')!.includes((await report.innerText()).trim()));
   assert.deepEqual(page.errors, []);
   await page.context().close();
 });

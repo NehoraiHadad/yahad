@@ -9,7 +9,7 @@ export type AlertKind = 'word' | 'shown' | 'model';
 export type WorryLabel = 'insult' | 'exclusion' | 'threat' | 'selfharm' | 'stranger';
 export type AlertItem = {
   id: string; kind: AlertKind; childId: string; groupId: string; groupTitle: string; messageId: string;
-  time: number; read: boolean; words?: string[]; label?: WorryLabel; correct?: boolean | null; message: PublicMessage | null;
+  time: number; read: boolean; words?: string[]; label?: WorryLabel; answer?: WorryLabel | 'none' | null; message: PublicMessage | null;
 };
 export type AlertPage = { items: AlertItem[]; cursor: string | null };
 export type StorageReport = { used: number; limit: number; media: { bytes: number; count: number }; database: { bytes: number }; full: boolean };
@@ -23,7 +23,16 @@ export type MessageCheck = { children: string[]; model: { state: 'off' | 'downlo
   fault?: 'offline' | 'blocked' | 'download' | 'space' | 'memory' | 'check' | 'unsupported' } };
 export const readMessageCheck = () => api<MessageCheck>('/parent/message-check');
 export const saveMessageCheck = (childId: string, enabled: boolean) => api<MessageCheck>('/parent/message-check/' + encodeURIComponent(childId), 'PUT', { enabled });
-export const judgeAlert = (id: string, correct: boolean) => api<{ ok: true }>('/parent/alerts/' + encodeURIComponent(id) + '/feedback', 'POST', { correct });
+/** What was really there; `none`: nothing worth an alert. */
+export type Answer = WorryLabel | 'none';
+export const judgeAlert = (id: string, answer: Answer) => api<{ ok: true }>('/parent/alerts/' + encodeURIComponent(id) + '/feedback', 'POST', { answer });
+export const reportMissed = (groupId: string, messageId: string, answer: Answer) =>
+  api<{ ok: true }>(`/groups/${encodeURIComponent(groupId)}/messages/${encodeURIComponent(messageId)}/missed`, 'POST', { answer });
+export const readReport = () => api<{ text: string; answers: number }>('/parent/message-check/report');
+/** The kinds a parent chooses from, in plain words. */
+export const worryNames: Record<WorryLabel, string> = {
+  insult: 'עלבון או לעג', exclusion: 'חרם או הדרה', threat: 'איום או סחיטה', selfharm: 'מצוקה', stranger: 'פנייה חשודה',
+};
 /** What a child's use of the account shows others (src/sharing/routes.ts). */
 export type Sharing = { read: boolean; typing: boolean; polls: boolean };
 export const readSharing = (childId: string) => api<Sharing & { childId: string }>('/parent/sharing/' + encodeURIComponent(childId));

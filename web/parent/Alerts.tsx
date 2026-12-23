@@ -5,7 +5,7 @@ import { InlineError } from '../ErrorReference';
 import type { FamilyOverview } from '../FamilyProgress';
 import type { PublicMessage } from '../../src/service';
 import { Banner, Button, EmptyState, SegmentedControl, Sheet, SkeletonRows, cx, useToast } from '../ui';
-import { judgeAlert, markAlertsRead, readAlerts, readContext, type AlertItem, type AlertKind, type WorryLabel } from './familyApi';
+import { judgeAlert, markAlertsRead, readAlerts, readContext, worryNames, type AlertItem, type AlertKind, type Answer, type WorryLabel } from './familyApi';
 import { fullTime, listTime } from './format';
 import type { FamilyFeatures } from './Parent';
 
@@ -72,7 +72,7 @@ export function useAlerts(kind: AlertKind | 'all', revision: number, enabled: bo
   };
   useEffect(() => { if (enabled) void load(); }, [kind, revision, enabled]);
   const update = (ids: string[]) => setItems(current => current && current.map(item => ids.includes(item.id) ? { ...item, read: true } : item));
-  const judged = (id: string, correct: boolean) => setItems(current => current && current.map(item => item.id === id ? { ...item, correct } : item));
+  const judged = (id: string, answer: Answer) => setItems(current => current && current.map(item => item.id === id ? { ...item, answer } : item));
   return { items, cursor, error, loading, load, update, judged };
 }
 
@@ -123,7 +123,7 @@ export function AlertsScreen({ data, features, revision, openChat }: {
 }
 
 /** The alert's message with the 5 before it, read-only. */
-function AlertDetail({ alert, data, onJudged, onClose, openChat }: { alert: AlertItem | null; data: FamilyOverview | null; onJudged: (id: string, correct: boolean) => void; onClose: () => void; openChat: () => void }) {
+function AlertDetail({ alert, data, onJudged, onClose, openChat }: { alert: AlertItem | null; data: FamilyOverview | null; onJudged: (id: string, answer: Answer) => void; onClose: () => void; openChat: () => void }) {
   const [context, setContext] = useState<PublicMessage[] | null>(null), [failed, setFailed] = useState(false);
   useEffect(() => {
     setContext(null); setFailed(false);
@@ -153,17 +153,27 @@ function AlertDetail({ alert, data, onJudged, onClose, openChat }: { alert: Aler
   </Sheet>;
 }
 
-/** "Was this right?": kept on the home server only, with the alert. */
-function Judge({ alert, onJudged }: { alert: AlertItem; onJudged: (id: string, correct: boolean) => void }) {
-  const [value, setValue] = useState(alert.correct ?? null), [saving, setSaving] = useState<boolean | null>(null), [error, setError] = useState<ShownError | null>(null);
-  const save = async (correct: boolean) => {
-    setSaving(correct); setError(null);
-    try { await judgeAlert(alert.id, correct); setValue(correct); onJudged(alert.id, correct); } catch (e) { setError(shownError(e)); } finally { setSaving(null); }
+/** "Was this right?": kept on the home server only, with the alert. One tap is enough;
+ * after "wrong" the parent may say what it really was. */
+function Judge({ alert, onJudged }: { alert: AlertItem; onJudged: (id: string, answer: Answer) => void }) {
+  const told = alert.label ?? 'insult';
+  const [value, setValue] = useState<Answer | null>(alert.answer ?? null), [saving, setSaving] = useState<Answer | null>(null), [error, setError] = useState<ShownError | null>(null);
+  const save = async (answer: Answer) => {
+    setSaving(answer); setError(null);
+    try { await judgeAlert(alert.id, answer); setValue(answer); onJudged(alert.id, answer); } catch (e) { setError(shownError(e)); } finally { setSaving(null); }
   };
+  const wrong = value !== null && value !== told;
   return <div className="alert-judge" role="group" aria-label="האם ההתראה נכונה?">
-    <p className="t-small">האם ההתראה נכונה? התשובה נשמרת רק במחשב שבבית.</p>
-    <div className="settings-actions">{([[true, 'נכונה'], [false, 'טעות']] as const).map(([correct, label]) =>
-      <Button key={label} aria-pressed={value === correct} variant={value === correct ? 'primary' : undefined} loading={saving === correct} onClick={() => void save(correct)}>{label}</Button>)}</div>
+    <p className="t-small">האם ההתראה נכונה? התשובה נשמרת במחשב שבבית.</p>
+    <div className="settings-actions">
+      <Button aria-pressed={value === told} variant={value === told ? 'primary' : undefined} loading={saving === told} onClick={() => void save(told)}>נכונה</Button>
+      <Button aria-pressed={wrong} variant={wrong ? 'primary' : undefined} loading={saving === 'none' && !wrong} onClick={() => { if (!wrong) void save('none'); }}>טעות</Button>
+    </div>
+    {wrong && <label className="alert-judge__kind t-small">מה באמת היה כאן?
+      <select value={value} disabled={saving !== null} onChange={event => void save(event.target.value as Answer)}>
+        <option value="none">שום דבר מדאיג</option>
+        {(Object.keys(worryNames) as WorryLabel[]).filter(kind => kind !== told).map(kind => <option key={kind} value={kind}>{worryNames[kind]}</option>)}
+      </select></label>}
     <InlineError error={error}/>
   </div>;
 }

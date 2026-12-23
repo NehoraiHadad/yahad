@@ -13,6 +13,7 @@ import { ForwardSheet } from './ForwardSheet';
 import { MediaGallery, MediaViewer } from './MediaViewer';
 import { MediaGrid, Message } from './Message';
 import { MessageMenu } from './MessageMenu';
+import { MissedSheet } from './MissedSheet';
 import { markSharingNoteSeen, sharingNote, sharingNoteSeen } from './sharingNote';
 import type { Conversation } from './useConversation';
 import type { PublicMessage } from '../../src/service';
@@ -60,6 +61,7 @@ export function ConversationView({
   const [viewer, setViewer] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<PublicMessage | null>(null), [confirmRetry, setConfirmRetry] = useState<PublicMessage | null>(null);
   const [showParent, setShowParent] = useState<PublicMessage | null>(null), [showParentBusy, setShowParentBusy] = useState(false);
+  const [missed, setMissed] = useState<PublicMessage | null>(null);
   const [forwarding, setForwarding] = useState<PublicMessage | null>(null);
   const toast = useToast();
   const [far, setFar] = useState(false), [announce, setAnnounce] = useState('');
@@ -349,6 +351,7 @@ export function ConversationView({
             userId={me.user.id}
             isParent={isParent}
             showParent={!isParent}
+            missed={!!me.messageCheck}
             message={menuMessage}
             caps={c}
             onClose={() => setMenu(null)}
@@ -357,6 +360,7 @@ export function ConversationView({
             onReaction={(emoji) => menuMessage && react(menuMessage, emoji)}
             onCopy={() => menuMessage && void copyText(menuMessage.text, 'ההודעה הועתקה')}
             onShowParent={() => setShowParent(menuMessage)}
+            onMissed={() => setMissed(menuMessage)}
             onEdit={() => {
               if (busyComposer()) return;
               setEditing(menuMessage);
@@ -508,6 +512,7 @@ export function ConversationView({
           onError={onError}
         />
       )}
+      {current && <MissedSheet groupId={current.id} message={missed} onClose={() => setMissed(null)} onError={onError} />}
       <Sheet
         open={!!showParent}
         onClose={() => setShowParent(null)}
