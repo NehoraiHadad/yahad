@@ -9,6 +9,7 @@ import { fitMentions } from './mentions.js';
 import { initializeSafety, SafetyFindings } from './safety/findings.js';
 import { SafetyQueue, observeMessage } from './safety/queue.js';
 import { SAFETY_LIMITS } from './safety/types.js';
+import { initializeNews } from './news.js';
 import { initializeAi } from './ai/service.js';
 import { initializeSharing, SharingSettings } from './sharing/settings.js';
 import { restrictedStoredMessage, restrictedPlaceholder } from './connectors/message-retention.js';
@@ -124,6 +125,7 @@ export class Store {
       this.safetyQueue = new SafetyQueue(this);
       this.safetyModelQueue = new SafetyQueue(this, { ...SAFETY_LIMITS, queueRows: SAFETY_LIMITS.modelQueueRows }, 'safety_model_queue');
       initializeAi(this);
+      initializeNews(this);
       initializeSharing(this);
       this.sharing = new SharingSettings(this);
       this.cleanOrphans();

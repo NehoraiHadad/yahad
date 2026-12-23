@@ -16,7 +16,7 @@ const executablePath = [process.env.CHROMIUM_PATH, '/opt/pw-browsers/chromium', 
 export const skip = executablePath ? false : 'no Chromium (set CHROMIUM_PATH)';
 export type TestPage = Page & { errors: string[] };
 
-export async function browserApp(group: string, ai?: import('../../src/ai/service.ts').AiOptions, model?: ModelManager, reports?: typeof fetch) {
+export async function browserApp(group: string, ai?: import('../../src/ai/service.ts').AiOptions, model?: ModelManager, reports?: typeof fetch, news = false) {
   const dir = mkdtempSync(join(tmpdir(), 'yahad-browser-')), dist = join(dir, 'dist');
   await build({ configFile: 'vite.config.ts', logLevel: 'silent', build: { outDir: dist, emptyOutDir: true } });
   // The server fixes its accepted origin at creation, so the port is chosen first.
@@ -29,6 +29,8 @@ export async function browserApp(group: string, ai?: import('../../src/ai/servic
   const family = await store.createFamily('Synthetic', { name: 'synthetic-parent', password }, { name: 'synthetic-child', password });
   await service.connect(family.familyId);
   await service.grant(family.familyId, family.childId, group, true);
+  // What's new would cover the screen a test is about; tests/news-browser.test.ts opens it.
+  if (!news) store.run('INSERT INTO news_seen VALUES(?,?,100000)', family.familyId, family.parentId);
   await app.listen({ host: '127.0.0.1', port });
   const sid = (id: string) => store.createSession(store.user(store.one('SELECT * FROM users WHERE id=?', id))).sid;
   const sids = { child: sid(family.childId), parent: sid(family.parentId) };

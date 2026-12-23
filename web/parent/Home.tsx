@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ChevronRight, Database, Download, MessageCircle } from 'lucide-react';
+import { ChevronRight, Database, Download, MessageCircle, ShieldCheck } from 'lucide-react';
 import type { Me } from '../app/types';
 import { familySetupAvailable } from '../childManagementState';
 import { familyProgress, FamilyProgress, type FamilyOverview } from '../FamilyProgress';
@@ -7,7 +7,7 @@ import { Banner, Button, IconButton, Meter, cx } from '../ui';
 import { AlertRow, useAlerts } from './Alerts';
 import { ChildList, type UsageMap } from './ChildList';
 import { ConnectionCard, connectionLabel, connectionHealthy } from './ConnectionCard';
-import { readStorage, type StorageReport } from './familyApi';
+import { readMessageCheck, readStorage, type MessageCheck, type StorageReport } from './familyApi';
 import { bytes, greeting } from './format';
 import { LeafMark, type FamilyFeatures } from './Parent';
 import { formatRoute, type ParentRoute } from './route';
@@ -31,6 +31,19 @@ function statusLine(data: FamilyOverview | null, failed: boolean, online: boolea
   const n = data.children.length;
   const kids = n === 0 ? 'עוד אין חשבונות ילדים' : n === 1 ? 'ילד אחד' : `${n} ילדים`;
   return `${kids}, ${connectionHealthy(data, failed, online) ? 'הכול מחובר.' : 'WhatsApp לא מחובר כרגע.'}`;
+}
+
+/** The message check from the home screen: whether it works, or that it can be tried. */
+function CheckLine({ go }: { go: (route: ParentRoute) => (event: React.MouseEvent) => void }) {
+  const [check, setCheck] = useState<MessageCheck | null>(null);
+  useEffect(() => { readMessageCheck().then(setCheck, () => {}); }, []);
+  if (!check) return null;
+  const { children, model: { state } } = check, target: ParentRoute = { view: 'settings', section: 'check' };
+  return <li><a href={formatRoute(target)} onClick={go(target)}>
+    <ShieldCheck aria-hidden/>
+    <span className="status-lines__text"><strong>בדיקת הודעות</strong><small>{!children.length ? 'כבויה. אפשר לראות איך זה עובד'
+      : state === 'failed' ? 'לא פועלת כרגע' : state === 'ready' ? 'פועלת' : 'בהכנה'}</small></span>
+    <ChevronRight className="flip" aria-hidden/></a></li>;
 }
 
 export function HomeScreen({ me, data, qr, busy, stale, failed, browserOnline, showChildren, usage, features, revision, navigate, openChat, onAdd, onRetry, onConnect }: {
@@ -91,6 +104,7 @@ export function HomeScreen({ me, data, qr, busy, stale, failed, browserOnline, s
             <span className="status-lines__text"><strong>{healthy ? 'WhatsApp מחובר' : connectionLabel(data, failed, browserOnline)}</strong>
               <small>החשבון של ההורה</small></span>
             <ChevronRight className="flip" aria-hidden/></a></li>
+          <CheckLine go={go}/>
           {storage && storage !== 'failed' && <li><a href={formatRoute({ view: 'settings', section: 'storage' })} onClick={go({ view: 'settings', section: 'storage' })}>
             <Database aria-hidden/>
             <span className="status-lines__text"><strong>אחסון: <bdi>{bytes(storage.used)}</bdi> מתוך <bdi>{bytes(storage.limit)}</bdi></strong>

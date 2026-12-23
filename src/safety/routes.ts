@@ -72,13 +72,14 @@ export function registerSafetyRoutes(ctx: RouteContext, model: { status: () => M
     service.notify(f, undefined, 'identity');
     return checkState(f);
   });
-  // "Check now": the model reads a sentence of ours. No chat, no alert, nothing kept.
+  // "Check now": the model reads our sentence or the parent's. No chat, no alert, nothing kept.
   app.post('/api/parent/message-check/try', async req => {
     ctx.parent(req.session);
     const f = req.session.user.familyId;
+    const { text } = z.object({ text: z.string().trim().min(1).max(500).optional() }).strict().parse(req.body);
     if (!store.safety.modelChildren(f).length || model.status().state !== 'ready') throw new AppError(409, 'CHECK_NOT_READY');
     tries.take(f);
-    try { return await model.example(); } catch { throw new AppError(503, 'CHECK_FAILED'); }
+    try { return await model.example(text); } catch { throw new AppError(503, 'CHECK_FAILED'); }
   });
   app.post<{ Params: { id: string } }>('/api/parent/alerts/:id/feedback', async req => {
     ctx.parent(req.session);

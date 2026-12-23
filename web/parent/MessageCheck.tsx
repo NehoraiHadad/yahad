@@ -1,7 +1,7 @@
-import { useEffect, useState, type MouseEvent, type ReactNode } from 'react';
-import { ChevronRight } from 'lucide-react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { shownError, type ShownError } from '../api';
-import { Banner, Button, EmptyState, Switch } from '../ui';
+import { Banner, Button, EmptyState, Field, Switch } from '../ui';
+import { MessageCheckDemo } from './MessageCheckDemo';
 import { ReportSheet } from './ReportSheet';
 import { fullTime, listTime } from './format';
 import { readMessageCheck, saveMessageCheck, tryMessageCheck, worryNames, type CheckTry, type MessageCheck } from './familyApi';
@@ -23,9 +23,10 @@ const packs = { large: 'הגדול, המדויק ביותר', medium: 'הבינ�
 export function CheckStatus({ value }: { value: MessageCheck }) {
   const { state, progress, pack } = value.model, { count, at } = value.seen;
   const [trying, setTrying] = useState(false), [result, setResult] = useState<CheckTry | null>(null), [error, setError] = useState<ShownError | null>(null);
+  const [text, setText] = useState(''), own = !!text.trim();
   const attempt = async () => {
     setTrying(true); setResult(null); setError(null);
-    try { setResult(await tryMessageCheck()); } catch (e) { setError(shownError(e)); } finally { setTrying(false); }
+    try { setResult(await tryMessageCheck(text.trim() || undefined)); } catch (e) { setError(shownError(e)); } finally { setTrying(false); }
   };
   if (state !== 'ready') return <div role="status">
     {state !== 'failed' && <p className="t-small">{state === 'downloading' ? `מורידים את הבדיקה למחשב שלך… ${progress ?? 0}%` : 'בודקים שהכול עובד במחשב שלך…'}</p>}
@@ -36,12 +37,16 @@ export function CheckStatus({ value }: { value: MessageCheck }) {
       <p className="t-small t-muted">{at === null ? 'עוד לא נבדקו הודעות. נבדקות רק הודעות חדשות, בשיחות שפתוחות לילדים.'
         : <>{count === 1 ? 'נבדקה הודעה אחת' : <>נבדקו <bdi>{count.toLocaleString('he')}</bdi> הודעות</>}. הבדיקה האחרונה: <time dateTime={new Date(at).toISOString()} title={fullTime(at)}>{listTime(at)}</time>.</>}</p>
     </div>
-    <Button loading={trying} onClick={() => void attempt()}>בדיקה עכשיו</Button>
+    <form className="check-try" onSubmit={event => { event.preventDefault(); void attempt(); }}>
+      <Field label="ניסיון: כתבו הודעה ובדקו" value={text} maxLength={500} autoComplete="off" hint="אפשר גם להשאיר ריק, ולבדוק משפט לדוגמה. שום דבר לא נשלח ולא נשמר."
+        onChange={event => { setText(event.target.value); setResult(null); }}/>
+      <Button type="submit" loading={trying}>{own ? 'בדיקת ההודעה' : 'בדיקה עכשיו'}</Button>
+    </form>
     <div role="status">
-      {trying && <p className="t-small t-muted">המודל קורא משפט לדוגמה. בפעם הראשונה זה יכול לקחת עד דקה.</p>}
-      {result && <Banner tone={result.told ? 'info' : 'error'} title={result.told ? 'הבדיקה עובדת' : 'המשפט לדוגמה לא זוהה'}>
-        {result.told ? <>המשפט לדוגמה "{result.text}" זוהה בתור {worryNames[result.label]}. על הודעה כזו בשיחה הייתה מגיעה אליך התראה. המשפט לא נשלח לאף אחד.</>
-          : 'המודל ענה, אבל לא התריע על משפט מאיים. כבו והפעילו את הבדיקה מחדש. אם זה חוזר, אל תסמכו עליה.'}</Banner>}
+      {trying && <p className="t-small t-muted">המודל קורא. בפעם הראשונה זה יכול לקחת עד דקה.</p>}
+      {result && (result.told ? <Banner tone="info" title="הייתה מגיעה אליך התראה">"<bdi>{result.text}</bdi>" זוהה בתור {worryNames[result.label]}.</Banner>
+        : own ? <Banner tone="info" title="לא הייתה מגיעה התראה">לפחות לא על ההודעה הזו לבדה. בשיחה אמיתית נקראות גם ההודעות שלפניה, והן יכולות לשנות את התוצאה.</Banner>
+        : <Banner tone="error" title="המשפט לדוגמה לא זוהה">המודל ענה, אבל לא התריע על משפט מאיים. כבו והפעילו את הבדיקה מחדש. אם זה חוזר, אל תסמכו עליה.</Banner>)}
       {error && <Banner tone="error" title="הניסיון לא הצליח">{error.text}</Banner>}
     </div>
   </div>;
@@ -61,26 +66,38 @@ function useMessageCheck(key: string, paused = false) {
   return { value, setValue, failed, load };
 }
 
-/** The settings screen: is it working, and for whom. The switch itself stays with the child. */
-export function MessageCheckSettings({ children, childLink }: { children: { id: string; name: string }[] | null; childLink: (id: string) => { href: string; onClick: (event: MouseEvent) => void } }) {
-  const { value, failed, load } = useMessageCheck('settings');
-  if (!value) return failed ? <EmptyState tone="error" text="לא הצלחנו לטעון את ההגדרה הזו." action={<Button onClick={load}>ניסיון נוסף</Button>}/>
-    : <p className="parent-card t-small t-muted" role="status">טוענים…</p>;
-  const { state, fault } = value.model;
+/** The settings screen: what it is, a demonstration, whether it works, and a switch for each child. */
+export function MessageCheckSettings({ children, disabled }: { children: { id: string; name: string }[] | null; disabled: boolean }) {
+  const [saving, setSaving] = useState(''), [error, setError] = useState<{ id: string; shown: ShownError } | null>(null);
+  const { value, setValue, failed, load } = useMessageCheck('settings', !!saving);
+  const save = async (id: string, enabled: boolean) => {
+    setSaving(id); setError(null);
+    try { setValue(await saveMessageCheck(id, enabled)); } catch (e) { setError({ id, shown: shownError(e) }); } finally { setSaving(''); }
+  };
+  const on = value?.children ?? [];
   return <>
     <section className="parent-card" aria-labelledby="check-title">
       <h2 id="check-title" className="t-title">התראות על הודעות שנראות פוגעות</h2>
       <p>המחשב שבבית קורא הודעות חדשות ומתריע לך על עלבונות, חרם, איומים, מצוקה ופניות חשודות. ההודעות לא נשלחות לשום מקום.</p>
-      {!value.children.length ? <p className="t-small t-muted">הבדיקה כבויה אצל כולם. בחרו ילד או ילדה כדי להפעיל.</p>
-        : state === 'failed' ? <Banner tone="error" title="הבדיקה לא פועלת">{faults[fault ?? 'check']}</Banner> : <CheckStatus value={value}/>}
-      <p className="t-small t-muted">הבדיקה ניסיונית: היא מפספסת חלק מההודעות ולפעמים טועה, אז היא לא מחליפה שיחה עם הילדים.</p>
+      <p className="t-small t-muted">הבדיקה ניסיונית: היא מפספסת חלק מההודעות ולפעמים טועה, אז היא לא מחליפה שיחה עם הילדים. בטאבלט כתוב לילדים שההורה מקבל התראה על הודעות מסוימות.</p>
     </section>
     <section className="parent-section" aria-labelledby="check-children">
-      <h2 id="check-children" className="parent-subhead">הפעלה לכל ילד</h2>
-      {children?.length ? <ul className="parent-card settings-rows">{children.map(child => <li key={child.id}><a {...childLink(child.id)}>
-        <span className="settings-rows__text"><strong><bdi>{child.name}</bdi></strong><small>{value.children.includes(child.id) ? 'פועלת' : 'כבויה'}</small></span>
-        <ChevronRight className="flip" aria-hidden/></a></li>)}</ul>
-        : <p className="parent-card t-small t-muted">{children ? 'עוד אין חשבונות לילדים.' : 'טוענים…'}</p>}
+      <h2 id="check-children" className="parent-subhead">אצל מי להפעיל?</h2>
+      {!value ? failed ? <EmptyState tone="error" text="לא הצלחנו לטעון את ההגדרה הזו." action={<Button onClick={load}>ניסיון נוסף</Button>}/>
+        : <p className="parent-card t-small t-muted" role="status">טוענים…</p>
+        : !children?.length ? <p className="parent-card t-small t-muted">{children ? 'עוד אין חשבונות לילדים.' : 'טוענים…'}</p>
+        : <div className="parent-card message-check">
+            {children.map(child => <Switch key={child.id} label={<bdi>{child.name}</bdi>} checked={on.includes(child.id)} busy={saving === child.id} disabled={disabled || (!!saving && saving !== child.id)}
+              error={error?.id === child.id ? <>{error.shown.text}</> : undefined} onChange={enabled => void save(child.id, enabled)}/>)}
+            {!on.length ? <p className="t-small t-muted">בהפעלה הראשונה השרת מוריד עד 385MB מ־Hugging Face.</p>
+              : value.model.state === 'failed' ? <Banner tone="error" title="הבדיקה לא פועלת"
+                  action={<Button loading={!!saving} disabled={disabled} onClick={() => void save(on[0], true)}>ניסיון נוסף</Button>}>{faults[value.model.fault ?? 'check']}</Banner>
+              : <CheckStatus value={value}/>}
+          </div>}
+    </section>
+    <section className="parent-section" aria-labelledby="check-demo">
+      <h2 id="check-demo" className="parent-subhead">איך זה נראה?</h2>
+      <div className="parent-card"><MessageCheckDemo/></div>
     </section>
   </>;
 }
