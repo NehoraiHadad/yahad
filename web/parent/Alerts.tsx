@@ -1,17 +1,21 @@
 import { useEffect, useRef, useState } from 'react';
-import { Bell, CheckCheck, Eye } from 'lucide-react';
+import { Bell, CheckCheck, Eye, MessageCircleWarning } from 'lucide-react';
 import { shownError, type ShownError } from '../api';
 import { InlineError } from '../ErrorReference';
 import type { FamilyOverview } from '../FamilyProgress';
 import type { PublicMessage } from '../../src/service';
 import { Banner, Button, EmptyState, SegmentedControl, Sheet, SkeletonRows, cx, useToast } from '../ui';
-import { markAlertsRead, readAlerts, readContext, type AlertItem, type AlertKind } from './familyApi';
+import { judgeAlert, markAlertsRead, readAlerts, readContext, worryNames, type AlertItem, type AlertKind, type Answer, type WorryLabel } from './familyApi';
 import { fullTime, listTime } from './format';
 import type { FamilyFeatures } from './Parent';
 
 const childName = (data: FamilyOverview | null, id: string) => data?.children.find(child => child.id === id)?.name ?? 'חשבון שנמחק';
 
+export const worries: Record<WorryLabel, string> = {
+  insult: 'אולי עלבון', exclusion: 'אולי חרם או הדרה', threat: 'אולי איום', selfharm: 'אולי מצוקה', stranger: 'אולי פנייה חשודה',
+};
 export function alertTitle(alert: AlertItem, name: string) {
+  if (alert.kind === 'model') return `${worries[alert.label ?? 'insult'] ?? 'כדאי לבדוק'}, אצל ${name}`;
   return alert.kind === 'word' ? `מילה במעקב אצל ${name}` : `${name} שיתפו איתך הודעה`;
 }
 
@@ -37,7 +41,7 @@ export function AlertRow({ alert, data, onOpen }: { alert: AlertItem; data: Fami
   return <li>
     <button type="button" className={cx('alert-row', !alert.read && 'is-unread')} onClick={onOpen}
       aria-label={`${title}, ${alert.groupTitle}, ${fullTime(alert.time)}${alert.read ? '' : ', לא נקראה'}`}>
-      <span className={cx('alert-row__icon', alert.kind === 'shown' && 'is-shown')} aria-hidden="true">{alert.kind === 'word' ? <Bell/> : <Eye/>}</span>
+      <span className={cx('alert-row__icon', alert.kind === 'shown' && 'is-shown')} aria-hidden="true">{alert.kind === 'word' ? <Bell/> : alert.kind === 'model' ? <MessageCircleWarning/> : <Eye/>}</span>
       <span className="alert-row__text">
         <span className="alert-row__line1"><strong>{title}</strong><time dateTime={new Date(alert.time).toISOString()}>{listTime(alert.time)}</time></span>
         <span className="alert-row__chat" dir="auto">{alert.groupTitle}</span>
@@ -68,7 +72,8 @@ export function useAlerts(kind: AlertKind | 'all', revision: number, enabled: bo
   };
   useEffect(() => { if (enabled) void load(); }, [kind, revision, enabled]);
   const update = (ids: string[]) => setItems(current => current && current.map(item => ids.includes(item.id) ? { ...item, read: true } : item));
-  return { items, cursor, error, loading, load, update };
+  const judged = (id: string, answer: Answer) => setItems(current => current && current.map(item => item.id === id ? { ...item, answer } : item));
+  return { items, cursor, error, loading, load, update, judged };
 }
 
 export function AlertsScreen({ data, features, revision, openChat }: {
@@ -96,9 +101,9 @@ export function AlertsScreen({ data, features, revision, openChat }: {
         onClick={async () => { setMarking(true); if (await mark(unreadIds)) toast.show({ message: 'כל ההתראות סומנו כנקראו.' }); setMarking(false); }}>
         סימון הכול כנקרא</Button>}
     </header>
-    <p className="t-small t-muted parent-screen__lead">מילים שבחרתם להתריע עליהן, והודעות שהילדים בחרו להראות לכם. רק אתם רואים את הרשימה הזו.</p>
+    <p className="t-small t-muted parent-screen__lead">מילים שבחרתם, הודעות שנראות פוגעות, והודעות שהילדים בחרו להראות לכם. רק אתם רואים את הרשימה הזו.</p>
     <SegmentedControl label="סינון התראות" value={kind} onChange={value => setKind(value as AlertKind | 'all')}
-      options={[{ id: 'all', label: 'הכול' }, { id: 'word', label: 'מילים' }, { id: 'shown', label: 'הוצגו לי' }]}/>
+      options={[{ id: 'all', label: 'הכול' }, { id: 'word', label: 'מילים' }, { id: 'model', label: 'בדיקה' }, { id: 'shown', label: 'הוצגו לי' }]}/>
     <InlineError error={markError}/>
     {alerts.error && !alerts.items
         ? <EmptyState tone="error" text="לא הצלחנו לטעון את ההתראות." action={<Button onClick={() => void alerts.load()}>ניסיון נוסף</Button>}>
@@ -113,12 +118,12 @@ export function AlertsScreen({ data, features, revision, openChat }: {
                 {alerts.cursor && <Button loading={alerts.loading} onClick={() => void alerts.load(true)}>טעינת התראות קודמות</Button>}
                 {alerts.error && <InlineError error={alerts.error}/>}
               </>}
-    <AlertDetail alert={open} data={data} onClose={() => setOpen(null)} openChat={openChat}/>
+    <AlertDetail key={open?.id} alert={open} data={data} onJudged={alerts.judged} onClose={() => setOpen(null)} openChat={openChat}/>
   </div>;
 }
 
 /** The alert's message with the 5 before it, read-only. */
-function AlertDetail({ alert, data, onClose, openChat }: { alert: AlertItem | null; data: FamilyOverview | null; onClose: () => void; openChat: () => void }) {
+function AlertDetail({ alert, data, onJudged, onClose, openChat }: { alert: AlertItem | null; data: FamilyOverview | null; onJudged: (id: string, answer: Answer) => void; onClose: () => void; openChat: () => void }) {
   const [context, setContext] = useState<PublicMessage[] | null>(null), [failed, setFailed] = useState(false);
   useEffect(() => {
     setContext(null); setFailed(false);
@@ -134,15 +139,43 @@ function AlertDetail({ alert, data, onClose, openChat }: { alert: AlertItem | nu
     <p className="t-small t-muted"><bdi>{alert.groupTitle}</bdi>, <time dateTime={new Date(alert.time).toISOString()}>{fullTime(alert.time)}</time></p>
     {alert.kind === 'word' && !!alert.words?.length && <p className="t-small">המילים שנמצאו: {alert.words.map((word, index) =>
       <span key={word}>{index ? ', ' : ''}<mark>{word}</mark></span>)}</p>}
+    {alert.kind === 'model' && alert.label === 'selfharm' && <Banner tone="alert" title="אם יש חשש לסכנה מיידית">משטרה 100. ער״ן, עזרה ראשונה נפשית: 1201. מוקד 105 להגנה על ילדים ברשת.</Banner>}
     {!alert.message ? <Banner tone="info" title="ההודעה כבר לא קיימת">היא נמחקה מהשיחה או מהשרת אחרי ההתראה.</Banner>
       : <ol className="alert-context" aria-label="ההודעה וההודעות שלפניה">
           {failed && <li className="t-small t-muted">לא הצלחנו לטעון את ההודעות שלפניה.</li>}
           {(context ?? []).map(message => <ContextMessage key={message.id} message={message}/>)}
           <ContextMessage message={alert.message} words={alert.words} current/>
         </ol>}
-    <p className="t-small t-muted">{alert.kind === 'shown' ? `${name} בחרו להראות לך את ההודעה הזו. אף אחד אחר לא יודע.`
+    {alert.kind === 'model' && <Judge alert={alert} onJudged={onJudged}/>}
+    <p className="t-small t-muted">{alert.kind === 'model' ? `המחשב שבבית סימן את ההודעה הזו, והוא עלול לטעות. ${name} רואים בטאבלט שההתראות פועלות, אבל לא את ההתראה הזו.`
+      : alert.kind === 'shown' ? `${name} בחרו להראות לך את ההודעה הזו. אף אחד אחר לא יודע.`
       : `${name} רואים בטאבלט שההתראות על מילים פועלות, אבל לא את הרשימה ולא את ההתראה הזו.`}</p>
   </Sheet>;
+}
+
+/** "Was this right?": kept on the home server only, with the alert. One tap is enough;
+ * after "wrong" the parent may say what it really was. */
+function Judge({ alert, onJudged }: { alert: AlertItem; onJudged: (id: string, answer: Answer) => void }) {
+  const told = alert.label ?? 'insult';
+  const [value, setValue] = useState<Answer | null>(alert.answer ?? null), [saving, setSaving] = useState<Answer | null>(null), [error, setError] = useState<ShownError | null>(null);
+  const save = async (answer: Answer) => {
+    setSaving(answer); setError(null);
+    try { await judgeAlert(alert.id, answer); setValue(answer); onJudged(alert.id, answer); } catch (e) { setError(shownError(e)); } finally { setSaving(null); }
+  };
+  const wrong = value !== null && value !== told;
+  return <div className="alert-judge" role="group" aria-label="האם ההתראה נכונה?">
+    <p className="t-small">האם ההתראה נכונה? התשובה נשמרת במחשב שבבית.</p>
+    <div className="settings-actions">
+      <Button aria-pressed={value === told} variant={value === told ? 'primary' : undefined} loading={saving === told} onClick={() => void save(told)}>נכונה</Button>
+      <Button aria-pressed={wrong} variant={wrong ? 'primary' : undefined} loading={saving === 'none' && !wrong} onClick={() => { if (!wrong) void save('none'); }}>טעות</Button>
+    </div>
+    {wrong && <label className="alert-judge__kind t-small">מה באמת היה כאן?
+      <select value={value} disabled={saving !== null} onChange={event => void save(event.target.value as Answer)}>
+        <option value="none">שום דבר מדאיג</option>
+        {(Object.keys(worryNames) as WorryLabel[]).filter(kind => kind !== told).map(kind => <option key={kind} value={kind}>{worryNames[kind]}</option>)}
+      </select></label>}
+    <InlineError error={error}/>
+  </div>;
 }
 
 function ContextMessage({ message, words, current }: { message: PublicMessage; words?: string[]; current?: boolean }) {

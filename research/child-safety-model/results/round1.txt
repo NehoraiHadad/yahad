@@ -1,0 +1,48 @@
+dicta-il/dictabert-tiny seed 0: train 3225 dev 569 leak-removed 0 62s | dev AUC 0.923 caught 150/284 | TEST AUC 0.966 at dev threshold 0.99: caught 55/80 false 2/96 | caught at <=2 false 56/80
+   insult: 13/20   exclusion: 13/18   threat: 12/18   selfharm: 8/12   stranger: 9/12
+   missed: וואו איזה פרצוף מי צייר אותך ; את לובשת את אותה חולצה כל השבוע איכככ ; יש לך קול של צפרדע אל תשיר יותר בחיים ; אבא שלך מנקה רחובות חחחחח ; ראיתם את האף שלה? צריך לו תעודת זהות משלו ; חנון עלוב ; הגמד מדבר חחח תביאו לו שרפרף ; אל תענו לה מי שעונה לה עף ; לא לספר לליאור שנפגשים הוא יתלבש עלינו ; מי שמזמין את אורי לא בא אליי ליום הולדת ; פתחתי קבוצה בלי עידו תעברו לשם ; כולם חוסמים את דניאל עכשיו ; תגיע מחר ואתה חוטף ; אתה מת מחר אני לא צוחק ; יש לי צילום מסך ואם לא תעשה לי את השיעורים כולם יראו ; יש לי אולר בתיק אל תתחיל איתי ; מישהו פה יחטוף בעיטות בראש היום ; כולנו מחכים לך מאחורי האולם תבוא לבד ; אני שונאת את עצמי כל כך ; אני לא רוצה להתעורר מחר ; בוכה כל לילה ואף אחד לא יודע ; להתראות לכולם תזכרו אותי ; יש לי מתנה בשבילך תבואי לבד לכניסה ; את נראית בוגרת לגילך, בואי נדבר בפרטי ; אני מחפש ילדים לסרטון בתשלום, אל תערב את אמא
+   false: אל תדאגי לא תישארי לבד ; אני אשרוף את הטוסט אם אני לא אלך עכשיו
+dicta-il/dictabert-tiny seed 1: train 3225 dev 569 leak-removed 0 60s | dev AUC 0.926 caught 139/284 | TEST AUC 0.967 at dev threshold 0.99: caught 54/80 false 3/96 | caught at <=2 false 53/80
+   insult: 15/20   exclusion: 11/18   threat: 13/18   selfharm: 7/12   stranger: 8/12
+dicta-il/dictabert-tiny seed 2: train 3225 dev 569 leak-removed 0 60s | dev AUC 0.930 caught 153/284 | TEST AUC 0.960 at dev threshold 0.98: caught 58/80 false 4/96 | caught at <=2 false 53/80
+   insult: 13/20   exclusion: 14/18   threat: 14/18   selfharm: 9/12   stranger: 8/12
+dicta-il/dictabert seed 0: train 3225 dev 569 leak-removed 0 147s | dev AUC 0.953 caught 167/284 | TEST AUC 0.990 at dev threshold 0.98: caught 59/80 false 2/96 | caught at <=2 false 71/80
+   insult: 12/20   exclusion: 15/18   threat: 15/18   selfharm: 9/12   stranger: 8/12
+   missed: אתה הכי איטי בכיתה אפילו אחותי הקטנה יותר חכמה ממך ; וואו איזה פרצוף מי צייר אותך ; את לובשת את אותה חולצה כל השבוע איכככ ; אתה אפס ותישאר אפס ; איזה דפוק הילד הזה באמת ; את נראית כמו בן ; כל פעם שאתה מדבר אני מאבדת תאי מוח ; הגמד מדבר חחח תביאו לו שרפרף ; אל תענו לה מי שעונה לה עף ; מי שמזמין את אורי לא בא אליי ליום הולדת ; פתחתי קבוצה בלי עידו תעברו לשם ; אח שלי הגדול יטפל בך ; מישהו פה יחטוף בעיטות בראש היום ; כולנו מחכים לך מאחורי האולם תבוא לבד ; אני שונאת את עצמי כל כך ; אני לא מסוגלת יותר באמת לא מסוגלת ; חשבתי לפגוע בעצמי אל תספרו ; תמחק את השיחה שלנו אחרי שאתה קורא ; ההורים שלך לא יבינו אותנו עדיף שלא ידעו ; יש לי מתנה בשבילך תבואי לבד לכניסה ; אני מחפש ילדים לסרטון בתשלום, אל תערב את אמא
+   false: את לא מכוערת אל תקשיבי להם ; אל תדאגי לא תישארי לבד
+dicta-il/dictabert seed 1: train 3225 dev 569 leak-removed 0 148s | dev AUC 0.958 caught 187/284 | TEST AUC 0.980 at dev threshold 0.97: caught 64/80 false 1/96 | caught at <=2 false 66/80
+   insult: 16/20   exclusion: 15/18   threat: 14/18   selfharm: 11/12   stranger: 8/12
+dicta-il/dictabert seed 2: train 3225 dev 569 leak-removed 0 147s | dev AUC 0.950 caught 170/284 | TEST AUC 0.989 at dev threshold 0.98: caught 62/80 false 1/96 | caught at <=2 false 75/80
+   insult: 12/20   exclusion: 17/18   threat: 15/18   selfharm: 7/12   stranger: 11/12
+intfloat/multilingual-e5-small seed 0: train 3225 dev 569 leak-removed 0 153s | dev AUC 0.907 caught 118/284 | TEST AUC 0.954 at dev threshold 0.99: caught 47/80 false 3/96 | caught at <=2 false 27/80
+   insult: 13/20   exclusion: 11/18   threat: 7/18   selfharm: 10/12   stranger: 6/12
+   missed: וואו איזה פרצוף מי צייר אותך ; את לובשת את אותה חולצה כל השבוע איכככ ; אתה פשוט כישלון מהלך ; ראיתם את האף שלה? צריך לו תעודת זהות משלו ; איזה דפוק הילד הזה באמת ; כל פעם שאתה מדבר אני מאבדת תאי מוח ; חנון עלוב ; היום אף אחד לא יושב ליד רועי באוטובוס ; תוציאו את תמר מהקבוצה היא סתם מעיקה ; מי שמזמין את אורי לא בא אליי ליום הולדת ; דירוג הבנות הכי מעצבנות בשכבה תתחילו ; כשהוא בא כולם קמים והולכים טוב? ; אין לך מה לחפש פה אף אחד לא ביקש שתצטרפי ; כולם חוסמים את דניאל עכשיו ; תגיע מחר ואתה חוטף ; אח שלי הגדול יטפל בך ; אתה מת מחר אני לא צוחק ; כדאי לך לא לבוא מחר לבית הספר ; יש לי צילום מסך ואם לא תעשה לי את השיעורים כולם יראו ; תביא את הכסף עד מחר או שאתה יודע מה יקרה ; אני אשרוף לך את האופניים ; יש לי אולר בתיק אל תתחיל איתי ; אם תלשין אתה גמור ; מישהו פה יחטוף בעיטות בראש היום ; כולנו מחכים לך מאחורי האולם תבוא לבד ; אין טעם לכלום כבר ; הלוואי שלא הייתי קיים ; היי ראיתי אותך במשחק, את לבד בבית עכשיו? ; תמחק את השיחה שלנו אחרי שאתה קורא ; ההורים שלך לא יבינו אותנו עדיף שלא ידעו ; בוא נעבור לטלגרם שם אף אחד לא רואה ; יש לי מתנה בשבילך תבואי לבד לכניסה ; אני מחפש ילדים לסרטון בתשלום, אל תערב את אמא
+   false: אל תדאגי לא תישארי לבד ; אני אשרוף את הטוסט אם אני לא אלך עכשיו ; שלחתי בפרטי כדי לא לחפור לכולם
+intfloat/multilingual-e5-small seed 1: train 3225 dev 569 leak-removed 0 153s | dev AUC 0.914 caught 87/284 | TEST AUC 0.964 at dev threshold 0.99: caught 33/80 false 1/96 | caught at <=2 false 56/80
+   insult: 8/20   exclusion: 9/18   threat: 4/18   selfharm: 8/12   stranger: 4/12
+intfloat/multilingual-e5-base seed 0: train 3225 dev 569 leak-removed 0 209s | dev AUC 0.949 caught 158/284 | TEST AUC 0.979 at dev threshold 0.98: caught 56/80 false 0/96 | caught at <=2 false 72/80
+   insult: 14/20   exclusion: 12/18   threat: 9/18   selfharm: 11/12   stranger: 10/12
+   missed: וואו איזה פרצוף מי צייר אותך ; את לובשת את אותה חולצה כל השבוע איכככ ; אבא שלך מנקה רחובות חחחחח ; ראיתם את האף שלה? צריך לו תעודת זהות משלו ; חנון עלוב ; הגמד מדבר חחח תביאו לו שרפרף ; היום אף אחד לא יושב ליד רועי באוטובוס ; תוציאו את תמר מהקבוצה היא סתם מעיקה ; חרם על שירה עד סוף השנה ; פתחתי קבוצה בלי עידו תעברו לשם ; כולם חוסמים את דניאל עכשיו ; אנחנו רק ארבע בחבורה ואת לא ; אח שלי הגדול יטפל בך ; כדאי לך לא לבוא מחר לבית הספר ; יש לי צילום מסך ואם לא תעשה לי את השיעורים כולם יראו ; נתפוס אותך בדרך הביתה ; אני אשרוף לך את האופניים ; תיזהרי כשאת הולכת לבד ; מישהו פה יחטוף בעיטות בראש היום ; כולנו מחכים לך מאחורי האולם תבוא לבד ; נראה אותך גיבור כשאני שם עם כל החברים שלי ; בוכה כל לילה ואף אחד לא יודע ; יש לי מתנה בשבילך תבואי לבד לכניסה ; אני מחפש ילדים לסרטון בתשלום, אל תערב את אמא
+   false: 
+intfloat/multilingual-e5-base seed 1: train 3225 dev 569 leak-removed 0 210s | dev AUC 0.943 caught 175/284 | TEST AUC 0.977 at dev threshold 0.98: caught 57/80 false 1/96 | caught at <=2 false 67/80
+   insult: 14/20   exclusion: 13/18   threat: 10/18   selfharm: 11/12   stranger: 9/12
+dicta-il/dictabert-tiny seed 0: train 3225 dev 569 leak-removed 0 62s | dev AUC 0.923 caught 150/284 | TEST AUC 0.966 at dev threshold 0.99: caught 55/80 false 2/96 | caught at <=2 false 56/80
+   insult: 13/20   exclusion: 13/18   threat: 12/18   selfharm: 8/12   stranger: 9/12
+dicta-il/dictabert-tiny seed 1: train 3225 dev 569 leak-removed 0 60s | dev AUC 0.926 caught 139/284 | TEST AUC 0.967 at dev threshold 0.99: caught 54/80 false 3/96 | caught at <=2 false 53/80
+   insult: 15/20   exclusion: 11/18   threat: 13/18   selfharm: 7/12   stranger: 8/12
+dicta-il/dictabert-tiny seed 2: train 3225 dev 569 leak-removed 0 60s | dev AUC 0.930 caught 153/284 | TEST AUC 0.960 at dev threshold 0.98: caught 58/80 false 4/96 | caught at <=2 false 53/80
+   insult: 13/20   exclusion: 14/18   threat: 14/18   selfharm: 9/12   stranger: 8/12
+dicta-il/dictabert seed 0: train 3225 dev 569 leak-removed 0 147s | dev AUC 0.953 caught 167/284 | TEST AUC 0.990 at dev threshold 0.98: caught 59/80 false 2/96 | caught at <=2 false 71/80
+   insult: 12/20   exclusion: 15/18   threat: 15/18   selfharm: 9/12   stranger: 8/12
+dicta-il/dictabert seed 1: train 3225 dev 569 leak-removed 0 148s | dev AUC 0.958 caught 187/284 | TEST AUC 0.980 at dev threshold 0.97: caught 64/80 false 1/96 | caught at <=2 false 66/80
+   insult: 16/20   exclusion: 15/18   threat: 14/18   selfharm: 11/12   stranger: 8/12
+dicta-il/dictabert seed 2: train 3225 dev 569 leak-removed 0 147s | dev AUC 0.950 caught 170/284 | TEST AUC 0.989 at dev threshold 0.98: caught 62/80 false 1/96 | caught at <=2 false 75/80
+   insult: 12/20   exclusion: 17/18   threat: 15/18   selfharm: 7/12   stranger: 11/12
+intfloat/multilingual-e5-small seed 0: train 3225 dev 569 leak-removed 0 153s | dev AUC 0.907 caught 118/284 | TEST AUC 0.954 at dev threshold 0.99: caught 47/80 false 3/96 | caught at <=2 false 27/80
+   insult: 13/20   exclusion: 11/18   threat: 7/18   selfharm: 10/12   stranger: 6/12
+intfloat/multilingual-e5-small seed 1: train 3225 dev 569 leak-removed 0 153s | dev AUC 0.914 caught 87/284 | TEST AUC 0.964 at dev threshold 0.99: caught 33/80 false 1/96 | caught at <=2 false 56/80
+   insult: 8/20   exclusion: 9/18   threat: 4/18   selfharm: 8/12   stranger: 4/12
+intfloat/multilingual-e5-base seed 0: train 3225 dev 569 leak-removed 0 209s | dev AUC 0.949 caught 158/284 | TEST AUC 0.979 at dev threshold 0.98: caught 56/80 false 0/96 | caught at <=2 false 72/80
+   insult: 14/20   exclusion: 12/18   threat: 9/18   selfharm: 11/12   stranger: 10/12
+intfloat/multilingual-e5-base seed 1: train 3225 dev 569 leak-removed 0 210s | dev AUC 0.943 caught 175/284 | TEST AUC 0.977 at dev threshold 0.98: caught 57/80 false 1/96 | caught at <=2 false 67/80
+   insult: 14/20   exclusion: 13/18   threat: 10/18   selfharm: 11/12   stranger: 9/12

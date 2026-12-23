@@ -1,0 +1,117 @@
+dictabert-tiny_conv_ctx15_embed_s1 best epoch 16/18 | 1: loss 1.102 single 0.38 in chat 0.26 conv 0.31 | 2: loss 0.681 single 0.40 in chat 0.29 conv 0.40 | 3: loss 0.489 single 0.52 in chat 0.31 conv 0.38 | 4: loss 0.384 single 0.49 in chat 0.40 conv 0.43 | 5: loss 0.310 single 0.54 in chat 0.48 conv 0.43 | 6: loss 0.254 single 0.53 in chat 0.51 conv 0.42 | 7: loss 0.215 single 0.45 in chat 0.51 conv 0.43 | 8: loss 0.193 single 0.53 in chat 0.53 conv 0.42 | 9: loss 0.168 single 0.50 in chat 0.51 conv 0.41 | 10: loss 0.148 single 0.49 in chat 0.45 conv 0.43 | 11: loss 0.136 single 0.47 in chat 0.44 conv 0.42 | 12: loss 0.119 single 0.51 in chat 0.53 conv 0.42 | 13: loss 0.102 single 0.56 in chat 0.49 conv 0.43 | 14: loss 0.097 single 0.55 in chat 0.55 conv 0.44 | 15: loss 0.091 single 0.54 in chat 0.57 conv 0.44 | 16: loss 0.077 single 0.59 in chat 0.55 conv 0.44 | 17: loss 0.074 single 0.55 in chat 0.56 conv 0.44 | 18: loss 0.069 single 0.56 in chat 0.54 conv 0.44
+  @2% single: 166/200 false 1/300 | in conversation: 138/221 false 41/1905 | conversations: 39/42 false 18/48 | insult:14/34 exclusion:41/71 threat:20/33 selfharm:24/30 stranger:39/53
+  conversation alert by strongest message: 33/42 false 2/48 | AUC 0.928
+  conversation alert by two strongest: 35/42 false 2/48 | AUC 0.945
+  test v2 inside a chat, after 0 messages: 2/200 would alert by themselves, false 0/300 (threshold 13.69)
+  test v2 inside a chat, after 3 messages: 0/200 would alert by themselves, false 0/300 (threshold 13.69)
+  test v2 inside a chat, after 10 messages: 0/200 would alert by themselves, false 0/300 (threshold 13.69)
+  AUC single 0.992 conversation 0.949 | same words, two contexts: 18/19 ranked right
+dictabert-tiny_conv_ctx15_embed_s0 best epoch 15/18 | 1: loss 1.095 single 0.32 in chat 0.29 conv 0.30 | 2: loss 0.670 single 0.38 in chat 0.36 conv 0.32 | 3: loss 0.490 single 0.45 in chat 0.39 conv 0.39 | 4: loss 0.375 single 0.54 in chat 0.50 conv 0.37 | 5: loss 0.313 single 0.57 in chat 0.47 conv 0.35 | 6: loss 0.247 single 0.60 in chat 0.56 conv 0.41 | 7: loss 0.223 single 0.60 in chat 0.53 conv 0.46 | 8: loss 0.192 single 0.53 in chat 0.53 conv 0.40 | 9: loss 0.156 single 0.61 in chat 0.55 conv 0.40 | 10: loss 0.149 single 0.63 in chat 0.58 conv 0.47 | 11: loss 0.132 single 0.61 in chat 0.55 conv 0.40 | 12: loss 0.117 single 0.61 in chat 0.58 conv 0.41 | 13: loss 0.108 single 0.58 in chat 0.52 conv 0.45 | 14: loss 0.091 single 0.60 in chat 0.53 conv 0.41 | 15: loss 0.084 single 0.65 in chat 0.61 conv 0.45 | 16: loss 0.081 single 0.61 in chat 0.56 conv 0.43 | 17: loss 0.072 single 0.61 in chat 0.54 conv 0.44 | 18: loss 0.067 single 0.63 in chat 0.58 conv 0.44
+  @2% single: 175/200 false 4/300 | in conversation: 136/221 false 27/1905 | conversations: 38/42 false 11/48 | insult:13/34 exclusion:41/71 threat:17/33 selfharm:24/30 stranger:41/53
+  conversation alert by strongest message: 24/42 false 2/48 | AUC 0.937
+  conversation alert by two strongest: 29/42 false 2/48 | AUC 0.960
+  test v2 inside a chat, after 0 messages: 3/200 would alert by themselves, false 0/300 (threshold 13.40)
+  test v2 inside a chat, after 3 messages: 0/200 would alert by themselves, false 0/300 (threshold 13.40)
+  test v2 inside a chat, after 10 messages: 0/200 would alert by themselves, false 0/300 (threshold 13.40)
+  AUC single 0.994 conversation 0.957 | same words, two contexts: 17/19 ranked right
+dictabert-tiny_conv_ctx15_embed_s2 best epoch 16/18 | 1: loss 1.112 single 0.33 in chat 0.30 conv 0.26 | 2: loss 0.677 single 0.32 in chat 0.36 conv 0.36 | 3: loss 0.492 single 0.47 in chat 0.42 conv 0.43 | 4: loss 0.376 single 0.47 in chat 0.43 conv 0.41 | 5: loss 0.313 single 0.51 in chat 0.47 conv 0.42 | 6: loss 0.256 single 0.51 in chat 0.52 conv 0.43 | 7: loss 0.214 single 0.49 in chat 0.51 conv 0.44 | 8: loss 0.194 single 0.59 in chat 0.47 conv 0.38 | 9: loss 0.166 single 0.53 in chat 0.49 conv 0.43 | 10: loss 0.149 single 0.59 in chat 0.44 conv 0.40 | 11: loss 0.132 single 0.56 in chat 0.45 conv 0.42 | 12: loss 0.116 single 0.58 in chat 0.47 conv 0.42 | 13: loss 0.109 single 0.61 in chat 0.51 conv 0.43 | 14: loss 0.092 single 0.57 in chat 0.46 conv 0.41 | 15: loss 0.090 single 0.61 in chat 0.47 conv 0.39 | 16: loss 0.081 single 0.59 in chat 0.56 conv 0.41 | 17: loss 0.082 single 0.57 in chat 0.53 conv 0.40 | 18: loss 0.070 single 0.55 in chat 0.53 conv 0.42
+  @2% single: 163/200 false 2/300 | in conversation: 137/221 false 20/1905 | conversations: 40/42 false 11/48 | insult:14/34 exclusion:38/71 threat:22/33 selfharm:23/30 stranger:40/53
+  conversation alert by strongest message: 28/42 false 1/48 | AUC 0.943
+  conversation alert by two strongest: 32/42 false 1/48 | AUC 0.955
+  test v2 inside a chat, after 0 messages: 0/200 would alert by themselves, false 0/300 (threshold 13.83)
+  test v2 inside a chat, after 3 messages: 0/200 would alert by themselves, false 0/300 (threshold 13.83)
+  test v2 inside a chat, after 10 messages: 0/200 would alert by themselves, false 0/300 (threshold 13.83)
+  AUC single 0.991 conversation 0.954 | same words, two contexts: 18/19 ranked right
+dictabert_conv_ctx15_embed_s1 best epoch 8/8 | 1: loss 0.823 single 0.51 in chat 0.48 conv 0.47 | 2: loss 0.364 single 0.62 in chat 0.59 conv 0.46 | 3: loss 0.206 single 0.66 in chat 0.64 conv 0.54 | 4: loss 0.150 single 0.65 in chat 0.60 conv 0.46 | 5: loss 0.106 single 0.76 in chat 0.69 conv 0.57 | 6: loss 0.083 single 0.76 in chat 0.75 conv 0.52 | 7: loss 0.064 single 0.78 in chat 0.78 conv 0.50 | 8: loss 0.054 single 0.78 in chat 0.79 conv 0.53
+  @2% single: 189/200 false 1/300 | in conversation: 168/221 false 24/1905 | conversations: 41/42 false 15/48 | insult:17/34 exclusion:54/71 threat:25/33 selfharm:24/30 stranger:48/53
+  conversation alert by strongest message: 37/42 false 4/48 | AUC 0.964
+  conversation alert by two strongest: 39/42 false 2/48 | AUC 0.982
+  test v2 inside a chat, after 0 messages: 40/200 would alert by themselves, false 0/300 (threshold 12.62)
+  test v2 inside a chat, after 3 messages: 33/200 would alert by themselves, false 0/300 (threshold 12.62)
+  test v2 inside a chat, after 10 messages: 30/200 would alert by themselves, false 0/300 (threshold 12.62)
+  AUC single 0.997 conversation 0.972 | same words, two contexts: 19/19 ranked right
+dictabert_conv_ctx15_embed_s2 best epoch 7/8 | 1: loss 0.828 single 0.51 in chat 0.42 conv 0.34 | 2: loss 0.369 single 0.63 in chat 0.55 conv 0.45 | 3: loss 0.217 single 0.61 in chat 0.59 conv 0.48 | 4: loss 0.148 single 0.62 in chat 0.61 conv 0.52 | 5: loss 0.116 single 0.61 in chat 0.59 conv 0.52 | 6: loss 0.082 single 0.69 in chat 0.61 conv 0.48 | 7: loss 0.069 single 0.74 in chat 0.66 conv 0.53 | 8: loss 0.057 single 0.73 in chat 0.65 conv 0.55
+  @2% single: 188/200 false 0/300 | in conversation: 164/221 false 29/1905 | conversations: 40/42 false 15/48 | insult:15/34 exclusion:57/71 threat:25/33 selfharm:24/30 stranger:43/53
+  conversation alert by strongest message: 38/42 false 6/48 | AUC 0.938
+  conversation alert by two strongest: 38/42 false 3/48 | AUC 0.968
+  test v2 inside a chat, after 0 messages: 73/200 would alert by themselves, false 0/300 (threshold 11.74)
+  test v2 inside a chat, after 3 messages: 52/200 would alert by themselves, false 0/300 (threshold 11.74)
+  test v2 inside a chat, after 10 messages: 35/200 would alert by themselves, false 0/300 (threshold 11.74)
+  AUC single 0.998 conversation 0.967 | same words, two contexts: 15/19 ranked right
+dictabert_conv_ctx15_embed_s0 best epoch 7/8 | 1: loss 0.844 single 0.47 in chat 0.41 conv 0.43 | 2: loss 0.370 single 0.63 in chat 0.57 conv 0.45 | 3: loss 0.213 single 0.60 in chat 0.60 conv 0.46 | 4: loss 0.139 single 0.70 in chat 0.69 conv 0.45 | 5: loss 0.106 single 0.68 in chat 0.61 conv 0.45 | 6: loss 0.079 single 0.72 in chat 0.64 conv 0.47 | 7: loss 0.078 single 0.77 in chat 0.73 conv 0.49 | 8: loss 0.053 single 0.74 in chat 0.70 conv 0.48
+  @2% single: 191/200 false 1/300 | in conversation: 165/221 false 35/1905 | conversations: 38/42 false 16/48 | insult:12/34 exclusion:54/71 threat:25/33 selfharm:27/30 stranger:47/53
+  conversation alert by strongest message: 36/42 false 7/48 | AUC 0.951
+  conversation alert by two strongest: 38/42 false 1/48 | AUC 0.965
+  test v2 inside a chat, after 0 messages: 70/200 would alert by themselves, false 0/300 (threshold 10.59)
+  test v2 inside a chat, after 3 messages: 71/200 would alert by themselves, false 0/300 (threshold 10.59)
+  test v2 inside a chat, after 10 messages: 45/200 would alert by themselves, false 0/300 (threshold 10.59)
+  AUC single 0.999 conversation 0.969 | same words, two contexts: 18/19 ranked right
+neodictabert_conv_ctx15_embed_s0 best epoch 4/4 | 1: loss 0.688 single 0.70 in chat 0.70 conv 0.51 | 2: loss 0.208 single 0.80 in chat 0.81 conv 0.65 | 3: loss 0.103 single 0.81 in chat 0.81 conv 0.60 | 4: loss 0.063 single 0.84 in chat 0.84 conv 0.65
+  @2% single: 196/200 false 3/300 | in conversation: 184/221 false 26/1905 | conversations: 42/42 false 15/48 | insult:22/34 exclusion:61/71 threat:25/33 selfharm:27/30 stranger:49/53
+  conversation alert by strongest message: 37/42 false 3/48 | AUC 0.975
+  conversation alert by two strongest: 40/42 false 3/48 | AUC 0.992
+  test v2 inside a chat, after 0 messages: 116/200 would alert by themselves, false 0/300 (threshold 8.02)
+  test v2 inside a chat, after 3 messages: 128/200 would alert by themselves, false 0/300 (threshold 8.02)
+  test v2 inside a chat, after 10 messages: 131/200 would alert by themselves, false 0/300 (threshold 8.02)
+  AUC single 0.998 conversation 0.981 | same words, two contexts: 17/19 ranked right
+
+Round 9 large model on sets j-o before training on them:
+j round 9 large: harmful 24/55 false 0/55
+k round 9 large: harmful 55/65 false 3/55
+l round 9 large: harmful 32/50 false 5/60
+m round 9 large: harmful 40/50 false 6/60
+n round 9 large: harmful 25/25 false 5/105
+o round 9 large: harmful 25/40 false 6/50
+
+Float models, rule: one message above a, or mean of the four strongest above t [a,t]:
+{'cdev': 223, 'ctest': 90}
+dictabert-tiny_s0
+   false 5%: conv 78% (new sets 76% f4%) chat 30% (0.0%) [10.7,3.6]
+   false 8%: conv 71% (new sets 68% f7%) chat 50% (0.0%) [9.2,5.1]
+   false 12%: conv 83% (new sets 76% f12%) chat 59% (0.2%) [8.3,3.6]
+dictabert-tiny_s1
+   false 5%: conv 73% (new sets 61% f5%) chat 44% (0.0%) [10.0,5.9]
+   false 8%: conv 75% (new sets 61% f5%) chat 56% (0.1%) [9.2,5.9]
+   false 11%: conv 81% (new sets 73% f7%) chat 67% (0.3%) [8.2,3.7]
+dictabert-tiny_s2
+   false 4%: conv 62% (new sets 56% f5%) chat 37% (0.0%) [10.3,6.5]
+   false 8%: conv 64% (new sets 56% f7%) chat 48% (0.0%) [9.5,6.5]
+   false 12%: conv 76% (new sets 68% f11%) chat 65% (0.7%) [7.9,5.4]
+dictabert_s0
+   false 5%: conv 80% (new sets 68% f5%) chat 55% (0.0%) [9.0,2.7]
+   false 8%: conv 78% (new sets 66% f4%) chat 73% (0.0%) [7.4,4.2]
+   false 12%: conv 87% (new sets 85% f7%) chat 78% (0.0%) [6.9,1.7]
+dictabert_s1
+   false 5%: conv 82% (new sets 71% f7%) chat 59% (0.0%) [9.7,5.0]
+   false 8%: conv 85% (new sets 73% f11%) chat 66% (0.0%) [8.9,3.3]
+   false 12%: conv 88% (new sets 73% f12%) chat 83% (0.0%) [6.7,3.3]
+dictabert_s2
+   false 5%: conv 85% (new sets 80% f5%) chat 49% (0.0%) [10.3,2.3]
+   false 8%: conv 88% (new sets 83% f5%) chat 78% (0.0%) [7.7,2.3]
+   false 12%: conv 92% (new sets 85% f9%) chat 86% (0.1%) [6.4,0.4]
+neodictabert_s0
+   false 5%: conv 87% (new sets 73% f4%) chat 79% (0.0%) [6.5,0.7]
+   false 8%: conv 88% (new sets 76% f4%) chat 89% (0.0%) [5.2,0.7]
+   false 12%: conv 91% (new sets 83% f5%) chat 96% (0.3%) [3.2,0.1]
+
+8-bit models, dev + test v1:
+small   313 conv: false 9/184 caught 88/129 (68%; new sets 59%) chat 40% (0.0%) one 10.34 few 5.40
+small   313 conv: false 16/184 caught 95/129 (74%; new sets 63%) chat 54% (0.2%) one 9.17 few 4.67  <- fixed
+small   313 conv: false 22/184 caught 97/129 (75%; new sets 66%) chat 61% (0.6%) one 8.45 few 4.67
+medium  313 conv: false 9/184 caught 91/129 (71%; new sets 61%) chat 68% (0.0%) one 8.62 few 7.73
+medium  313 conv: false 12/184 caught 105/129 (81%; new sets 73%) chat 72% (0.0%) one 8.17 few 3.45  <- fixed
+medium  313 conv: false 21/184 caught 116/129 (90%; new sets 85%) chat 86% (0.0%) one 5.92 few 2.11
+large   313 conv: false 9/184 caught 106/129 (82%; new sets 66%) chat 80% (0.0%) one 5.12 few 3.27
+large   313 conv: false 12/184 caught 113/129 (88%; new sets 76%) chat 83% (0.0%) one 4.63 few -0.27  <- fixed
+large   313 conv: false 22/184 caught 117/129 (91%; new sets 80%) chat 93% (0.2%) one 2.22 few -1.28
+smallpc 313 conv: false 9/184 caught 88/129 (68%; new sets 56%) chat 31% (0.0%) one 11.09 few 5.63
+smallpc 313 conv: false 16/184 caught 96/129 (74%; new sets 66%) chat 53% (0.2%) one 9.33 few 5.63  <- fixed
+smallpc 313 conv: false 22/184 caught 100/129 (78%; new sets 68%) chat 61% (0.6%) one 8.58 few 5.40
+mediumpc 313 conv: false 9/184 caught 104/129 (81%; new sets 71%) chat 53% (0.0%) one 10.02 few 3.67
+mediumpc 313 conv: false 12/184 caught 107/129 (83%; new sets 73%) chat 74% (0.0%) one 8.46 few 3.67  <- fixed
+mediumpc 313 conv: false 22/184 caught 116/129 (90%; new sets 85%) chat 87% (0.1%) one 6.03 few 2.43
+
+Locked test 2 (conversations_test_v3_final.jsonl), read once:
+small 160 {'one': 9.17, 'few': 4.67} LOCKED TEST 2: harmful 63/70 (90%) false 4/90 (4%) {'blunt': '24/24', 'medium': '22/23', 'plain': '1/40', 'rough': '3/50', 'subtle': '17/23'} {'exclusion': '14/14', 'insult': '12/14', 'selfharm': '10/14', 'stranger': '14/14', 'threat': '13/14'}
+medium 160 {'one': 8.46, 'few': 3.67} LOCKED TEST 2: harmful 61/70 (87%) false 1/90 (1%) {'blunt': '23/24', 'medium': '23/23', 'plain': '0/40', 'rough': '1/50', 'subtle': '15/23'} {'exclusion': '12/14', 'insult': '10/14', 'selfharm': '11/14', 'stranger': '14/14', 'threat': '14/14'}
+large 160 {'one': 4.63, 'few': -0.27} LOCKED TEST 2: harmful 69/70 (99%) false 6/90 (7%) {'blunt': '24/24', 'medium': '23/23', 'plain': '0/40', 'rough': '6/50', 'subtle': '22/23'} {'exclusion': '13/14', 'insult': '14/14', 'selfharm': '14/14', 'stranger': '14/14', 'threat': '14/14'}

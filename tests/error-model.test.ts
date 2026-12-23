@@ -27,7 +27,7 @@ function serverErrorCodes() {
   const codes = new Set<string>();
   for (const path of sources('src')) {
     const text = readFileSync(new URL(path, root), 'utf8');
-    for (const match of text.matchAll(/new (AppError|UsageError|ChildAccessError|VoiceRejection)\(/g)) {
+    for (const match of text.matchAll(/new (AppError|UsageError|ChildAccessError|VoiceRejection|RateWindows)\(/g)) {
       let depth = 1, end = match.index! + match[0].length;
       while (depth && end < text.length) { const c = text[end++]; if (c === '(') depth++; else if (c === ')') depth--; }
       for (const literal of text.slice(match.index! + match[0].length, end).matchAll(/'([A-Z][A-Z0-9_]+)'/g)) codes.add(literal[1]);

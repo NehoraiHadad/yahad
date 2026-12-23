@@ -8,6 +8,8 @@ import { initializeMediaAttempts } from './media-attempts.js';
 import { fitMentions } from './mentions.js';
 import { initializeSafety, SafetyFindings } from './safety/findings.js';
 import { SafetyQueue, observeMessage } from './safety/queue.js';
+import { SAFETY_LIMITS } from './safety/types.js';
+import { initializeAi } from './ai/service.js';
 import { initializeSharing, SharingSettings } from './sharing/settings.js';
 import { restrictedStoredMessage, restrictedPlaceholder } from './connectors/message-retention.js';
 import { Diagnostics } from './diagnostics.js';
@@ -59,6 +61,7 @@ export class Store {
   /** Word alerts and "show my parent" (src/safety). */
   readonly safety!: SafetyFindings;
   readonly safetyQueue!: SafetyQueue;
+  readonly safetyModelQueue!: SafetyQueue;
   /** What a child's use of the account shows others (src/sharing). */
   readonly sharing!: SharingSettings;
   constructor(config: Config, options: { usageClock?: () => number } = {}) {
@@ -119,6 +122,8 @@ export class Store {
       initializeSafety(this);
       this.safety = new SafetyFindings(this);
       this.safetyQueue = new SafetyQueue(this);
+      this.safetyModelQueue = new SafetyQueue(this, { ...SAFETY_LIMITS, queueRows: SAFETY_LIMITS.modelQueueRows }, 'safety_model_queue');
+      initializeAi(this);
       initializeSharing(this);
       this.sharing = new SharingSettings(this);
       this.cleanOrphans();
@@ -408,7 +413,7 @@ export class Store {
       for(const row of pollWork)this.run('INSERT OR IGNORE INTO pending_poll_votes VALUES(?,?,?,?,?,?)',
         row.family_id,row.group_id,row.target,row.slot,row.received,row.body);
       recordUnread(this, f, m, isNew, live);
-      observeMessage(this.safety, this.safetyQueue, f, m, isNew && live ? 'new' : 'other');
+      observeMessage(this.safety, this.safetyQueue, this.safetyModelQueue, f, m, isNew && live ? 'new' : 'other');
       this.db.exec('RELEASE message_with_unread');
     } catch (error) {
       this.db.exec('ROLLBACK TO message_with_unread; RELEASE message_with_unread');
@@ -418,7 +423,7 @@ export class Store {
   }
   /** A stored message's text changed (an edit): word alerts check it again. */
   messageEdited(f: string, m: StoredMessage) {
-    observeMessage(this.safety, this.safetyQueue, f, m, 'edit');
+    observeMessage(this.safety, this.safetyQueue, this.safetyModelQueue, f, m, 'edit');
   }
   messages(f: string, g: string, cursor?: { time: number; id: string }, limit = 40): StoredMessage[] {
     if (!this.retained(f, g)) return [];

@@ -6,7 +6,7 @@ import { appHistory } from '../ui/layers';
  * (web/browserNavigation.ts) is carried over unchanged on every push. */
 export const childTabs = ['chats', 'time', 'account', 'tablet'] as const;
 export type ChildTab = typeof childTabs[number];
-export const settingsSections = ['connection', 'storage', 'updates', 'appearance', 'account', 'address', 'diagnostics', 'about', 'danger'] as const;
+export const settingsSections = ['connection', 'storage', 'updates', 'ai', 'appearance', 'account', 'address', 'diagnostics', 'about', 'danger'] as const;
 export type SettingsSection = typeof settingsSections[number];
 
 export type ParentRoute =

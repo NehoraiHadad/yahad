@@ -95,12 +95,14 @@ test('message actions: own edits within the window, delete for the author or par
   const caps = { reply: true, reactions: true, edit: true, delete: true, editWindowMs: 60_000 };
   const child = { userId: 'child', isParent: false, showParent: true };
   const own = msg({ fromMe: true, authorUserId: 'child', time: NOW - 1000 });
-  assert.deepEqual(messageActions(own, caps, child, NOW), { react: true, reply: true, copy: true, forward: false, showParent: true, edit: true, delete: true });
+  assert.deepEqual(messageActions(own, caps, child, NOW), { react: true, reply: true, copy: true, forward: false, showParent: true, missed: false, edit: true, delete: true });
   assert.equal(messageActions(own, caps, child, NOW + 120_000).edit, false, 'edit window passed');
   const sibling = msg({ fromMe: true, authorUserId: 'other-child' });
   assert.equal(messageActions(sibling, caps, child, NOW).delete, false, 'another account sent it from the shared number');
   assert.equal(messageActions(sibling, caps, { userId: 'p', isParent: true, showParent: true }, NOW).delete, true);
   assert.equal(messageActions(msg(), caps, { userId: 'p', isParent: true, showParent: true }, NOW).showParent, false, 'never for a parent');
+  const missed = (m: PublicMessage, isParent = true, on = true) => messageActions(m, caps, { userId: 'p', isParent, showParent: false, missed: on }, NOW).missed;
+  assert.deepEqual([missed(msg()), missed(sibling), missed(msg({ fromMe: true, authorUserId: 'p' })), missed(msg(), false), missed(msg(), true, false)], [true, true, false, false, false]);
   assert.equal(messageActions(msg(), caps, { ...child, showParent: false }, NOW).showParent, false, 'hidden after a 404');
   assert.equal(messageActions(msg({ actions: { reply: false, reactions: false, edit: false, delete: false } }), caps, child, NOW).reply, false);
 });

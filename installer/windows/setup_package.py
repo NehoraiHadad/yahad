@@ -221,7 +221,7 @@ def validate_payload_source(repo, prepared, records, version, source, tracked):
     outputs = {o.get('path'):o for o in server.get('outputs', []) if isinstance(o, dict)}
     if set(outputs)!=set(bundle.SERVER): raise PackageError('Server bundle record')
     for name, output in outputs.items():
-        record, entry = records.get(name), 'src/'+PurePosixPath(name).stem+'.ts'
+        record, entry = records.get(name), bundle.SERVER_ENTRIES[name]
         if (not record or record['sha256']!=output.get('sha256') or record['size']!=output.get('size') or output.get('entry')!=entry or
                 not isinstance(output.get('sources'), list) or entry not in output['sources'] or not set(output['sources'])<=sources.keys()):
             raise PackageError('Server bundle record differs')

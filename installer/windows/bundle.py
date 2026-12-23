@@ -18,14 +18,18 @@ import stat
 class BundleError(ValueError): pass
 
 
-# One self-contained ESM file for the single process entry; never split into chunks.
-SERVER = ('app/server/main.mjs',)
+# One self-contained ESM file for each process entry (the server, and the message check it
+# starts); never split into chunks.
+SERVER_ENTRIES = {'app/server/main.mjs': 'src/main.ts', 'app/server/message-check.mjs': 'src/safety/model/process.ts'}
+SERVER = tuple(SERVER_ENTRIES)
 APP_ROOTS = ('app/server/', 'app/dist/', 'app/fixtures/', 'app/deploy/', 'app/legal/')
 # What the server build writes (scripts/build-server.mjs) and what the app staging
 # adds beside it (prepare_core_fixture.py): the app track's own legal records.
 APP_LEGAL = ('app/legal/server-bundle.json', 'app/legal/ThirdPartyNotices-server.txt', 'app/legal/build-inputs.json',
              'app/legal/SBOM.json', 'app/legal/Yahad-LICENSE.txt')
-REQUIRED = ('app/package.json', *SERVER, 'app/dist/index.html', 'app/deploy/lan-capabilities.json', 'app/deploy/lan-help.html', *APP_LEGAL)
+# The installer's own reader (AppMemberPolicy.cs) requires these. validate() below requires
+# every SERVER file, so a package never leaves here without the message check.
+REQUIRED = ('app/package.json', SERVER[0], 'app/dist/index.html', 'app/deploy/lan-capabilities.json', 'app/deploy/lan-help.html', *APP_LEGAL)
 REFUSED_DIRECTORIES = ('app/src/', 'app/node_modules/', 'app/native/')
 REFUSED_FILES = ('app/package-lock.json',)
 REFUSED_SUFFIXES = ('.node', '.exe', '.dll', '.ps1', '.cmd', '.bat')

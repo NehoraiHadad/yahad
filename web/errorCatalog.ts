@@ -51,6 +51,14 @@ export const errorCatalog: Record<string, CatalogEntry> = {
   PARENT_ONLY: { category: 'USER_ACTION', retry: false, text: 'הפעולה זמינה להורה בלבד.' },
   CHILD_ONLY: { category: 'DEFECT', retry: false, text: 'הפעולה הזאת שייכת לחשבון של ילד או ילדה. ' + supportParent },
 
+  // A second opinion from an AI (parent only)
+  AI_KEY_NEEDED: { category: 'USER_ACTION', retry: false, text: 'חסר מפתח. הדביקו את המפתח ונסו שוב.' },
+  AI_SUBSCRIPTION_TOKEN: { category: 'USER_ACTION', retry: false,
+    text: 'זה קוד כניסה למנוי ולא מפתח. חברת Anthropic לא מרשה לאפליקציות אחרות להחזיק אותו, ולכן הוא לא נשמר. צריך מפתח API.' },
+  AI_ADDRESS: { category: 'USER_ACTION', retry: false,
+    text: 'הכתובת לא מתאימה. כתובת באינטרנט צריכה להתחיל ב־https. כתובת שמתחילה ב־http מתאימה רק למחשב בבית.' },
+  AI_WAIT: { category: 'TRANSIENT', retry: true, text: 'היו כמה ניסיונות ברצף. חכו דקה ונסו שוב.' },
+
   // Setup
   SETUP_CLOSED: { category: 'USER_ACTION', retry: false,
     text: 'קישור ההכנה פג או שכבר נוצר חשבון. אם נוצר, עברו לכניסה; אחרת פתחו קישור חדש מהמתקין.' },
@@ -108,6 +116,11 @@ export const errorCatalog: Record<string, CatalogEntry> = {
   UNSUPPORTED: { category: 'USER_ACTION', retry: false, text: 'הפעולה אינה נתמכת בחיבור הנוכחי.' },
   SHARING_OFF: { category: 'USER_ACTION', retry: false, text: 'ההורה כיבה את האפשרות הזאת בהגדרות של החשבון שלך.',
     parent: 'האפשרות הזאת כבויה לילד או לילדה בהגדרות "מה אחרים רואים".' },
+
+  // The message check's report
+  REPORT_CHANGED: { category: 'TRANSIENT', retry: true, text: 'הדוח השתנה בזמן שהמסך היה פתוח, ולכן לא נשלח. הנה הנוסח המעודכן.' },
+  REPORT_NOT_SENT: { category: 'TRANSIENT', retry: true, text: 'הדוח לא נשלח. בדקו שיש אינטרנט ונסו שוב. אם יש סינון, ייתכן שהוא חוסם את yahad-reports.nehoraihadad.com.' },
+  REPORT_WAIT: { category: 'TRANSIENT', retry: true, text: 'כבר נשלחו כמה דוחות בשעה האחרונה. אפשר לשלוח שוב מאוחר יותר.' },
 
   // Messages
   SEND_RATE_LIMIT: { category: 'TRANSIENT', retry: true,

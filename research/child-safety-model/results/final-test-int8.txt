@@ -1,0 +1,9 @@
+small 6 ms/message, one thread | largest / mean difference from the full model 0.51 / 0.0036
+  threshold 2.787 from 127 harmless conversations; message threshold 0.496; v1: 35/42 false 2/48
+small LOCKED TEST: conversations 39/48 false 4/72 AUC 0.957 | messages 141/245 false 29/2606 | exclusion 8/11 insult 6/10 selfharm 8/10 stranger 10/10 threat 8/9
+medium 43 ms/message, one thread | largest / mean difference from the full model 0.68 / 0.0015
+  threshold 5.575 from 127 harmless conversations; message threshold 0.545; v1: 37/42 false 1/48
+medium LOCKED TEST: conversations 43/48 false 6/72 AUC 0.974 | messages 162/245 false 27/2606 | exclusion 9/11 insult 8/10 selfharm 9/10 stranger 10/10 threat 9/9
+large 91 ms/message, one thread | largest / mean difference from the full model 0.24 / 0.0019
+  threshold 1.401 from 127 harmless conversations; message threshold 0.258; v1: 38/42 false 2/48
+large LOCKED TEST: conversations 38/48 false 5/72 AUC 0.964 | messages 158/245 false 26/2606 | exclusion 8/11 insult 5/10 selfharm 8/10 stranger 10/10 threat 9/9
