@@ -169,9 +169,10 @@ The 8-bit files are published at https://huggingface.co/NHhadad/yahad-message-ch
   Labels: none, insult, exclusion, threat, selfharm, stranger. `prepare.py` drops duplicates and near-test rows.
 - `data/test_v1.jsonl` (176), `data/test_v2.jsonl` (500), each with the cloud LLM's answer in `cloud_llm`
   (`ERR`: no valid answer).
-- `data/conversations_train.jsonl` (1,560), `data/conversations_test_v1.jsonl` (90): one conversation per line; `y` marks a
+- `data/conversations_train.jsonl` (2,116; round 10 used the first 1,560), `data/conversations_test_v1.jsonl` (90): one conversation per line; `y` marks a
   harmful message, `people` gives each speaker's role. `train_context.py` trains on them.
 - `data/conversations_test_v2_final.jsonl` (120) and `data/conversations_test_v3_final.jsonl` (160): the locked tests. Never train on them or tune with them.
+- `data/conversations_test_v4_final.jsonl` (180): the locked test of round 11, without 20 conversations that shared a sentence with training. The same rule applies.
 - `export_context.py`, `evaluate_context.py`: 8-bit export and the locked evaluation, as run (paths need adapting).
 - `prepare.py`, `train.py`: build the input and train. `results/`: raw output per run.
 
