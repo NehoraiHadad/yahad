@@ -20,9 +20,14 @@ export const saveSafety = (childId: string, value: { enabled: boolean; words: st
   api<SafetyEntry>('/parent/safety/' + encodeURIComponent(childId), 'PUT', value);
 /** The local model that reads messages on the home server (src/safety/model). */
 export type MessageCheck = { children: string[]; model: { state: 'off' | 'downloading' | 'checking' | 'ready' | 'failed'; pack?: 'large' | 'medium' | 'small'; progress?: number;
-  fault?: 'offline' | 'blocked' | 'download' | 'space' | 'memory' | 'check' | 'unsupported' } };
+  fault?: 'offline' | 'blocked' | 'download' | 'space' | 'memory' | 'check' | 'unsupported' };
+  /** Every message read so far, and when the last one was. */
+  seen: { count: number; at: number | null } };
 export const readMessageCheck = () => api<MessageCheck>('/parent/message-check');
 export const saveMessageCheck = (childId: string, enabled: boolean) => api<MessageCheck>('/parent/message-check/' + encodeURIComponent(childId), 'PUT', { enabled });
+/** "Check now": the model reads a sentence that comes with Yahad, not a family message. */
+export type CheckTry = { text: string; label: WorryLabel; told: boolean; ms: number };
+export const tryMessageCheck = () => api<CheckTry>('/parent/message-check/try', 'POST', {});
 /** What was really there; `none`: nothing worth an alert. */
 export type Answer = WorryLabel | 'none';
 export const judgeAlert = (id: string, answer: Answer) => api<{ ok: true }>('/parent/alerts/' + encodeURIComponent(id) + '/feedback', 'POST', { answer });

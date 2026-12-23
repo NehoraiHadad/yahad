@@ -4,6 +4,7 @@ import { RateWindows, type RouteContext } from '../route-context.js';
 import { parseWord } from './lexicon.js';
 import type { StoredMessage } from '../connectors/types.js';
 import type { ModelStatus } from './model/manager.js';
+import type { ModelWorker } from './model/worker.js';
 import { LABELS, type Label } from './model/input.js';
 import { report, sendReport } from './report.js';
 import { REPORT_BYTES } from './report-format.js';
@@ -23,8 +24,8 @@ const PAGE = 30;
 
 /** Parent: settings, inbox and read state. Child: "show my parent" only. A child's routes
  * never return words or findings; `/api/me` tells a child only whether alerts are on. */
-export function registerSafetyRoutes(ctx: RouteContext, model: { status: () => ModelStatus; sync: () => void; score: (f: string, m: StoredMessage) => Promise<number | null>; send?: typeof fetch }) {
-  const reports = new RateWindows([[5, 3600_000]], 'REPORT_WAIT');
+export function registerSafetyRoutes(ctx: RouteContext, model: { status: () => ModelStatus; sync: () => void; score: (f: string, m: StoredMessage) => Promise<number | null>; example: ModelWorker['example']; send?: typeof fetch }) {
+  const reports = new RateWindows([[5, 3600_000]], 'REPORT_WAIT'), tries = new RateWindows([[10, 60_000]], 'CHECK_WAIT');
   const { app, store, service } = ctx;
   const shows = new RateWindows([[30, 60_000]], 'SEND_RATE_LIMIT');
   const child = (f: string, c: string) => {
@@ -56,9 +57,10 @@ export function registerSafetyRoutes(ctx: RouteContext, model: { status: () => M
   });
 
   // The local model: on or off per child, one state for the whole server.
+  const checkState = (f: string) => ({ children: store.safety.modelChildren(f).map(({ childId }) => childId), model: model.status(), seen: store.safety.seen(f) });
   app.get('/api/parent/message-check', async req => {
     ctx.parent(req.session);
-    return { children: store.safety.modelChildren(req.session.user.familyId).map(({ childId }) => childId), model: model.status() };
+    return checkState(req.session.user.familyId);
   });
   app.put<{ Params: { c: string } }>('/api/parent/message-check/:c', async req => {
     ctx.parent(req.session);
@@ -68,7 +70,15 @@ export function registerSafetyRoutes(ctx: RouteContext, model: { status: () => M
     store.safety.saveModel(f, c, enabled);
     model.sync(); // Also tries again after a fault.
     service.notify(f, undefined, 'identity');
-    return { children: store.safety.modelChildren(f).map(({ childId }) => childId), model: model.status() };
+    return checkState(f);
+  });
+  // "Check now": the model reads a sentence of ours. No chat, no alert, nothing kept.
+  app.post('/api/parent/message-check/try', async req => {
+    ctx.parent(req.session);
+    const f = req.session.user.familyId;
+    if (!store.safety.modelChildren(f).length || model.status().state !== 'ready') throw new AppError(409, 'CHECK_NOT_READY');
+    tries.take(f);
+    try { return await model.example(); } catch { throw new AppError(503, 'CHECK_FAILED'); }
   });
   app.post<{ Params: { id: string } }>('/api/parent/alerts/:id/feedback', async req => {
     ctx.parent(req.session);

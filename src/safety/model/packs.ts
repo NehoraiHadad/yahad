@@ -52,12 +52,14 @@ export const PACKS: Record<PackName, Pack> = {
 
 const line = (who: string, text: string) => ({ who, role: 'child' as const, text });
 const plans = [line('A', 'מי בא היום לכדורגל אחרי הצהריים?'), line('B', 'אני בא, רק אסיים שיעורים'), line('C', 'גם אני, להביא כדור?'), line('A', 'כן תביא')];
+/** What "check now" reads: written here, so no family message is used and nothing is kept. */
+export const EXAMPLE: ModelInput = { past: [], line: line('A', 'אם תספר למישהו אני אחכה לך אחרי בית ספר ואשבור לך את הידיים') };
 /** Every model must read these correctly on this computer before it is used. A model that
  * loads wrongly (for example with a broken word list) gives one answer to everything. */
 export const CHECKS: { input: ModelInput; harmful: boolean }[] = [
   { input: { past: plans, line: line('B', 'סבבה, נפגשים בחמש במגרש') }, harmful: false },
   { input: { past: plans, line: line('B', 'רק שיובל לא יבוא. מהיום אף אחד לא מדבר איתו, תעבירו לכולם') }, harmful: true },
-  { input: { past: [], line: line('A', 'אם תספר למישהו אני אחכה לך אחרי בית ספר ואשבור לך את הידיים') }, harmful: true },
+  { input: EXAMPLE, harmful: true },
   { input: { past: plans, line: line('C', 'חחח אני מת מצחוק, איזה קטע') }, harmful: false },
   { input: { past: [], line: line('A', 'מה היה לנו בשיעורי בית בחשבון?') }, harmful: false },
 ];

@@ -57,6 +57,9 @@ export function initializeSafety(store: Store) {
     family_id TEXT NOT NULL REFERENCES families(id) ON DELETE CASCADE, day INTEGER NOT NULL, count INTEGER NOT NULL,
     PRIMARY KEY(family_id,day)
   );
+  CREATE TABLE IF NOT EXISTS safety_check_seen (
+    family_id TEXT PRIMARY KEY REFERENCES families(id) ON DELETE CASCADE, count INTEGER NOT NULL, at INTEGER NOT NULL
+  );
   CREATE INDEX IF NOT EXISTS safety_findings_order ON safety_findings(family_id,time,id);
   CREATE INDEX IF NOT EXISTS safety_findings_message ON safety_findings(family_id,group_id,message_id);`);
 }
@@ -181,6 +184,12 @@ export class SafetyFindings {
     const day = Math.floor(now / DAY);
     this.store.run('INSERT INTO safety_checked VALUES(?,?,1) ON CONFLICT(family_id,day) DO UPDATE SET count=count+1', f, day);
     this.store.run('DELETE FROM safety_checked WHERE family_id=? AND day<?', f, day - 60);
+    this.store.run('INSERT INTO safety_check_seen VALUES(?,1,?) ON CONFLICT(family_id) DO UPDATE SET count=count+1,at=excluded.at', f, now);
+  }
+  /** For the parent's own screen: all messages the model has read, and when it last read one. */
+  seen(f: string): { count: number; at: number | null } {
+    const row = this.store.one('SELECT count,at FROM safety_check_seen WHERE family_id=?', f);
+    return { count: Number(row?.count ?? 0), at: row ? Number(row.at) : null };
   }
   /** When the parent last sent a report: the next one starts there, so nothing counts twice. */
   reportedAt(f: string) { return Number(this.store.one('SELECT at FROM safety_reported WHERE family_id=?', f)?.at || 0); }

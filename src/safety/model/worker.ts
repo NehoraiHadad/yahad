@@ -6,6 +6,7 @@ import type { QueueRow, SafetyQueue } from '../queue.js';
 import { checkedText } from '../worker.js';
 import { CONTEXT_MESSAGES, reading, worrying, type Label, type Line, type ModelInput, type Role } from './input.js';
 import { ModelUnavailable, type ModelManager } from './manager.js';
+import { EXAMPLE } from './packs.js';
 
 /** One read message, kept in memory only: which messages looked worrying is never stored. */
 interface Mark { id: string; time: number; score: number; label: Label }
@@ -128,6 +129,13 @@ export class ModelWorker {
     const late = new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), 10_000); });
     try { return await Promise.race([this.model.read(this.input(f, m)).then(p => reading(p).score), late]); }
     catch { return null; } finally { clearTimeout(timer); }
+  }
+  /** The parent's "check now": the example, read and judged as a real message would be. */
+  async example() {
+    const { pack } = this.model;
+    if (!pack) throw new ModelUnavailable('check');
+    const from = performance.now(), { score, label } = reading(await this.model.read(EXAMPLE));
+    return { text: EXAMPLE.line.text, label, told: worrying([score], pack.limits), ms: Math.round(performance.now() - from) };
   }
   private async check(row: QueueRow) {
     const { familyId: f, groupId: g, messageId: id } = row, key = `${f}\n${g}`;
