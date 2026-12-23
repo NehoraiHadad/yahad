@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { checkPolicy } from './policy.mjs';
+import { checkPolicy, reader } from './policy.mjs';
 import { prepare, verifyAssets } from './publish.mjs';
 import { verifyRelease } from '../../scripts/windows-release-key.mjs';
 import { windowsNames } from '../../scripts/release-windows.mjs';
@@ -26,6 +26,24 @@ test('production refuses unprotected or stale main, bypass, missing reviewers an
     assert.throws(() => checkPolicy(branch, {...environment,...change}, policies, 'abc'));
   for (const change of [{total_count:2}, {branch_policies:[{type:'tag',name:'main'}]}])
     assert.throws(() => checkPolicy(branch, environment, {...policies,...change}, 'abc'));
+});
+
+test('settings are read with the run token, then anonymously, and never skipped', async () => {
+  const run = async (token, ...statuses) => {
+    const used = [], get = async (url, { headers }) => {
+      assert.equal(url, 'https://api.github.com/repos/NehoraiHadad/yahad/branches/main');
+      used.push(headers.authorization ?? 'anonymous');
+      const status = statuses.shift();
+      return { ok: status === 200, status, json: async () => 'settings' };
+    };
+    try { return [await reader(token, get, () => {})('branches/main'), ...used]; } catch (error) { return [error.message, ...used]; }
+  };
+  const refused = status => 'Could not read branches/main (' + status + ')';
+  assert.deepEqual(await run('T', 200), ['settings', 'Bearer T']);
+  assert.deepEqual(await run('T', 403, 200), ['settings', 'Bearer T', 'anonymous']);
+  assert.deepEqual(await run('T', 403, 403), [refused(403), 'Bearer T', 'anonymous']);
+  assert.deepEqual(await run('T', 500), [refused(500), 'Bearer T']);
+  assert.deepEqual(await run(undefined, 403), [refused(403), 'anonymous']);
 });
 
 test('one isolated signer, no unpinned actions or PR access to production', () => {
