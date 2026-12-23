@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { familyFixture, granted, shared, ungranted } from './helpers/family-fixture.js';
 import { ModelManager, ModelUnavailable, type ModelStatus } from '../src/safety/model/manager.js';
-import { conversationScore, encodeInput, reading, type ModelInput } from '../src/safety/model/input.js';
+import { encodeInput, reading, worrying, type ModelInput } from '../src/safety/model/input.js';
 import { CHECKS, PACKS, RUNTIME, type Pack } from '../src/safety/model/packs.js';
 import { Tokenizer } from '../src/safety/model/tokenizer.js';
 import { ModelWorker, modelInput } from '../src/safety/model/worker.js';
@@ -21,7 +21,7 @@ class FakeModel extends ModelManager {
   seen: ModelInput[] = []; state: ModelStatus = { state: 'off' }; broken = 0;
   constructor() { super(join(tmpdir(), 'never-used')); }
   override get status() { return this.state; }
-  override get pack(): Pack { return PACKS.medium; }
+  override get pack(): Pack { return { ...PACKS.medium, limits: { one: 9, few: 4 } }; }
   override async prepare() { this.state = { state: 'ready', pack: 'medium' }; }
   override release() { this.state = { state: 'off' }; }
   override async close() {}
@@ -29,7 +29,7 @@ class FakeModel extends ModelManager {
     this.seen.push(input);
     if (this.broken-- > 0) throw new ModelUnavailable('check');
     const { text } = input.line;
-    return text.includes('STRONG') ? logit(10, 2) : text.includes('THREAT') ? logit(10, 3) : text.includes('HALF') ? logit(8, 1) : logit(-9, 1);
+    return text.includes('STRONG') ? logit(10, 2) : text.includes('THREAT') ? logit(10, 3) : text.includes('HALF') ? logit(6, 1) : logit(-9, 1);
   }
 }
 async function checked(on = true) {
@@ -68,9 +68,9 @@ test('one alert for a conversation, on its strongest message; another strong kin
   try {
     const now = Date.now(); let n = 0;
     const say = (group: string, text: string, id: string) => f.incoming(group, text, { id, time: now + ++n });
-    await say(granted, 'hello', 'A0'); await say(granted, 'HALF one', 'A1'); await f.settle();
-    assert.equal((await f.alerts()).length, 0, 'one doubtful message is not enough');
-    await say(granted, 'HALF two', 'A2'); await f.settle();
+    await say(granted, 'hello', 'A0'); await say(granted, 'HALF one', 'A1'); await say(granted, 'HALF two', 'A2'); await f.settle();
+    assert.equal((await f.alerts()).length, 0, 'two doubtful messages are not enough');
+    await say(granted, 'HALF more', 'A2b'); await say(granted, 'HALF more', 'A2c'); await f.settle();
     assert.deepEqual((await f.alerts()).map(a => [a.messageId, a.label, a.childId, a.correct]), [['A1', 'insult', f.a.childId, null]]);
     await say(granted, 'HALF three', 'A3'); await say(granted, 'STRONG', 'A4'); await say(granted, 'STRONG again', 'A5'); await f.settle();
     assert.deepEqual((await f.alerts()).map(a => a.messageId).sort(), ['A1', 'A4']);
@@ -146,7 +146,7 @@ test('the download is checked by size and hash, space and memory are respected, 
   const dir = mkdtempSync(join(tmpdir(), 'yahad-model-'));
   try {
     const bytes = Buffer.from('synthetic file'), file = (name: string) => ({ name, size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') });
-    const pack = (memory: number): Pack => ({ threshold: 1, memory, files: ['graph.onnx', 'weights.bin', 'tokenizer.json'].map(file) });
+    const pack = (memory: number): Pack => ({ limits: { one: 1, few: 1 }, memory, files: ['graph.onnx', 'weights.bin', 'tokenizer.json'].map(file) });
     const asked: string[] = [];
     const run = async (body: Buffer | null, memory = 1000, over: object = {}) => {
       const model = new ModelManager(dir, { packs: { large: pack(2000), medium: pack(900), small: pack(400) }, runtime: file('runtime.wasm'), source: 'https://example.invalid/', memory: () => memory,
@@ -180,7 +180,8 @@ test('words are split and laid out as in training', () => {
   assert.deepEqual(encodeInput(t, { past: [line], line }), { ids: [1, 5, 4, 6, 3, 2, 5, 4, 6, 3, 2], target: [0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 0] });
   const long = encodeInput(t, { past: Array(40).fill({ ...line, text: 'שלום '.repeat(300) }), line: { ...line, text: 'שלום '.repeat(5000) } });
   assert.ok(long.ids.length <= 512 && long.target.reduce((a, b) => a + b) === 128);
-  assert.deepEqual(conversationScore([-9, 4]), 4); assert.equal(conversationScore([4, 4, 4]), 5.75);
+  const limits = { one: 6, few: 2 };
+  assert.deepEqual([[-9, 7], [-9, 5], [3, 3, 3], [3, 1, 3, -9, 3]].map(scores => worrying(scores, limits)), [true, false, false, true]);
   assert.equal(reading([0.1, 0, 0, 0.6, 0.3, 0]).label, 'threat');
 });
 
@@ -199,7 +200,7 @@ test('the real models load here and read known sentences', { skip: real ? false 
     try { await model.prepare(); assert.deepEqual(model.status, { state: 'ready', pack: memory > 1024 ** 3 ? 'large' : memory === 1024 ** 3 ? 'medium' : 'small' });
       // A plain insult inside an ordinary chat: the first models read this as harmless.
       const p = await model.read({ past: CHECKS[0].input.past, line: { who: 'B', role: 'child', text: 'את מכוערת ושמנה' } });
-      if (process.env.YAHAD_MODEL_SCORES) console.log(model.status.pack, reading(p), model.pack!.threshold);
+      if (process.env.YAHAD_MODEL_SCORES) console.log(model.status.pack, reading(p), model.pack!.limits);
       assert.ok(reading(p).score > 0); }
     finally { await model.close(); rmSync(dir, { recursive: true, force: true }); }
   }

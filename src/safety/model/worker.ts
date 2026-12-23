@@ -4,7 +4,7 @@ import type { Store, User } from '../../store.js';
 import type { SafetyFindings } from '../findings.js';
 import type { QueueRow, SafetyQueue } from '../queue.js';
 import { checkedText } from '../worker.js';
-import { CONTEXT_MESSAGES, conversationScore, reading, type Label, type Line, type ModelInput, type Role } from './input.js';
+import { CONTEXT_MESSAGES, reading, worrying, type Label, type Line, type ModelInput, type Role } from './input.js';
 import { ModelUnavailable, type ModelManager } from './manager.js';
 
 /** One read message, kept in memory only: which messages looked worrying is never stored. */
@@ -124,8 +124,8 @@ export class ModelWorker {
     const children = new Set(this.store.all("SELECT id FROM users WHERE family_id=? AND role='child'", f).map(user => user.id));
     const input = modelInput([...before, m], userId => children.has(userId), this.store.groupTitles(f).get(g) ?? '');
     const mark: Mark = { id, time: m.time, ...reading(await this.model.read(input)) };
-    const limit = this.model.pack?.threshold;
-    if (limit === undefined) throw new ModelUnavailable('check');
+    const limits = this.model.pack?.limits;
+    if (!limits) throw new ModelUnavailable('check');
     // Everything is read again where the alert is written: the message, the grant, the setting.
     return this.store.tx(() => {
       const current = this.store.getMessage(f, g, id);
@@ -138,11 +138,11 @@ export class ModelWorker {
         // An edited message is judged afresh.
         changed = this.findings.removeModel(f, childId, g, id) || changed;
         const recent = marks.filter(other => other.time >= since && Math.abs(other.time - mark.time) <= WINDOW_MS);
-        if (conversationScore(recent.map(other => other.score)) <= limit) continue;
+        if (!worrying(recent.map(other => other.score), limits)) continue;
         const alerted = this.findings.modelLabels(f, childId, g, mark.time - WINDOW_MS);
         // One alert for a conversation, not one for each message of it; a different kind of
         // worry that is strong by itself is told as well.
-        if (alerted.length && (alerted.includes(mark.label) || mark.score <= limit)) continue;
+        if (alerted.length && (alerted.includes(mark.label) || mark.score <= limits.one)) continue;
         const strongest = alerted.length ? mark : recent.reduce((a, b) => b.score > a.score ? b : a);
         changed = this.findings.putModel(f, childId, g, strongest.id, strongest.time, strongest.label) || changed;
       }

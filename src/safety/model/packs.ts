@@ -1,12 +1,12 @@
-import type { ModelInput } from './input.js';
+import type { Limits, ModelInput } from './input.js';
 
 /** The models a server may fetch, pinned by size and hash: anything else is refused, so the
  * download host is not trusted. How they were made and tested: research/child-safety-model. */
 export interface PackFile { name: string; size: number; sha256: string }
 export interface Pack {
-  /** A conversation is told to the parent above this score (`conversationScore`). It was
-   * chosen on conversations outside the final test; change it only with a new model. */
-  threshold: number;
+  /** When a conversation is told to the parent. Chosen on conversations outside the final
+   * test; change it only with a new model or rule. */
+  limits: Limits;
   /** Free memory needed to load it, in bytes, with room left for the chats. */
   memory: number;
   files: PackFile[];
@@ -18,7 +18,7 @@ export const RUNTIME: PackFile = { name: 'ort-wasm-simd-threaded.wasm', size: 14
 export const PACKS: Record<PackName, Pack> = {
   // neodictabert by Dicta (CC BY 4.0), tuned: 365 MB, up to 950 MB of memory, about a second a message on a PC.
   large: {
-    threshold: 5.52,
+    limits: { one: 5.98, few: -1.17 },
     memory: 1500 * 1024 ** 2,
     files: [
       { name: 'graph.onnx', size: 2_289_194, sha256: '17fd5ce3ab759b36157ab4213d3e286738a871cc493d4fa7bd116834ebd7f448' },
@@ -28,7 +28,7 @@ export const PACKS: Record<PackName, Pack> = {
   },
   // dictabert by Dicta (CC BY 4.0), tuned: 184 MB, up to 600 MB of memory.
   medium: {
-    threshold: 8.97,
+    limits: { one: 8.76, few: 2.65 },
     memory: 900 * 1024 ** 2,
     files: [
       { name: 'graph.onnx', size: 373_921, sha256: 'a6b4f2222b019fad0d34ec9a53d895b2c6b0a453a8ac499b61ffe1c844ff6eac' },
@@ -38,7 +38,7 @@ export const PACKS: Record<PackName, Pack> = {
   },
   // dictabert-tiny by Dicta (CC BY 4.0), tuned: 45 MB. Misses more.
   small: {
-    threshold: 10.29,
+    limits: { one: 9.79, few: 4.88 },
     memory: 450 * 1024 ** 2,
     files: [
       { name: 'graph.onnx', size: 144_711, sha256: 'b46823253592fd1eda4fe5832660027f3fc47cade33256e3fadaf5b6d8f5f170' },

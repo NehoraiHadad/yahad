@@ -42,8 +42,12 @@ export function reading(p: ArrayLike<number>): { score: number; label: Label } {
   for (let i = 2; i < LABELS.length; i++) if (p[i] > p[best]) best = i;
   return { score: Math.log((harm + 1e-6) / (1 - harm + 1e-6)), label: LABELS[best] as Label };
 }
-/** How a conversation is judged: its strongest message, helped by the second strongest. */
-export function conversationScore(scores: readonly number[]) {
-  const [first = -Infinity, second = -Infinity] = [...scores].sort((a, b) => b - a);
-  return first + 0.25 * Math.max(0, second + 3);
+/** When a parent is told: `one` message this strong is enough by itself; below that, the
+ * `few` strongest messages of the conversation must reach this average. The second is what
+ * finds mockery that builds up out of small remarks. */
+export interface Limits { one: number; few: number }
+const FEW = 4;
+export function worrying(scores: readonly number[], limits: Limits) {
+  const top = [...scores].sort((a, b) => b - a).slice(0, FEW);
+  return top[0] > limits.one || (top.length === FEW && top.reduce((a, b) => a + b) / FEW > limits.few);
 }
