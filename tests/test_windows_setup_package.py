@@ -69,7 +69,9 @@ def stage_app(root, repo_sources):
         sources={name:hashlib.sha256(repo_sources[name].encode()).hexdigest() for name in repo_sources if name.startswith('src/')},
         packages=[dict(path='node_modules/fastify',name='fastify',version='5.12.7',noticeFiles=[])],
         outputs=[dict(path='app/server/main.mjs',entry='src/main.ts',size=len(main),sha256=hashlib.sha256(main).hexdigest(),
-                      sources=['src/main.ts','src/db.ts','src/database-schema.ts'],packages=['node_modules/fastify'])])
+                      sources=['src/main.ts','src/db.ts','src/database-schema.ts'],packages=['node_modules/fastify']),
+                 *(dict(path=name,entry=full.bundle.SERVER_ENTRIES[name],size=len(data),sha256=hashlib.sha256(data).hexdigest(),sources=[full.bundle.SERVER_ENTRIES[name]],packages=[])
+                   for name in full.bundle.SERVER[1:] for data in [(Path(root)/name).read_bytes()])])
     put(root,'app/legal/server-bundle.json',json.dumps(server))
     put(root,'app/legal/SBOM.json',json.dumps(dict(format='yahad-app-inventory',schema=1,serverBundleDependencies=[dict(path='node_modules/fastify',version='5.12.7')])))
     return server
@@ -79,13 +81,14 @@ class SetupPackageTests(unittest.TestCase):
     def setUp(self):
         self.temporary=tempfile.TemporaryDirectory(prefix='yahad-full-package-test-');self.addCleanup(self.temporary.cleanup)
         self.root=Path(self.temporary.name);self.repo=self.root/'repo';self.prepared=self.root/'payload';self.repo.mkdir();self.prepared.mkdir()
-        self.tracked=['package.json','package-lock.json','src/database-schema.ts','src/db.ts','src/main.ts']
+        self.tracked=['package.json','package-lock.json','src/database-schema.ts','src/db.ts','src/main.ts','src/safety/model/process.ts']
         self.sources={
             'package.json':PACKAGE,
             'package-lock.json':json.dumps({'version':VERSION,'packages':{'':{'version':VERSION},'node_modules/fastify':{'version':'5.12.7'},'node_modules/vite':{'version':'7.3.7','dev':True}}}),
             'src/database-schema.ts':'export const DATABASE_SCHEMA = 6;\nexport const DATABASE_MIGRATIONS_FROM = [1, 2] as const;\n',
             'src/db.ts':"import type { DatabaseSync } from 'node:sqlite';\nexport function migrate() {}\n",
             'src/main.ts':"import { migrate } from './db.js';\n",
+            'src/safety/model/process.ts':"import './input.js';\n",
         }
         for name,value in self.sources.items():put(self.repo,name,value)
         put(self.repo,'installer/Directory.Build.props',PROPS)

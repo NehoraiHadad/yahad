@@ -66,7 +66,7 @@ export class ModelManager {
     }).finally(() => { this.preparing = undefined; });
   }
   private async choose() {
-    if (!existsSync(program)) throw new ModelUnavailable('unsupported');
+    if (!program) throw new ModelUnavailable('unsupported');
     // Best first, and never again one that was already too heavy for this computer.
     const names = Object.keys(this.options.packs) as PackName[], order = names.slice(Math.max(0, names.indexOf(this.remembered() as PackName)));
     let fault: ModelFault = 'memory';
@@ -226,7 +226,8 @@ export class ModelManager {
   }
 }
 
-const program = fileURLToPath(new URL('./process.ts', import.meta.url));
+// From source, or beside the bundled server in the Windows package (scripts/build-server.mjs).
+const program = ['./process.ts', './message-check.mjs'].map(name => fileURLToPath(new URL(name, import.meta.url))).find(existsSync) ?? '';
 async function matches(path: string, file: PackFile) {
   try { if (statSync(path).size !== file.size) return false; } catch { return false; }
   const digest = createHash('sha256');

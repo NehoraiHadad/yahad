@@ -22,7 +22,10 @@ const payload = option('--payload'), root = resolve(option('--root') ?? join(dir
 if (!payload || args.length !== (option('--root') ? 4 : 2)) throw new Error('Use: node scripts/build-server.mjs --payload NEW_DIR [--root CHECKOUT]');
 // Entry → output stem. The service host launches it at a fixed payload path,
 // so it is never split into shared chunks.
-const ENTRIES = { 'src/main.ts': 'main' };
+// The message check runs as its own process, so it is its own entry.
+const ENTRIES = { 'src/main.ts': 'main', 'src/safety/model/process.ts': 'message-check' };
+// Checked-in third-party code (its README holds the origin and the license text).
+const VENDORED = { 'src/safety/model/vendor/onnxruntime-web.mjs': 'src/safety/model/vendor/README.md' };
 // Optional packages, left unresolved and never shipped, each allowed only through the
 // import kind its caller guards. Baileys reaches its media helpers through
 // `import(...).catch()`, and none of them can run: link previews are disabled, every
@@ -69,7 +72,7 @@ const built = path => readFileSync(resolve(root, path));
 // Every input is checked-in source or a lockfile-restored package; nothing else.
 const packages = new Map(), sources = new Map();
 for (const input of Object.keys(result.metafile.inputs)) {
-  if (/^src\/[A-Za-z0-9/_.-]+\.ts$/.test(input) && !input.includes('..')) { sources.set(input, sha256(readFileSync(join(root, input)))); continue; }
+  if (input in VENDORED || /^src\/[A-Za-z0-9/_.-]+\.ts$/.test(input) && !input.includes('..')) { sources.set(input, sha256(readFileSync(join(root, input)))); continue; }
   const match = /^((?:node_modules\/(?:@[^/]+\/)?[^/@][^/]*\/)+)/.exec(input);
   if (!match || input.includes('/../')) fail('unexpected input ' + input);
   const path = match[1].slice(0, -1);
@@ -113,6 +116,7 @@ const notices = ['Third-party software bundled into app/server/*.mjs. Each packa
   'the texts below are copied verbatim from the package root as published to npm.', '',
   ...inventory.flatMap(item => [rule, `${item.name} ${item.version} (${item.path})`, `Declared license: ${item.declaredLicense ?? 'none declared'}`, rule, '',
     ...(item.notices.length ? item.notices.flatMap(n => [`--- ${n.name} ---`, n.text.trimEnd(), '']) : ['No license file is included in the published package.', ''])]),
+  ...Object.entries(VENDORED).filter(([path]) => sources.has(path)).flatMap(([path, notice]) => [rule, path, rule, '', readFileSync(join(root, notice), 'utf8').trimEnd(), '']),
   ...noticesByOutput];
 writeFileSync(join(legal, 'ThirdPartyNotices-server.txt'), notices.join('\n') + '\n', { flag: 'wx' });
 writeFileSync(join(legal, 'server-bundle.json'), JSON.stringify({

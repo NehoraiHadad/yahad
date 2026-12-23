@@ -31,7 +31,7 @@ class StagedAppTreeTests(unittest.TestCase):
     def setUp(self):
         temporary=tempfile.TemporaryDirectory(prefix='yahad-windows-bundle-'); self.addCleanup(temporary.cleanup)
         self.root=Path(temporary.name); self.prepared=self.root/'prepared'; self.prepared.mkdir()
-        for name in bundle.REQUIRED: self.put(name,'fixture '+name)
+        for name in {*bundle.REQUIRED, *bundle.SERVER}: self.put(name,'fixture '+name)
         self.package()
         self.server()
         self.sbom()
@@ -60,7 +60,7 @@ class StagedAppTreeTests(unittest.TestCase):
         result=bundle.validate(self.prepared)
         self.assertEqual(set(result),{'version','files'}); self.assertEqual(result['version'],'0.6.0')
         paths=[record['path'] for record in result['files']]
-        self.assertEqual(paths,sorted(paths)); self.assertEqual(set(paths),set(bundle.REQUIRED))
+        self.assertEqual(paths,sorted(paths)); self.assertEqual(set(paths),{*bundle.REQUIRED, *bundle.SERVER})
         for record in result['files']:
             data=(self.prepared/record['path']).read_bytes()
             self.assertEqual(record['size'],len(data)); self.assertEqual(record['sha256'],hashlib.sha256(data).hexdigest())
@@ -114,6 +114,10 @@ class StagedAppTreeTests(unittest.TestCase):
                 self.put(name,'fixture')
                 with self.assertRaisesRegex(bundle.BundleError,'Undeclared app namespace'): bundle.validate(self.prepared)
                 self.remove(name)
+
+    def test_message_check_must_be_present(self):
+        self.remove('app/server/message-check.mjs')
+        with self.assertRaisesRegex(bundle.BundleError,'Undeclared app namespace'): bundle.validate(self.prepared)
 
     def test_server_directory_holds_only_the_bundle(self):
         self.put('app/server/extra.mjs','fixture')
