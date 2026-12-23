@@ -241,6 +241,9 @@ ul.parent-card > li + li { border-block-start: 1px solid var(--line); }
 .alert-row__dot { flex: none; inline-size: 12px; block-size: 12px; margin-block-start: var(--s2); border-radius: var(--r-full); background: var(--accent); }
 .alert-sheet .y-sheet__body { display: flex; flex-direction: column; gap: var(--s3); }
 .alert-sheet .y-sheet__body p { margin: 0; }
+.message-check { padding-inline: 0; }
+.message-check > :not(.y-switch-row) { margin-inline: var(--s4); }
+.alert-judge { display: flex; flex-direction: column; gap: var(--s2); }
 .alert-context { display: flex; flex-direction: column; gap: var(--s2); margin: 0; padding: var(--s3); list-style: none; border-radius: var(--r-l); background: var(--chat-bg); }
 .alert-context__message { display: flex; flex-direction: column; gap: var(--s1); max-inline-size: min(78%, 560px); padding: var(--s2) var(--s3); background: var(--surface); box-shadow: var(--e1);
   border-start-start-radius: var(--r-tip); border-end-end-radius: var(--r-tip); border-start-end-radius: var(--r-leaf); border-end-start-radius: var(--r-leaf); overflow-wrap: anywhere; }

@@ -4,10 +4,11 @@ import type { PublicMessage } from '../../src/service';
 /** The family routes: src/family-api.ts, src/safety/routes.ts and src/sharing/routes.ts. */
 export type SafetyEntry = { childId: string; enabled: boolean; words: string[] };
 export type Safety = { children: SafetyEntry[]; unread: number };
-export type AlertKind = 'word' | 'shown';
+export type AlertKind = 'word' | 'shown' | 'model';
+export type WorryLabel = 'insult' | 'exclusion' | 'threat' | 'selfharm' | 'stranger';
 export type AlertItem = {
   id: string; kind: AlertKind; childId: string; groupId: string; groupTitle: string; messageId: string;
-  time: number; read: boolean; words?: string[]; message: PublicMessage | null;
+  time: number; read: boolean; words?: string[]; label?: WorryLabel; correct?: boolean | null; message: PublicMessage | null;
 };
 export type AlertPage = { items: AlertItem[]; cursor: string | null };
 export type StorageReport = { used: number; limit: number; media: { bytes: number; count: number }; database: { bytes: number }; full: boolean };
@@ -16,6 +17,12 @@ export type DirectLookup = { exists: false } | { exists: true; id: string; title
 export const readSafety = () => api<Safety>('/parent/safety');
 export const saveSafety = (childId: string, value: { enabled: boolean; words: string[] }) =>
   api<SafetyEntry>('/parent/safety/' + encodeURIComponent(childId), 'PUT', value);
+/** The local model that reads messages on the home server (src/safety/model). */
+export type MessageCheck = { children: string[]; model: { state: 'off' | 'downloading' | 'checking' | 'ready' | 'failed'; pack?: 'medium' | 'small'; progress?: number;
+  fault?: 'download' | 'space' | 'memory' | 'check' | 'unsupported' } };
+export const readMessageCheck = () => api<MessageCheck>('/parent/message-check');
+export const saveMessageCheck = (childId: string, enabled: boolean) => api<MessageCheck>('/parent/message-check/' + encodeURIComponent(childId), 'PUT', { enabled });
+export const judgeAlert = (id: string, correct: boolean) => api<{ ok: true }>('/parent/alerts/' + encodeURIComponent(id) + '/feedback', 'POST', { correct });
 /** What a child's use of the account shows others (src/sharing/routes.ts). */
 export type Sharing = { read: boolean; typing: boolean; polls: boolean };
 export const readSharing = (childId: string) => api<Sharing & { childId: string }>('/parent/sharing/' + encodeURIComponent(childId));

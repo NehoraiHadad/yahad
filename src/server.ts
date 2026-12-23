@@ -43,6 +43,8 @@ import { registerSharingRoutes, requireSharing } from './sharing/routes.js';
 import { sharingAllows } from './sharing/settings.js';
 import { SafetyWorker } from './safety/worker.js';
 import { WordListDetector } from './safety/lexicon.js';
+import { ModelManager } from './safety/model/manager.js';
+import { ModelWorker } from './safety/model/worker.js';
 import type { ConnectorHooks, Connector, StoredMessage, SendKind, Incoming, Kind, Mention } from './connectors/types.js';
 const textSchema = z.string().trim().max(12000);
 /** Notification types that cannot change what an account may see, and the SSE reason
@@ -108,7 +110,7 @@ declare module 'fastify' {
 }
 export async function createApp(
   config: Config,
-  options: { windowsUpdates?: WindowsUpdateTransport; store?: Store; factory?: (h: ConnectorHooks) => Connector; boot?: boolean; staticRoot?: string;
+  options: { windowsUpdates?: WindowsUpdateTransport; model?: ModelManager; store?: Store; factory?: (h: ConnectorHooks) => Connector; boot?: boolean; staticRoot?: string;
     firstOwner?: FirstOwnerIdentity; bootstrap?: { token: string; expiresAt: number; firstOwner?: FirstOwnerIdentity } } = {},
 ) {
   const acceptedOrigins = new Set([config.origin,
@@ -1298,12 +1300,15 @@ export async function createApp(
     forgetCredentials: (f, u) => credentialThrottle.clear(`account:${f}:${u}`),
   };
   registerFamilyRoutes(routeContext);
-  registerSafetyRoutes(routeContext);
+  const model = options.model ?? new ModelManager(resolve(config.dataDir, 'models'));
+  const modelWorker = new ModelWorker(store, store.safety, store.safetyModelQueue, model, f => service.notify(f, undefined, 'alerts'));
+  registerSafetyRoutes(routeContext, { status: () => model.status, sync: () => modelWorker.sync() });
   registerSharingRoutes(routeContext);
   // Word alerts run beside delivery, never in front of it (src/safety).
   const safetyWorker = new SafetyWorker(store, store.safety, store.safetyQueue, [new WordListDetector()],
     f => service.notify(f, undefined, 'alerts'));
   safetyWorker.start();
+  modelWorker.start();
   // SSE carries invalidations only, never chat text or IDs from other families/groups.
   const streams = new Set<(force?: boolean) => void>();
   let shuttingDown = false;
@@ -1414,10 +1419,11 @@ export async function createApp(
   });
   app.addHook('onClose', async () => {
     await safetyWorker.stop();
+    await modelWorker.stop();
     await service.close();
     await store.diagnostics.stop();
     if (!options.store) store.close();
   });
   if (options.boot !== false) await service.boot();
-  return { app, store, service, safetyWorker };
+  return { app, store, service, safetyWorker, modelWorker };
 }

@@ -104,12 +104,12 @@ test('nothing from a chat is shown before access is verified, drafts included', 
 test('the notice says only chosen chats appear, and adds word alerts only when they are on', () => {
   const off = render({ groups: [group(1)] });
   assert.ok(off.includes('רק השיחות שההורה בחר מופיעות כאן.'));
-  assert.ok(!off.includes('מילים מסוימות'));
+  assert.ok(!off.includes('הודעות מסוימות'));
   const on = render({ groups: [group(1)], extra: { safetyActive: true } });
-  assert.ok(on.includes('ההורה מקבל התראה כשמופיעות מילים מסוימות.'));
+  assert.ok(on.includes('ההורה מקבל התראה על הודעות מסוימות.'));
   const parent = render({ groups: [group(1)], role: 'parent', extra: { safetyActive: true } });
   assert.ok(parent.includes('חשבון הורה. הסינון לא משנה הרשאות.'));
-  assert.ok(!parent.includes('מילים מסוימות'));
+  assert.ok(!parent.includes('הודעות מסוימות'));
 });
 
 test(`lists over ${VIRTUALIZE_AFTER} rows render only a window, with set size and position`, () => {

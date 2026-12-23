@@ -9,6 +9,7 @@ import { Button, Dialog, EmptyState, Field, IconButton, Sheet, Switch, useToast 
 import { checkWord, deleteChild, readSharing, saveSafety, saveSharing, type SafetyEntry, type Sharing } from './familyApi';
 import { chatCount } from './format';
 import { IdentitySettings } from './IdentitySettings';
+import { MessageCheckCard } from './MessageCheck';
 import type { FamilyFeatures } from './Parent';
 
 type Child = ReturnType<typeof familyProgress>['children'][number];
@@ -38,6 +39,7 @@ export function ChildAccount({ child, busy, stale, features, onSettings, onAcces
             ? <EmptyState tone="error" text="לא הצלחנו לטעון את הגדרות ההתראות." action={<Button onClick={features.refresh}>ניסיון נוסף</Button>}/>
             : <p className="parent-card t-small t-muted" role="status">טוענים…</p>}
         </section>}
+    <MessageCheckCard key={`check-${child.id}`} child={child} disabled={disabled}/>
     <WhatOthersSee key={`sharing-${child.id}`} child={child} disabled={disabled}/>
     <ChildAccessSettings child={child} disabled={disabled} stale={stale} onChange={onAccess}/>
     <section className="parent-section" aria-labelledby="delete-child-title">

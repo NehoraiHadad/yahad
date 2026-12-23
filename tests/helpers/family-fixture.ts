@@ -6,6 +6,7 @@ import type { Config } from '../../src/config.js';
 import { Store } from '../../src/store.js';
 import { createApp } from '../../src/server.js';
 import { MockConnector, mockGroups } from '../../src/connectors/mock.js';
+import type { ModelManager } from '../../src/safety/model/manager.js';
 import type { Incoming } from '../../src/connectors/types.js';
 
 // Synthetic families, numbers and chats only. Never contacts WhatsApp.
@@ -14,7 +15,7 @@ export class QuietMock extends MockConnector {
 }
 export const [granted, shared, ungranted] = mockGroups.map(g => g.id);
 
-export async function familyFixture(options: { dir?: string; keep?: boolean; masterKey?: Buffer } = {}) {
+export async function familyFixture(options: { dir?: string; keep?: boolean; masterKey?: Buffer; model?: ModelManager } = {}) {
   const dir = options.dir ?? mkdtempSync(join(tmpdir(), 'yahad-family-'));
   const config: Config = { dataDir: dir, masterKey: options.masterKey ?? randomBytes(32), connector: 'mock', realAllowed: false,
     host: '127.0.0.1', port: 3000, origin: 'http://localhost:3000', secureCookie: false,
@@ -35,7 +36,7 @@ export async function familyFixture(options: { dir?: string; keep?: boolean; mas
     a = ids('Synthetic A'); b = ids('Synthetic B');
     siblingId = store.one("SELECT id FROM users WHERE name='a-sibling'").id;
   }
-  const { app, service, safetyWorker } = await createApp(config, { store, boot: false, factory: h => new QuietMock(h) });
+  const { app, service, safetyWorker, modelWorker } = await createApp(config, { store, boot: false, model: options.model, factory: h => new QuietMock(h) });
   await service.connect(a.familyId);
   if (!existing) {
     store.grant(a.familyId, a.childId, granted, true);
@@ -51,6 +52,6 @@ export async function familyFixture(options: { dir?: string; keep?: boolean; mas
   const incoming = (group: string, text: string, extra: Partial<Incoming> = {}) => service.ingest(a.familyId, {
     id: `SYN${++serial}${extra.id ?? ''}`, groupId: group, sender: 'Synthetic sender', fromMe: false,
     time: Date.now(), kind: 'text', text, ...extra, ...(extra.id ? { id: extra.id } : {}) });
-  return { dir, config, store, app, service, safetyWorker, a, b, siblingId, session, req, incoming,
+  return { dir, config, store, app, service, safetyWorker, modelWorker, a, b, siblingId, session, req, incoming,
     close: async () => { await app.close(); store.close(); if (!options.keep) rmSync(dir, { recursive: true, force: true }); } };
 }

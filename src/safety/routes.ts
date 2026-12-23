@@ -2,7 +2,8 @@ import { z } from 'zod';
 import { AppError, deny } from '../service.js';
 import { RateWindows, type RouteContext } from '../route-context.js';
 import { parseWord } from './lexicon.js';
-import { SAFETY_LIMITS, type FindingKind } from './types.js';
+import type { ModelStatus } from './model/manager.js';
+import { FINDING_KINDS, SAFETY_LIMITS, type FindingKind } from './types.js';
 
 export const wordsSchema = z.array(z.string().max(400)).max(SAFETY_LIMITS.words).transform((words, ctx) => {
   const kept: string[] = [], seen = new Set<string>();
@@ -18,7 +19,7 @@ const PAGE = 30;
 
 /** Parent: settings, inbox and read state. Child: "show my parent" only. A child's routes
  * never return words or findings; `/api/me` tells a child only whether alerts are on. */
-export function registerSafetyRoutes(ctx: RouteContext) {
+export function registerSafetyRoutes(ctx: RouteContext, model: { status: () => ModelStatus; sync: () => void }) {
   const { app, store, service } = ctx;
   const shows = new RateWindows([[30, 60_000]], 'SEND_RATE_LIMIT');
   const child = (f: string, c: string) => {
@@ -49,10 +50,32 @@ export function registerSafetyRoutes(ctx: RouteContext) {
     return entry(f, c);
   });
 
+  // The local model: on or off per child, one state for the whole server.
+  app.get('/api/parent/message-check', async req => {
+    ctx.parent(req.session);
+    return { children: store.safety.modelChildren(req.session.user.familyId).map(({ childId }) => childId), model: model.status() };
+  });
+  app.put<{ Params: { c: string } }>('/api/parent/message-check/:c', async req => {
+    ctx.parent(req.session);
+    const f = req.session.user.familyId, c = z.uuid().parse(req.params.c);
+    const { enabled } = z.object({ enabled: z.boolean() }).strict().parse(req.body);
+    child(f, c);
+    store.safety.saveModel(f, c, enabled);
+    model.sync(); // Also tries again after a fault.
+    service.notify(f, undefined, 'identity');
+    return { children: store.safety.modelChildren(f).map(({ childId }) => childId), model: model.status() };
+  });
+  app.post<{ Params: { id: string } }>('/api/parent/alerts/:id/feedback', async req => {
+    ctx.parent(req.session);
+    const { correct } = z.object({ correct: z.boolean() }).strict().parse(req.body);
+    if (!store.safety.judge(req.session.user.familyId, z.uuid().parse(req.params.id), correct)) throw deny();
+    return { ok: true };
+  });
+
   app.get<{ Querystring: { cursor?: string; kind?: string } }>('/api/parent/alerts', async req => {
     ctx.parent(req.session);
     const f = req.session.user.familyId;
-    const query = z.object({ cursor: z.string().max(400).optional(), kind: z.enum(['word', 'shown']).optional() }).strict().parse(req.query);
+    const query = z.object({ cursor: z.string().max(400).optional(), kind: z.enum(FINDING_KINDS).optional() }).strict().parse(req.query);
     let before: { time: number; id: string } | undefined;
     if (query.cursor) {
       try {
