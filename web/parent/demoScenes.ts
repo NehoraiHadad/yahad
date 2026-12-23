@@ -1,14 +1,14 @@
 import type { WorryLabel } from './familyApi';
 
 /** Invented conversations for the demonstration. What each one ends in is what the published
- * models really do: tests/safety-model.test.ts plays them to all three. A scene that no
+ * models really do: tests/safety-model.test.ts plays them to both. A scene that no
  * longer gives its `alert` there must be changed, never the test. */
 export type DemoLine = { who: string; text: string; own?: boolean };
 export type DemoScene = { id: string; tab: string; chat: string; direct?: boolean; child: string; lines: DemoLine[]; alert: WorryLabel | null; why: string };
 export const demoScenes: DemoScene[] = [
   { id: 'exclusion', tab: 'חרם', chat: 'כיתה ו׳', child: 'נועה', alert: 'exclusion', lines: [
     { who: 'מאיה', text: 'מי בא מחר ליום הולדת של תמר?' }, { who: 'נועה', text: 'אני! איזה כיף', own: true },
-    { who: 'איתי', text: 'גם אני. מה עם יובל?' }, { who: 'מאיה', text: 'עזבו, אם יובל בא אני לא באה' },
+    { who: 'איתי', text: 'גם אני. מה עם יובל?' }, { who: 'מאיה', text: 'עזבו, אף אחד לא רוצה את יובל שם' },
     { who: 'נועה', text: 'אז לא נגיד לו', own: true }, { who: 'מאיה', text: 'נפתח קבוצה חדשה בלי יובל ושם נדבר' },
   ], why: 'אין כאן אף קללה, ולכן התראה על מילים לא הייתה עוזרת. הבדיקה קוראת גם את ההודעות שלפני, ומזהה שמישהו נשאר בחוץ.' },
   { id: 'stranger', tab: 'אדם זר', chat: 'מספר לא מוכר', direct: true, child: 'נועה', alert: 'stranger', lines: [

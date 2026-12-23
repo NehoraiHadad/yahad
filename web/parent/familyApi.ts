@@ -19,7 +19,7 @@ export const readSafety = () => api<Safety>('/parent/safety');
 export const saveSafety = (childId: string, value: { enabled: boolean; words: string[] }) =>
   api<SafetyEntry>('/parent/safety/' + encodeURIComponent(childId), 'PUT', value);
 /** The local model that reads messages on the home server (src/safety/model). */
-export type MessageCheck = { children: string[]; model: { state: 'off' | 'downloading' | 'checking' | 'ready' | 'failed'; pack?: 'large' | 'medium' | 'small'; progress?: number;
+export type MessageCheck = { children: string[]; model: { state: 'off' | 'downloading' | 'checking' | 'ready' | 'failed'; pack?: 'large' | 'small'; progress?: number;
   fault?: 'offline' | 'blocked' | 'download' | 'space' | 'memory' | 'check' | 'unsupported' };
   /** Every message read so far, and when the last one was. */
   seen: { count: number; at: number | null } };

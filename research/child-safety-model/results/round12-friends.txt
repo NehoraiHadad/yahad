@@ -1,0 +1,63 @@
+Locked test 4 (140 conversations, read once). 8-bit models. Limits, models and the rule were written down before reading:
+Fixed before any round 12 result (2026-12-23).
+Data: 4 training sets (t,u,v,x), ~100 conversations each, added to round 11's. Locked test 4: ~120 conversations by a separate writer who saw no training text.
+Training conversations sharing a sentence with any test are dropped. Limits are fixed on dev + test v1 only.
+A size is replaced only when, with fixed limits, on locked test 4 false alerts are fewer and harmful caught is not lower by more than 2 conversations,
+AND on the development conversations of earlier rounds (test v1 + old dev) caught at the same false share is not lower by more than 2 points,
+AND plain single insults inside chats are not caught less by more than 3 points.
+Otherwise the published model stays. Locked tests 2 and 3 have been read before; they may be reported, never used to choose.
+{"fixed_before_reading":true,"rule":"ctx/PLAN12.md",
+ "limits":{"large":{"one":4.80,"few":1.5},"medium1":{"one":6.10,"few":2.5},"small2":{"one":6.65,"few":3.0},
+           "oldlarge":{"one":5.07,"few":2.01},"oldmedium":{"one":7.02,"few":2.21},"oldsmall":{"one":8.10,"few":2.43}}}
+
+oldneodictabert 140 caught 54/60 (90%) false 9/80 (11%) AUC 0.954 at 5/8/12% false ['87%', '88%', '90%'] {'harm blunt': '6/7', 'harm medium': '20/22', 'harm subtle': '28/31', 'ok mild': '4/30', 'ok plain': '0/20', 'ok rough': '5/30'} {'exclusion': '18/20', 'insult': '21/25', 'selfharm': '8/8', 'stranger': '6/6', 'threat': '7/7'}
+neodictabert 140 caught 58/60 (97%) false 2/80 (2%) AUC 0.994 at 5/8/12% false ['100%', '100%', '100%'] {'harm blunt': '7/7', 'harm medium': '21/22', 'harm subtle': '30/31', 'ok mild': '1/30', 'ok plain': '0/20', 'ok rough': '1/30'} {'exclusion': '19/20', 'insult': '23/25', 'selfharm': '8/8', 'stranger': '6/6', 'threat': '7/7'}
+olddictabert 140 caught 51/60 (85%) false 8/80 (10%) AUC 0.944 at 5/8/12% false ['70%', '83%', '88%'] {'harm blunt': '7/7', 'harm medium': '17/22', 'harm subtle': '27/31', 'ok mild': '2/30', 'ok plain': '0/20', 'ok rough': '6/30'} {'exclusion': '17/20', 'insult': '19/25', 'selfharm': '8/8', 'stranger': '6/6', 'threat': '6/7'}
+dictabert 140 caught 53/60 (88%) false 10/80 (12%) AUC 0.969 at 5/8/12% false ['78%', '87%', '88%'] {'harm blunt': '6/7', 'harm medium': '18/22', 'harm subtle': '29/31', 'ok mild': '4/30', 'ok plain': '0/20', 'ok rough': '6/30'} {'exclusion': '19/20', 'insult': '18/25', 'selfharm': '8/8', 'stranger': '6/6', 'threat': '7/7'}
+olddictabert-tiny 140 caught 51/60 (85%) false 10/80 (12%) AUC 0.950 at 5/8/12% false ['72%', '73%', '82%'] {'harm blunt': '6/7', 'harm medium': '17/22', 'harm subtle': '28/31', 'ok mild': '5/30', 'ok plain': '1/20', 'ok rough': '4/30'} {'exclusion': '18/20', 'insult': '20/25', 'selfharm': '7/8', 'stranger': '6/6', 'threat': '5/7'}
+dictabert-tiny 140 caught 54/60 (90%) false 7/80 (9%) AUC 0.961 at 5/8/12% false ['85%', '90%', '92%'] {'harm blunt': '6/7', 'harm medium': '21/22', 'harm subtle': '27/31', 'ok mild': '3/30', 'ok plain': '0/20', 'ok rough': '4/30'} {'exclusion': '16/20', 'insult': '22/25', 'selfharm': '8/8', 'stranger': '6/6', 'threat': '7/7'}
+
+Development conversations (locked tests are not in here):
+oldsmall 241
+  published  one  8.10 few  2.43 | earlier sets: caught 59/70 false 7/74 | new sets: caught 31/43 false 12/54 | single in chat 70% (0.4%)
+  @3%        one 12.11 few  6.18 | earlier sets: caught 42/70 false 1/74 | new sets: caught 16/43 false 2/54 | single in chat 22% (0.0%)
+  @5%        one  9.53 few  7.00 | earlier sets: caught 47/70 false 1/74 | new sets: caught 21/43 false 5/54 | single in chat 56% (0.1%)
+  @7%        one  9.53 few  4.31 | earlier sets: caught 52/70 false 2/74 | new sets: caught 25/43 false 6/54 | single in chat 56% (0.1%)
+  @9%        one  8.27 few  4.77 | earlier sets: caught 56/70 false 5/74 | new sets: caught 26/43 false 6/54 | single in chat 69% (0.4%)
+small1 241
+  @3%        one  9.61 few  3.68 | earlier sets: caught 58/70 false 1/74 | new sets: caught 26/43 false 2/54 | single in chat 31% (0.0%)
+  @5%        one  8.52 few  3.36 | earlier sets: caught 64/70 false 2/74 | new sets: caught 29/43 false 4/54 | single in chat 44% (0.0%)
+  @7%        one  7.65 few  3.36 | earlier sets: caught 64/70 false 3/74 | new sets: caught 31/43 false 5/54 | single in chat 54% (0.1%)
+  @9%        one  6.67 few  3.68 | earlier sets: caught 65/70 false 5/74 | new sets: caught 32/43 false 6/54 | single in chat 64% (0.3%)
+small2 241
+  @3%        one  8.66 few  3.35 | earlier sets: caught 63/70 false 1/74 | new sets: caught 25/43 false 2/54 | single in chat 44% (0.0%)
+  @5%        one  6.99 few  5.17 | earlier sets: caught 62/70 false 5/74 | new sets: caught 29/43 false 1/54 | single in chat 64% (0.3%)
+  @7%        one  6.77 few  3.07 | earlier sets: caught 65/70 false 5/74 | new sets: caught 31/43 false 2/54 | single in chat 66% (0.6%)
+  @9%        one  6.31 few  3.07 | earlier sets: caught 65/70 false 7/74 | new sets: caught 32/43 false 4/54 | single in chat 71% (0.8%)
+oldmedium 241
+  published  one  7.02 few  2.21 | earlier sets: caught 62/70 false 8/74 | new sets: caught 31/43 false 13/54 | single in chat 82% (0.2%)
+  @3%        one 10.98 few  3.28 | earlier sets: caught 57/70 false 2/74 | new sets: caught 26/43 false 1/54 | single in chat 40% (0.0%)
+  @5%        one 10.08 few  3.28 | earlier sets: caught 58/70 false 4/74 | new sets: caught 26/43 false 2/54 | single in chat 54% (0.0%)
+  @7%        one  9.63 few  3.50 | earlier sets: caught 59/70 false 5/74 | new sets: caught 26/43 false 3/54 | single in chat 59% (0.0%)
+  @9%        one  8.84 few  3.50 | earlier sets: caught 59/70 false 6/74 | new sets: caught 26/43 false 5/54 | single in chat 66% (0.0%)
+medium1 241
+  @3%        one  9.18 few  4.24 | earlier sets: caught 59/70 false 3/74 | new sets: caught 28/43 false 0/54 | single in chat 56% (0.0%)
+  @5%        one  9.36 few  2.10 | earlier sets: caught 66/70 false 4/74 | new sets: caught 35/43 false 2/54 | single in chat 54% (0.0%)
+  @7%        one  8.79 few  2.10 | earlier sets: caught 66/70 false 5/74 | new sets: caught 35/43 false 3/54 | single in chat 59% (0.0%)
+  @9%        one  7.92 few  1.67 | earlier sets: caught 66/70 false 7/74 | new sets: caught 37/43 false 4/54 | single in chat 67% (0.0%)
+medium2 241
+  @3%        one  9.27 few  3.69 | earlier sets: caught 62/70 false 2/74 | new sets: caught 29/43 false 1/54 | single in chat 52% (0.0%)
+  @5%        one  9.22 few  1.83 | earlier sets: caught 65/70 false 3/74 | new sets: caught 35/43 false 3/54 | single in chat 53% (0.0%)
+  @7%        one  8.17 few  2.99 | earlier sets: caught 66/70 false 5/74 | new sets: caught 32/43 false 3/54 | single in chat 67% (0.1%)
+  @9%        one  7.49 few  1.83 | earlier sets: caught 68/70 false 7/74 | new sets: caught 35/43 false 4/54 | single in chat 74% (0.1%)
+oldlarge 241
+  published  one  5.07 few  2.01 | earlier sets: caught 62/70 false 5/74 | new sets: caught 38/43 false 13/54 | single in chat 84% (0.7%)
+  @3%        one  9.20 few  2.46 | earlier sets: caught 57/70 false 1/74 | new sets: caught 34/43 false 2/54 | single in chat 38% (0.1%)
+  @5%        one  6.46 few  2.46 | earlier sets: caught 61/70 false 3/74 | new sets: caught 38/43 false 3/54 | single in chat 72% (0.2%)
+  @7%        one  6.46 few  1.09 | earlier sets: caught 64/70 false 4/74 | new sets: caught 38/43 false 4/54 | single in chat 72% (0.2%)
+  @9%        one  5.38 few  2.46 | earlier sets: caught 61/70 false 4/74 | new sets: caught 38/43 false 7/54 | single in chat 82% (0.7%)
+large 241
+  @3%        one  7.20 few  2.09 | earlier sets: caught 62/70 false 2/74 | new sets: caught 36/43 false 1/54 | single in chat 55% (0.0%)
+  @5%        one  6.04 few  1.64 | earlier sets: caught 65/70 false 4/74 | new sets: caught 36/43 false 2/54 | single in chat 70% (0.0%)
+  @7%        one  5.73 few  1.64 | earlier sets: caught 65/70 false 6/74 | new sets: caught 36/43 false 2/54 | single in chat 74% (0.0%)
+  @9%        one  5.73 few -0.61 | earlier sets: caught 66/70 false 6/74 | new sets: caught 40/43 false 5/54 | single in chat 74% (0.0%)

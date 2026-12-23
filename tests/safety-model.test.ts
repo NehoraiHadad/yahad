@@ -1,13 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { familyFixture, granted, shared, ungranted } from './helpers/family-fixture.js';
 import { ModelManager, ModelUnavailable, type ModelStatus } from '../src/safety/model/manager.js';
 import { encodeInput, reading, worrying, type ModelInput } from '../src/safety/model/input.js';
-import { CHECKS, EXAMPLE, PACKS, RUNTIME, type Pack } from '../src/safety/model/packs.js';
+import { CHECKS, EXAMPLE, MODELS, PACKS, RUNTIME, type Pack } from '../src/safety/model/packs.js';
 import { readReport } from '../src/safety/report-format.js';
 import { REPORT_URL } from '../src/safety/report.js';
 import { demoScenes } from '../web/parent/demoScenes.js';
@@ -24,8 +24,8 @@ class FakeModel extends ModelManager {
   seen: ModelInput[] = []; state: ModelStatus = { state: 'off' }; broken = 0;
   constructor() { super(join(tmpdir(), 'never-used')); }
   override get status() { return this.state; }
-  override get pack(): Pack { return { ...PACKS.medium, limits: { one: 9, few: 4 } }; }
-  override async prepare() { this.state = { state: 'ready', pack: 'medium' }; }
+  override get pack(): Pack { return { ...PACKS.small, limits: { one: 9, few: 4 } }; }
+  override async prepare() { this.state = { state: 'ready', pack: 'small' }; }
   override release() { this.state = { state: 'off' }; }
   override async close() {}
   override async read(input: ModelInput) {
@@ -107,10 +107,10 @@ test('history and old messages are not read; work waits while the model is not r
     await f.incoming(granted, 'STRONG', { id: 'H', history: { requestId: 'r' } });
     await f.incoming(granted, 'STRONG', { id: 'O', time: Date.now() - 3600_000 }); await f.settle();
     assert.equal(f.model.seen.length, 0);
-    f.model.state = { state: 'downloading', pack: 'medium', progress: 1 };
+    f.model.state = { state: 'downloading', pack: 'small', progress: 1 };
     await f.incoming(granted, 'STRONG', { id: 'W' }); await f.settle();
     assert.equal((await f.alerts()).length, 0); assert.equal(f.store.safetyModelQueue.refresh(), 1);
-    f.model.state = { state: 'ready', pack: 'medium' }; f.model.broken = 1; await f.settle();
+    f.model.state = { state: 'ready', pack: 'small' }; f.model.broken = 1; await f.settle();
     assert.equal(f.store.safetyModelQueue.refresh(), 1, 'kept for another try');
     f.store.run('UPDATE safety_model_queue SET next_at=0'); await f.settle();
     assert.deepEqual((await f.alerts()).map(a => a.messageId), ['W']);
@@ -161,7 +161,7 @@ test('the report holds kinds and numbers only, and a parent can point out what w
     assert.equal((await missed('M2', 'nonsense')).statusCode, 400);
     assert.equal((await missed('M2', 'insult', granted, f.session(f.b.parentId))).statusCode >= 403, true);
     const lines = (await text()).split('\n');
-    assert.deepEqual(lines.slice(2), ['models message-check-2 medium', 'days 30', 'messages checked up to 100',
+    assert.deepEqual(lines.slice(2), ['models message-check-3 small', 'days 30', 'messages checked up to 100',
       'told=exclusion parent=insult score=10 x1', 'told=none parent=selfharm score=-9 chat-alerted x1', 'told=none parent=threat score=6 x1']);
     assert.ok(readReport(await text()));
     const other = (await f.req(f.session(f.b.parentId), url)).json();
@@ -220,7 +220,7 @@ test('the download is checked by size and hash, space and memory are respected, 
     const pack = (memory: number): Pack => ({ limits: { one: 1, few: 1 }, memory, files: ['graph.onnx', 'weights.bin', 'tokenizer.json'].map(file) });
     const asked: string[] = [];
     const run = async (body: Buffer | null, memory = 1000, over: object = {}) => {
-      const model = new ModelManager(dir, { packs: { large: pack(2000), medium: pack(900), small: pack(400) }, runtime: file('runtime.wasm'), source: 'https://example.invalid/', memory: () => memory,
+      const model = new ModelManager(dir, { packs: { large: pack(2000), small: pack(400) }, runtime: file('runtime.wasm'), source: 'https://example.invalid/', memory: () => memory,
         fetch: (async (url: string) => { asked.push(url); return new Response(body && new Uint8Array(body), { status: body ? 200 : 404 }); }) as typeof fetch, ...over });
       const states: string[] = []; model.onChange = () => states.push(model.status.state);
       await model.prepare(); const status = model.status; await assert.rejects(model.read({ past: [], line: { who: 'A', role: 'child', text: 'x' } }), ModelUnavailable);
@@ -240,6 +240,13 @@ test('the download is checked by size and hash, space and memory are respected, 
     const small = await run(bytes, 500);
     assert.deepEqual(asked.map(url => url.split('/').at(-1)), ['runtime.wasm', 'small-graph.onnx', 'small-weights.bin', 'small-tokenizer.json']);
     assert.deepEqual(small, { status: { state: 'failed', fault: 'check' }, states: ['downloading', 'checking', 'failed'] }, 'files that are no model never become ready');
+    // Too heavy once is too heavy again, but only for the same published models.
+    for (const [chosen, first] of [[`${MODELS} small`, 'small'], ['small', 'large'], ['medium', 'large']]) {
+      for (const size of ['large', 'small']) rmSync(join(dir, size), { recursive: true, force: true });
+      writeFileSync(join(dir, 'chosen'), chosen); asked.length = 0;
+      await run(bytes, 3000);
+      assert.equal(asked.find(url => url.includes('-graph'))!.split('/').at(-1), `${first}-graph.onnx`, chosen);
+    }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -270,10 +277,12 @@ test('the vendored runtime is the published file, and the pinned list is complet
 // The real models are 45 to 365 MB and not in the repository: point this at a folder with the released files.
 const real = process.env.YAHAD_MODEL_FILES;
 test('the real models load here and read known sentences', { skip: real ? false : 'set YAHAD_MODEL_FILES' }, async () => {
-  for (const memory of [8 * 1024 ** 3, 1024 ** 3, 600 * 1024 ** 2]) {
+  for (const memory of [8 * 1024 ** 3, 600 * 1024 ** 2]) {
     const dir = mkdtempSync(join(tmpdir(), 'yahad-model-'));
+    mkdirSync(join(dir, 'medium')); writeFileSync(join(dir, 'chosen'), 'medium'); // As left by an earlier version.
     const model = new ModelManager(dir, { memory: () => memory, fetch: (async (url: string) => new Response(new Uint8Array(readFileSync(join(real!, url.split('/').at(-1)!))))) as typeof fetch });
-    try { await model.prepare(); assert.deepEqual(model.status, { state: 'ready', pack: memory > 1024 ** 3 ? 'large' : memory === 1024 ** 3 ? 'medium' : 'small' });
+    try { await model.prepare(); assert.deepEqual(model.status, { state: 'ready', pack: memory > 1024 ** 3 ? 'large' : 'small' });
+      assert.ok(!existsSync(join(dir, 'medium')));
       // A plain insult inside an ordinary chat: the first models read this as harmless.
       const p = await model.read({ past: CHECKS[0].input.past, line: { who: 'B', role: 'child', text: 'את מכוערת ושמנה' } });
       if (process.env.YAHAD_MODEL_SCORES) console.log(model.status.pack, reading(p), model.pack!.limits);
@@ -284,7 +293,7 @@ test('the real models load here and read known sentences', { skip: real ? false 
 
 test('the demonstration shows what the published models really do', { skip: real ? false : 'set YAHAD_MODEL_FILES', timeout: 170_000 }, async () => {
   const answer = async (url: string) => new Response(new Uint8Array(readFileSync(join(real!, url.split('/').at(-1)!))));
-  await Promise.all((['large', 'medium', 'small'] as const).map(async size => {
+  await Promise.all((['large', 'small'] as const).map(async size => {
     const dir = mkdtempSync(join(tmpdir(), 'yahad-demo-')), model = new ModelManager(dir, { packs: { [size]: PACKS[size] } as typeof PACKS, memory: () => 8 * 1024 ** 3, slowMs: 60_000, fetch: answer as typeof fetch });
     try {
       await model.prepare(); assert.equal(model.status.state, 'ready', size);
