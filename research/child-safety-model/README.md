@@ -131,6 +131,8 @@ so read the locked numbers as the kinder of the two. The last column is not from
 dropped into an ordinary chat, with nothing around it, can still stay below the limit; neodictabert misses "you are ugly
 and fat" that way. All text is still synthetic; nothing here was measured on real children's chats.
 
+The 8-bit files are published at https://huggingface.co/NHhadad/yahad-message-check (tag `message-check-1`).
+
 ## What we learned
 
 1. **A word list is not enough.** On a first set of 68 messages, 27 words caught 11 of 28 harmful ones. Most bullying

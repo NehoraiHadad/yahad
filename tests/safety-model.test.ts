@@ -159,6 +159,11 @@ test('the download is checked by size and hash, space and memory are respected, 
     assert.equal((await run(Buffer.from('synthetic fake'))).status.fault, 'download', 'same size, other content');
     assert.equal((await run(Buffer.concat([bytes, bytes]))).status.fault, 'download');
     assert.ok(!readdirSync(dir).some(name => name.endsWith('.part')) && !existsSync(join(dir, 'runtime.wasm')));
+    // Home filtering must not look like a site that is down: the parent can only fix the first.
+    const page = (status: number) => ({ fetch: (async () => new Response('<html>', { status, headers: { 'content-type': 'text/html; charset=utf-8' } })) as typeof fetch });
+    for (const [over, fault] of [[page(200), 'blocked'], [page(403), 'blocked'], [page(503), 'download'],
+      [{ fetch, source: 'http://127.0.0.1:1/', online: async () => true }, 'blocked'], [{ fetch, source: 'http://127.0.0.1:1/', online: async () => false }, 'offline']] as const)
+      assert.deepEqual((await run(bytes, 1000, over)).status, { state: 'failed', fault });
     assert.equal((await run(bytes, 100)).status.fault, 'memory');
     asked.length = 0;
     const small = await run(bytes, 500);

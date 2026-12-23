@@ -20,7 +20,7 @@ export const saveSafety = (childId: string, value: { enabled: boolean; words: st
   api<SafetyEntry>('/parent/safety/' + encodeURIComponent(childId), 'PUT', value);
 /** The local model that reads messages on the home server (src/safety/model). */
 export type MessageCheck = { children: string[]; model: { state: 'off' | 'downloading' | 'checking' | 'ready' | 'failed'; pack?: 'large' | 'medium' | 'small'; progress?: number;
-  fault?: 'download' | 'space' | 'memory' | 'check' | 'unsupported' } };
+  fault?: 'offline' | 'blocked' | 'download' | 'space' | 'memory' | 'check' | 'unsupported' } };
 export const readMessageCheck = () => api<MessageCheck>('/parent/message-check');
 export const saveMessageCheck = (childId: string, enabled: boolean) => api<MessageCheck>('/parent/message-check/' + encodeURIComponent(childId), 'PUT', { enabled });
 export const judgeAlert = (id: string, correct: boolean) => api<{ ok: true }>('/parent/alerts/' + encodeURIComponent(id) + '/feedback', 'POST', { correct });

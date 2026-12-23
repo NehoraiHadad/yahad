@@ -12,7 +12,7 @@ export interface Pack {
   files: PackFile[];
 }
 export type PackName = 'large' | 'medium' | 'small';
-export const SOURCE = 'https://github.com/NehoraiHadad/yahad/releases/download/message-check-1/';
+export const SOURCE = 'https://huggingface.co/NHhadad/yahad-message-check/resolve/message-check-1/';
 export const RUNTIME: PackFile = { name: 'ort-wasm-simd-threaded.wasm', size: 14_848_852, sha256: '4b884c203b0fa48d057be3332c65513ff85aa3c5bddd6946acc0fab7ecda001d' };
 /** Best first. */
 export const PACKS: Record<PackName, Pack> = {

@@ -1,10 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { shownError, type ShownError } from '../api';
 import { Banner, Button, EmptyState, Switch } from '../ui';
 import { readMessageCheck, saveMessageCheck, type MessageCheck } from './familyApi';
 
-const faults: Record<NonNullable<MessageCheck['model']['fault']>, string> = {
-  download: 'ההורדה לא הצליחה. בדקו שהשרת מחובר לאינטרנט.',
+const faults: Record<NonNullable<MessageCheck['model']['fault']>, ReactNode> = {
+  offline: 'אין כרגע חיבור לאינטרנט במחשב שבו מותקן יחד. בדקו את החיבור ונסו שוב.',
+  blocked: <>נראה שסינון האינטרנט או חומת האש חוסמים את האתר שממנו מורידים את הבדיקה. בקשו מספק הסינון לפתוח את <bdi>huggingface.co</bdi> ואת <bdi>hf.co</bdi> (כולל כתובות המשנה שלהם), ואז נסו שוב. ההורדה היא חד־פעמית.</>,
+  download: 'ההורדה נקטעה או שאתר ההורדות לא זמין כרגע. נסו שוב בעוד כמה דקות.',
   space: 'אין מספיק מקום פנוי בדיסק של השרת.',
   memory: 'אין כרגע מספיק זיכרון פנוי במחשב הזה.',
   check: 'הבדיקה לא עבדה כמו שצריך במחשב הזה, ולכן היא לא הופעלה.',
@@ -46,7 +48,7 @@ export function MessageCheckCard({ child, disabled }: { child: { id: string; nam
           {on && state === 'failed' && <Banner tone="error" title="הבדיקה לא פועלת"
             action={<Button loading={saving} disabled={disabled} onClick={() => void save(true)}>ניסיון נוסף</Button>}>{faults[fault ?? 'check']}</Banner>}
           <p className="t-small t-muted">ההודעות נבדקות במחשב שבבית ולא נשלחות לשום מקום. הבדיקה מפספסת חלק מההודעות ולפעמים טועה, אז היא לא מחליפה שיחה עם הילדים. היא מתאימה לעברית.</p>
-          {!on && <p className="t-small t-muted">בהפעלה הראשונה השרת מוריד עד 385MB מ־GitHub.</p>}
+          {!on && <p className="t-small t-muted">בהפעלה הראשונה השרת מוריד עד 385MB מ־Hugging Face.</p>}
         </div>}
   </section>;
 }

@@ -1,5 +1,6 @@
 import { fork, type ChildProcess } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
+import { lookup } from 'node:dns/promises';
 import { createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statfsSync, statSync, writeFileSync } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -8,7 +9,9 @@ import { reading, type ModelInput } from './input.js';
 import { CHECKS, PACKS, RUNTIME, SOURCE, type Pack, type PackFile, type PackName } from './packs.js';
 
 export type ModelState = 'off' | 'downloading' | 'checking' | 'ready' | 'failed';
-export type ModelFault = 'download' | 'space' | 'memory' | 'check' | 'unsupported';
+/** `offline`: no internet at all. `blocked`: the internet works, but something (usually home
+ * filtering) stands between this server and the download site. `download`: the site failed. */
+export type ModelFault = 'offline' | 'blocked' | 'download' | 'space' | 'memory' | 'check' | 'unsupported';
 export interface ModelStatus { state: ModelState; pack?: PackName; progress?: number; fault?: ModelFault }
 export class ModelUnavailable extends Error { constructor(readonly fault: ModelFault) { super('Model unavailable'); this.name = 'ModelUnavailable'; } }
 
@@ -17,6 +20,8 @@ export interface ModelOptions {
   runtime: PackFile;
   source: string;
   fetch: typeof fetch;
+  /** Whether anything outside is reachable: asks for an address this server uses anyway. */
+  online: () => Promise<boolean>;
   /** Free memory in bytes, as the machine (or its service limit) allows. */
   memory: () => number;
   checks: typeof CHECKS;
@@ -27,7 +32,8 @@ export interface ModelOptions {
   stallMs: number;
 }
 const defaults: ModelOptions = {
-  packs: PACKS, runtime: RUNTIME, source: SOURCE, fetch: (...args) => fetch(...args), memory: () => process.availableMemory(),
+  packs: PACKS, runtime: RUNTIME, source: SOURCE, fetch: (...args) => fetch(...args),
+  online: () => lookup('web.whatsapp.com').then(() => true, () => false), memory: () => process.availableMemory(),
   checks: CHECKS, slowMs: 4_000, idleMs: 10 * 60_000, answerMs: 60_000, stallMs: 60_000,
 };
 
@@ -119,9 +125,12 @@ export class ModelManager {
   }
   private async fetchFile(url: string, path: string, file: PackFile, received: (bytes: number) => void) {
     const part = join(this.dir, randomUUID() + '.part'), stall = new AbortController();
-    let timer = setTimeout(() => stall.abort(), this.options.stallMs);
+    let timer = setTimeout(() => stall.abort(), this.options.stallMs), answered = false;
     try {
       const response = await this.options.fetch(url, { signal: AbortSignal.any([this.abort.signal, stall.signal]), redirect: 'follow' });
+      answered = true;
+      // A filter answers in the site's place, with a refusal or a page of its own.
+      if ([403, 407, 451, 511].includes(response.status) || (response.ok && response.headers.get('content-type')?.startsWith('text/html'))) throw new ModelUnavailable('blocked');
       if (!response.ok || !response.body) throw new Error('download');
       const digest = createHash('sha256'), out = await open(part, 'wx', 0o600);
       let size = 0;
@@ -136,7 +145,13 @@ export class ModelManager {
       } finally { await out.close(); }
       if (size !== file.size || digest.digest('hex') !== file.sha256) throw new Error('download');
       renameSync(part, path);
-    } catch { rmSync(part, { force: true }); throw new ModelUnavailable('download'); }
+    } catch (error) {
+      rmSync(part, { force: true });
+      if (error instanceof ModelUnavailable) throw error;
+      // No answer at all, a refused connection or a certificate that is not the site's.
+      if (!answered && !this.closed) throw new ModelUnavailable(await this.options.online() ? 'blocked' : 'offline');
+      throw new ModelUnavailable('download');
+    }
     finally { clearTimeout(timer); }
   }
   /** Known sentences must get the known answers. Returns the median time for one. */

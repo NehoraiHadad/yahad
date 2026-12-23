@@ -11,7 +11,7 @@ import { PACKS } from '../src/safety/model/packs.ts';
 
 const group = '120363003@g.us', real = process.env.YAHAD_MODEL_FILES, shots = process.env.YAHAD_SHOTS;
 class StandIn extends ModelManager {
-  state: ModelStatus = { state: 'off' }; next: ModelStatus = { state: 'failed', fault: 'download' };
+  state: ModelStatus = { state: 'off' }; next: ModelStatus = { state: 'failed', fault: 'blocked' };
   override get status() { return this.state; }
   override get pack() { return PACKS.medium; }
   override async prepare() { this.state = this.next; this.onChange?.(); }
@@ -36,7 +36,7 @@ test('a parent turns the check on, sees what is wrong or that it works, and answ
   assert.equal(await toggle.getAttribute('aria-checked'), 'false');
   await toggle.click();
   if (model instanceof StandIn) {
-    await card.getByText('ההורדה לא הצליחה.', { exact: false }).waitFor(); await shot('failed');
+    await card.getByText('huggingface.co', { exact: false }).waitFor(); await shot('failed');
     model.next = { state: 'ready', pack: 'medium' };
     await card.getByRole('button', { name: 'ניסיון נוסף' }).click();
   }
