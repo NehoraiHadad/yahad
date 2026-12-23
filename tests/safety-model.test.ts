@@ -133,7 +133,7 @@ test('the report holds kinds and numbers only, and a parent can point out what w
     assert.equal((await missed('M2', 'nonsense')).statusCode, 400);
     assert.equal((await missed('M2', 'insult', granted, f.session(f.b.parentId))).statusCode >= 403, true);
     const lines = (await text()).split('\n');
-    assert.deepEqual(lines.slice(2), ['models message-check-1 medium', 'days 30', 'messages checked up to 100',
+    assert.deepEqual(lines.slice(2), ['models message-check-2 medium', 'days 30', 'messages checked up to 100',
       'told=exclusion parent=insult score=10 x1', 'told=none parent=selfharm score=-9 chat-alerted x1', 'told=none parent=threat score=6 x1']);
     assert.ok(readReport(await text()));
     const other = (await f.req(f.session(f.b.parentId), url)).json();

@@ -131,7 +131,25 @@ so read the locked numbers as the kinder of the two. The last column is not from
 dropped into an ordinary chat, with nothing around it, can still stay below the limit; neodictabert misses "you are ugly
 and fat" that way. All text is still synthetic; nothing here was measured on real children's chats.
 
-The 8-bit files are published at https://huggingface.co/NHhadad/yahad-message-check (tag `message-check-1`).
+### Round 11: a focused round
+
+556 more conversations: distress, one insult in an ordinary chat, veiled threats and blackmail, sarcastic mockery and polite
+exclusion. The models, the limits and the rule for replacing a published model were written down first. Then a third locked
+test was read once, by the published models and the new ones. It is harder than the second (34 of 76 harmful conversations are
+subtle). 20 of its 200 conversations shared a sentence with training and were dropped before reading.
+
+| model | caught before | caught now | false alerts before | false alerts now | subtle ones now |
+|---|---|---|---|---|---|
+| neodictabert | 62 of 76 (82 %) | **64 of 76 (84 %)** | 6 of 104 | **1 of 104** | 23 of 34 |
+| dictabert | 50 of 76 (66 %) | **62 of 76 (82 %)** | 7 of 104 | 7 of 104 | 20 of 34 |
+| dictabert-tiny | 55 of 76 (72 %) | **62 of 76 (82 %)** | 4 of 104 | 10 of 104 | 21 of 34 |
+
+At the same 8 % of false alerts the change is 83 to 89 %, 75 to 84 % and 80 to 80 %: tiny's gain comes mostly from a less careful limit.
+With 76 harmful conversations, a difference of three or four can be chance. Reading 30 earlier messages instead of 15 gave
+no clear gain. Polite exclusion is still the weakest kind (8 or 9 of 14).
+
+The 8-bit files are published at https://huggingface.co/NHhadad/yahad-message-check (tags `message-check-1` for round 10
+and `message-check-2` for round 11).
 
 ## What we learned
 

@@ -13,38 +13,38 @@ export interface Pack {
 }
 export type PackName = 'large' | 'medium' | 'small';
 /** The published version; also named in the report a parent may send. */
-export const MODELS = 'message-check-1';
+export const MODELS = 'message-check-2';
 export const SOURCE = `https://huggingface.co/NHhadad/yahad-message-check/resolve/${MODELS}/`;
 export const RUNTIME: PackFile = { name: 'ort-wasm-simd-threaded.wasm', size: 14_848_852, sha256: '4b884c203b0fa48d057be3332c65513ff85aa3c5bddd6946acc0fab7ecda001d' };
 /** Best first. */
 export const PACKS: Record<PackName, Pack> = {
   // neodictabert by Dicta (CC BY 4.0), tuned: 365 MB, up to 950 MB of memory, about a second a message on a PC.
   large: {
-    limits: { one: 4.63, few: -0.27 },
+    limits: { one: 5.07, few: 2.01 },
     memory: 1500 * 1024 ** 2,
     files: [
-      { name: 'graph.onnx', size: 2_289_194, sha256: '2d676ae1c31e0fac46951ee5e303a511d926e11c6c39df742234e623840925fb' },
-      { name: 'weights.bin', size: 362_724_864, sha256: 'c4d121acf4c089835f6eb1485ce9c0acc457c84b64960921cc1e8ea424085e71' },
+      { name: 'graph.onnx', size: 2_289_194, sha256: 'f8bf0d9f33dfd3e8b777ac867f7c683897970efd191d557c9ae872cdd3a72b34' },
+      { name: 'weights.bin', size: 362_724_864, sha256: 'edec6c1b6d84af8bb24ef9060c5615a9c01e58d8442a459a53562f26769b8ab4' },
       { name: 'tokenizer.json', size: 3_577_609, sha256: '4e520fd9025a2fd5f2dce1d04df5922954c8ff050cc3e67d4bc54a7347eccb32' },
     ],
   },
   // dictabert by Dicta (CC BY 4.0), tuned: 184 MB, up to 600 MB of memory.
   medium: {
-    limits: { one: 8.46, few: 3.67 },
+    limits: { one: 7.02, few: 2.21 },
     memory: 900 * 1024 ** 2,
     files: [
-      { name: 'graph.onnx', size: 789_030, sha256: 'f0b3c4f6e8c1ebe14e7870f7ec02c5f77413ec447cd6095711fa8bc5c767ad65' },
-      { name: 'weights.bin', size: 184_123_392, sha256: 'e4fea425164d77cece7d9f5723fdff794ae1049818b07fcfc06675a38221c55e' },
+      { name: 'graph.onnx', size: 789_030, sha256: 'c3d9199b0daee1aaa9ca97f7ed640063bc9e3185b9a3817fef2e74f9cde2f286' },
+      { name: 'weights.bin', size: 184_123_392, sha256: '00865f12817af4b87566d39508f3755eef8e86442efe501e40e8fb6face157dc' },
       { name: 'tokenizer.json', size: 3_577_609, sha256: '4e520fd9025a2fd5f2dce1d04df5922954c8ff050cc3e67d4bc54a7347eccb32' },
     ],
   },
   // dictabert-tiny by Dicta (CC BY 4.0), tuned: 45 MB. Misses more.
   small: {
-    limits: { one: 9.17, few: 4.67 },
+    limits: { one: 8.1, few: 2.43 },
     memory: 450 * 1024 ** 2,
     files: [
-      { name: 'graph.onnx', size: 144_711, sha256: 'ca36c5eda53b65b42109f9d07396cd23cba444835703e820d47d92c530919c63' },
-      { name: 'weights.bin', size: 44_716_944, sha256: 'e7504c2a2ab3de1e8ac88bb3d56e0a795e6e82b67c2a9bec3e436085ccf71bf9' },
+      { name: 'graph.onnx', size: 200_060, sha256: '0fea4f8408c744bb38e54db0278a739e92279ea5c5d520bcb4f5d5a28b23f56e' },
+      { name: 'weights.bin', size: 44_716_944, sha256: 'b20e832a9595733ebbcdc84800ba19cedbfbb005b945e4de08feb79abafeb12c' },
       { name: 'tokenizer.json', size: 3_577_623, sha256: '00657b39a8a73b96ddcc3cda245c5e8fa02be36e31e318bd13a9169eb89c999b' },
     ],
   },
