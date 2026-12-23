@@ -67,8 +67,8 @@ export class ModelManager {
   }
   private async choose() {
     if (!existsSync(program)) throw new ModelUnavailable('unsupported');
-    const remembered = this.remembered();
-    const order: PackName[] = remembered === 'small' ? ['small'] : ['medium', 'small'];
+    // Best first, and never again one that was already too heavy for this computer.
+    const names = Object.keys(this.options.packs) as PackName[], order = names.slice(Math.max(0, names.indexOf(this.remembered() as PackName)));
     let fault: ModelFault = 'memory';
     for (const name of order) {
       const pack = this.options.packs[name];
@@ -92,7 +92,7 @@ export class ModelManager {
   private remembered() {
     try { return readFileSync(join(this.dir, 'chosen'), 'utf8').trim(); } catch { return; }
   }
-  /** The other model's files are not kept: they are large and can be fetched again. */
+  /** The other models' files are not kept: they are large and can be fetched again. */
   private tidy(keep: PackName) {
     for (const entry of readdirSync(this.dir)) {
       if (entry.endsWith('.part') || (entry in this.options.packs && entry !== keep)) rmSync(join(this.dir, entry), { recursive: true, force: true });

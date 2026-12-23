@@ -40,6 +40,14 @@ if E('SOFT'):
     for rs,n in((tr,'tr'),(ctr,'ctr')):
         for i,r in enumerate(rs):r['q']=F[half(r['t'] if n=='tr' else gkey(r))][n][i].tolist()
     for i,r in enumerate(pool):r['q']=((F[0]['pool'][i]+F[1]['pool'][i])/2).tolist()
+# No training conversation opens with a harmful message, so a model can learn "early = harmless". EMBED=1 therefore puts single messages,
+# harmful and harmless alike, inside chats: with a sender, after 0 to 14 messages of an unrelated harmless conversation.
+def openings(convs):return [[(r['who'],r['t']) for r in items([c])] for c in convs if all(m.get('y','none')=='none' for m in c['msgs'])]
+def embed(r,rng,starts,k=None):
+    said=rng.choice(starts);k=rng.choice((0,0,0,1,2,3,4,6,8,11,14)) if k is None else k;who=rng.choice(said)[0] if rng.random()<.8 else 'G ילד: '
+    return dict(r,who=who,ctx=said[:k][-K:])
+OPEN=openings([c for c in D['conv'] if gid(c) not in dv_g]);DOPEN=openings([c for c in D['conv'] if gid(c) in dv_g]);TOPEN=openings(D['conv_test'])
+rg=random.Random(1);sdin=[embed(r,rg,DOPEN) for r in sdev]
 tok=AutoTokenizer.from_pretrained(name,trust_remote_code=True)
 try:base=AutoModel.from_pretrained(name,attn_implementation='eager')
 except Exception:base=AutoModel.from_pretrained(name,trust_remote_code=True)
@@ -77,8 +85,9 @@ def enc(rs,aug=False):
     return f(0,pad),torch.tensor([[1]*len(a)+[0]*(L-len(a)) for a,_ in z],device=dv),f(1,0)
 def epoch_rows():
     if not CONV:return list(tr)
+    tr_=[embed(r,random,OPEN) if random.random()<.65 else r for r in tr] if E('EMBED') else tr
     bad=[r for r in ctr if r['y']!='none'];ok=[r for r in ctr if r['y']=='none']
-    return tr+(random.sample(pool,min(len(pool),3500)) if E('SOFT') else [])+bad*2+random.sample(ok,min(len(ok),int(os.environ.get('OKN','6000'))))
+    return tr_+(random.sample(pool,min(len(pool),3500)) if E('SOFT') else [])+bad*2+random.sample(ok,min(len(ok),int(os.environ.get('OKN','6000'))))
 def pred(rs):
     m.eval();out=np.zeros((len(rs),6));order=sorted(range(len(rs)),key=lambda i:len(rs[i]['ctx'])*20+len(rs[i]['t']))
     with torch.no_grad():
@@ -105,11 +114,11 @@ for ep in range(epochs):
         v=float(loss.detach())
         if v!=v:sys.exit(f'loss became NaN at epoch {ep+1} step {i//B}')
         tot+=v;scaler.scale(loss).backward();scaler.unscale_(opt);torch.nn.utils.clip_grad_norm_(m.parameters(),1.);scaler.step(opt);scaler.update();sch.step();opt.zero_grad()
-    a,b=1-pred(sdev)[:,0],1-pred(cdev)[:,0];q=(recall(sdev,a,.02)+recall(cdev,b,.02))/2 if CONV else recall(sdev,a,.02)
-    curve.append(f"{ep+1}: loss {tot/(len(R)/B):.3f} single {recall(sdev,a,.02):.2f} conv {recall(cdev,b,.02):.2f}")
+    a,b=1-pred(sdev)[:,0],1-pred(cdev)[:,0];c=1-pred(sdin)[:,0];q=(recall(sdev,a,.02)+recall(sdin,c,.02)+recall(cdev,b,.02))/3 if CONV else recall(sdev,a,.02)
+    curve.append(f"{ep+1}: loss {tot/(len(R)/B):.3f} single {recall(sdev,a,.02):.2f} in chat {recall(sdin,c,.02):.2f} conv {recall(cdev,b,.02):.2f}")
     if q>=best[0]:best=(q,{k:v.detach().cpu().clone() for k,v in m.state_dict().items()},ep+1)
 m.load_state_dict(best[1])
-tag=f"{name.split('/')[-1]}_{'conv' if CONV else 'single'}_ctx{K}{'_fold'+FOLD if FOLD else ''}{'_soft' if E('SOFT') else ''}_s{seed}"
+tag=f"{name.split('/')[-1]}_{'conv' if CONV else 'single'}_ctx{K}{'_fold'+FOLD if FOLD else ''}{'_soft' if E('SOFT') else ''}{'_embed' if E('EMBED') else ''}_s{seed}"
 def report(P,suffix=''):
     sd,cd,st,ct=(1-P[k][:,0] for k in('sdev','cdev','stest','ctest'))
     print(f"{tag}{suffix} best epoch {best[2]}/{epochs} | "+' | '.join(curve));print(f"{tag}{suffix} train {len(epoch_rows())} {time.time()-t0:.0f}s")
@@ -131,13 +140,17 @@ def report(P,suffix=''):
     for j,nm in enumerate(('strongest message','two strongest')):
         t=np.sort(dx[~dy,j])[::-1];t=t[int(.05*len(t))]+1e-9
         print(f"  conversation alert by {nm}: {int((tx[ty,j]>t).sum())}/{ty.sum()} false {int((tx[~ty,j]>t).sum())}/{(~ty).sum()} | AUC {roc_auc_score(ty,tx[:,j]):.3f}")
+        if j:
+            lo=lambda v:np.log((v+1e-6)/(1-v+1e-6))
+            for k in (0,3,10):
+                e=lo(1-P[f'in{k}'][:,0]);y=Y(stest);print(f"  test v2 inside a chat, after {k} messages: {int((e[y]>t).sum())}/{y.sum()} would alert by themselves, false {int((e[~y]>t).sum())}/{(~y).sum()} (threshold {t:.2f})")
     key=defaultdict(list)
     for r,s in zip(ctest,ct):
         if r['pair']:key[(r['pair'],r['t'])].append((r['y']!='none',s))
     prs=[(max(s for w,s in v if w),max(s for w,s in v if not w)) for v in key.values() if {w for w,_ in v}=={True,False}]
     print(f"  AUC single {roc_auc_score(Y(stest),st):.3f} conversation {roc_auc_score(Y(ctest),ct):.3f} | same words, two contexts: {sum(a>b for a,b in prs)}/{len(prs)} ranked right",flush=True)
 stest=[dict(ctx=[],who='',t=t,y=y) for y,t in D['tests']['new']];ctest=items(D['conv_test'])
-P={k:pred(v) for k,v in dict(sdev=sdev,cdev=cdev,stest=stest,ctest=ctest).items()};report(P)
+P={k:pred(v) for k,v in dict(sdev=sdev,cdev=cdev,stest=stest,ctest=ctest,**{f'in{k}':[embed(r,random.Random(i),TOPEN,k) for i,r in enumerate(stest)] for k in(0,3,10)}).items()};report(P)
 np.savez(OUT+f'scores_{tag}.npz',**P)
 json.dump({k:[dict(id=r.get('id'),y=r['y'],t=r['t'],who=r['who']) for r in v] for k,v in dict(cdev=cdev,ctest=ctest,sdev=sdev).items()},open(OUT+'score_rows.json','w'),ensure_ascii=False)
 if len(sys.argv)>6:

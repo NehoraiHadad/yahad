@@ -89,6 +89,27 @@ neodictabert was run twice. The first run scored 3 of 48 because a newer transfo
 About 2,600 more single messages no longer helped (`results/round4-more-single-messages.txt`): at equal false alerts
 both models stayed where they were.
 
+### Plain insults inside a chat: a gap the locked test did not show
+
+Building the app exposed that the locked-test models read "you are ugly and fat" as harmful alone, but harmless inside a
+chat. Placing the 200 harmful and 300 harmless messages of test v2 inside unrelated harmless chats, dictabert alerted on
+50, 21 and 33 of 200 (after 0, 3 and 10 earlier messages). The likely cause: none of our training conversations opens with
+harm, because all of them build up slowly. Round 9 (`train_context.py`, `EMBED=1`) puts single messages, harmful and
+harmless alike, inside chats. 8-bit models, thresholds from dev and test v1 conversations, rule: strongest message plus a
+quarter of the second:
+
+| model | single messages inside chats, caught (false) | locked test, caught | locked test, false |
+|---|---|---|---|
+| neodictabert | **82 %** (0 %) | 39 of 48 | **7 of 72 (10 %)** |
+| dictabert | 74 % (0 %) | 39 of 48 | 13 of 72 (18 %) |
+| dictabert-tiny | 47 % (0.2 %) | 40 of 48 | 11 of 72 (15 %) |
+
+So round 9 trades some accuracy on slow, ambiguous conversations for far better detection of plain ones. The harmless
+conversations here were written to look like harmful ones, so these false-alert shares are not what an ordinary chat
+would give; we have not measured real chats. Insults in slow conversations stay the weakest kind (4 or 5 of 10). The
+"inside chats" test also guided this round. The locked test has now been read twice, and was not used to choose anything.
+The app uses these three models, the largest that the computer can carry (`results/round9-single-messages-in-chats.txt`).
+
 ## What we learned
 
 1. **A word list is not enough.** On a first set of 68 messages, 27 words caught 11 of 28 harmful ones. Most bullying

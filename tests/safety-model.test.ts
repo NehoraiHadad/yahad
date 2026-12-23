@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { familyFixture, granted, shared, ungranted } from './helpers/family-fixture.js';
 import { ModelManager, ModelUnavailable, type ModelStatus } from '../src/safety/model/manager.js';
 import { conversationScore, encodeInput, reading, type ModelInput } from '../src/safety/model/input.js';
-import { PACKS, RUNTIME, type Pack } from '../src/safety/model/packs.js';
+import { CHECKS, PACKS, RUNTIME, type Pack } from '../src/safety/model/packs.js';
 import { Tokenizer } from '../src/safety/model/tokenizer.js';
 import { ModelWorker, modelInput } from '../src/safety/model/worker.js';
 
@@ -29,7 +29,7 @@ class FakeModel extends ModelManager {
     this.seen.push(input);
     if (this.broken-- > 0) throw new ModelUnavailable('check');
     const { text } = input.line;
-    return text.includes('STRONG') ? logit(8, 2) : text.includes('THREAT') ? logit(8, 3) : text.includes('HALF') ? logit(4, 1) : logit(-9, 1);
+    return text.includes('STRONG') ? logit(10, 2) : text.includes('THREAT') ? logit(10, 3) : text.includes('HALF') ? logit(8, 1) : logit(-9, 1);
   }
 }
 async function checked(on = true) {
@@ -149,7 +149,7 @@ test('the download is checked by size and hash, space and memory are respected, 
     const pack = (memory: number): Pack => ({ threshold: 1, memory, files: ['graph.onnx', 'weights.bin', 'tokenizer.json'].map(file) });
     const asked: string[] = [];
     const run = async (body: Buffer | null, memory = 1000, over: object = {}) => {
-      const model = new ModelManager(dir, { packs: { medium: pack(900), small: pack(400) }, runtime: file('runtime.wasm'), source: 'https://example.invalid/', memory: () => memory,
+      const model = new ModelManager(dir, { packs: { large: pack(2000), medium: pack(900), small: pack(400) }, runtime: file('runtime.wasm'), source: 'https://example.invalid/', memory: () => memory,
         fetch: (async (url: string) => { asked.push(url); return new Response(body && new Uint8Array(body), { status: body ? 200 : 404 }); }) as typeof fetch, ...over });
       const states: string[] = []; model.onChange = () => states.push(model.status.state);
       await model.prepare(); const status = model.status; await assert.rejects(model.read({ past: [], line: { who: 'A', role: 'child', text: 'x' } }), ModelUnavailable);
@@ -180,7 +180,7 @@ test('words are split and laid out as in training', () => {
   assert.deepEqual(encodeInput(t, { past: [line], line }), { ids: [1, 5, 4, 6, 3, 2, 5, 4, 6, 3, 2], target: [0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 0] });
   const long = encodeInput(t, { past: Array(40).fill({ ...line, text: 'שלום '.repeat(300) }), line: { ...line, text: 'שלום '.repeat(5000) } });
   assert.ok(long.ids.length <= 512 && long.target.reduce((a, b) => a + b) === 128);
-  assert.deepEqual(conversationScore([-9, 4]), 4); assert.equal(conversationScore([4, 4, 4]), 7.5);
+  assert.deepEqual(conversationScore([-9, 4]), 4); assert.equal(conversationScore([4, 4, 4]), 5.75);
   assert.equal(reading([0.1, 0, 0, 0.6, 0.3, 0]).label, 'threat');
 });
 
@@ -190,13 +190,17 @@ test('the vendored runtime is the published file, and the pinned list is complet
   for (const { sha256, size } of [RUNTIME, ...Object.values(PACKS).flatMap(pack => pack.files)]) { assert.match(sha256, /^[a-f0-9]{64}$/); assert.ok(size > 0); }
 });
 
-// The real models are 45 and 184 MB and not in the repository: point this at a folder with the released files.
+// The real models are 45 to 365 MB and not in the repository: point this at a folder with the released files.
 const real = process.env.YAHAD_MODEL_FILES;
 test('the real models load here and read known sentences', { skip: real ? false : 'set YAHAD_MODEL_FILES' }, async () => {
-  for (const memory of [8 * 1024 ** 3, 600 * 1024 ** 2]) {
+  for (const memory of [8 * 1024 ** 3, 1024 ** 3, 600 * 1024 ** 2]) {
     const dir = mkdtempSync(join(tmpdir(), 'yahad-model-'));
     const model = new ModelManager(dir, { memory: () => memory, fetch: (async (url: string) => new Response(new Uint8Array(readFileSync(join(real!, url.split('/').at(-1)!))))) as typeof fetch });
-    try { await model.prepare(); assert.deepEqual(model.status, { state: 'ready', pack: memory > 1024 ** 3 ? 'medium' : 'small' }); }
+    try { await model.prepare(); assert.deepEqual(model.status, { state: 'ready', pack: memory > 1024 ** 3 ? 'large' : memory === 1024 ** 3 ? 'medium' : 'small' });
+      // A plain insult inside an ordinary chat: the first models read this as harmless.
+      const p = await model.read({ past: CHECKS[0].input.past, line: { who: 'B', role: 'child', text: 'את מכוערת ושמנה' } });
+      if (process.env.YAHAD_MODEL_SCORES) console.log(model.status.pack, reading(p), model.pack!.threshold);
+      assert.ok(reading(p).score > 0); }
     finally { await model.close(); rmSync(dir, { recursive: true, force: true }); }
   }
 });

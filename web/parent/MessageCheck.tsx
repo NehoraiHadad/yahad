@@ -46,7 +46,7 @@ export function MessageCheckCard({ child, disabled }: { child: { id: string; nam
           {on && state === 'failed' && <Banner tone="error" title="הבדיקה לא פועלת"
             action={<Button loading={saving} disabled={disabled} onClick={() => void save(true)}>ניסיון נוסף</Button>}>{faults[fault ?? 'check']}</Banner>}
           <p className="t-small t-muted">ההודעות נבדקות במחשב שבבית ולא נשלחות לשום מקום. הבדיקה מפספסת חלק מההודעות ולפעמים טועה, אז היא לא מחליפה שיחה עם הילדים. היא מתאימה לעברית.</p>
-          {!on && <p className="t-small t-muted">בהפעלה הראשונה השרת מוריד עד 205MB מ־GitHub.</p>}
+          {!on && <p className="t-small t-muted">בהפעלה הראשונה השרת מוריד עד 385MB מ־GitHub.</p>}
         </div>}
   </section>;
 }

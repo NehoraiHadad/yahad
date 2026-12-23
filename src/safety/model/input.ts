@@ -45,5 +45,5 @@ export function reading(p: ArrayLike<number>): { score: number; label: Label } {
 /** How a conversation is judged: its strongest message, helped by the second strongest. */
 export function conversationScore(scores: readonly number[]) {
   const [first = -Infinity, second = -Infinity] = [...scores].sort((a, b) => b - a);
-  return first + 0.5 * Math.max(0, second + 3);
+  return first + 0.25 * Math.max(0, second + 3);
 }
